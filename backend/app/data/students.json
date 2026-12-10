@@ -1,0 +1,24 @@
+[
+  {
+    "id": "1",
+    "fullName": "Nguyễn Minh Tuấn",
+    "studentCode": "25120001",
+    "major": "Công nghệ thông tin",
+    "academicYear": "K25",
+    "bio": "Sinh viên năm nhất thích học Backend và thuật toán.",
+    "avatarUrl": "https://res.cloudinary.com/demo/image/upload/v1312461204/sample.jpg",
+    "skills": ["Python", "FastAPI", "SQL"],
+    "updatedAt": "2026-12-10T10:00:00.000Z"
+  },
+  {
+    "id": "2",
+    "fullName": "Trần Thảo Vy",
+    "studentCode": "25120002",
+    "major": "Khoa học dữ liệu",
+    "academicYear": "K25",
+    "bio": "Đang tìm nhóm ôn thi Giải tích và Cấu trúc dữ liệu.",
+    "avatarUrl": "https://res.cloudinary.com/demo/image/upload/v1312461204/sample.jpg",
+    "skills": ["Python", "Thống kê", "React"],
+    "updatedAt": "2026-12-10T10:00:00.000Z"
+  }
+]
