@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg import Connection
 
-from app.main import app
+from app.main import fastapi_app
 
 
 @dataclass(frozen=True)
@@ -224,7 +224,7 @@ def _cleanup_seed_data(client: TestClient, seed: SeedData) -> None:
 
 @pytest.fixture
 def api_env() -> Iterator[tuple[TestClient, SeedData]]:
-    with TestClient(app) as client:
+    with TestClient(fastapi_app) as client:
         seed = _insert_seed_data(client)
         try:
             yield client, seed

@@ -25,14 +25,23 @@ def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(RequestValidationError)
     async def handle_validation_error(
         _request: Request,
-        _error: RequestValidationError,
+        error: RequestValidationError,
     ) -> JSONResponse:
+        details = [
+            {
+                "field": ".".join(str(part) for part in item["loc"]),
+                "message": item["msg"],
+                "type": item["type"],
+            }
+            for item in error.errors(include_url=False)
+        ]
         return JSONResponse(
             status_code=400,
             content={
                 "success": False,
                 "errorCode": "INVALID_REQUEST",
                 "message": "Dữ liệu gửi lên không hợp lệ.",
+                "details": details,
             },
         )
 

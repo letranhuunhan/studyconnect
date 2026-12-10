@@ -13,7 +13,11 @@ class Settings(BaseSettings):
 
     app_env: Literal["development", "test", "production"] = "development"
     port: int = Field(default=8000, ge=1, le=65535)
-    database_url: str = Field(min_length=1)
+    database_url: str = Field(
+        default="postgresql://postgres:postgres@localhost:5432/studyconnect",
+        min_length=1,
+    )
+    db_optional_on_startup: bool = True
     allowed_email_domains_fallback: str | None = None
     jwt_secret: str | None = Field(
         default=None,
@@ -33,19 +37,25 @@ class Settings(BaseSettings):
     smtp_password: str | None = None
     smtp_from: str | None = None
 
+    # Cấu hình TV-07: CORS và Cloudinary
+    cors_origin: str = "*"
+    cloudinary_cloud_name: str = ""
+    cloudinary_api_key: str = ""
+    cloudinary_api_secret: str = ""
+    cloudinary_folder: str = "studyconnect/uploads"
+
     @model_validator(mode="after")
     def validate_runtime_settings(self) -> "Settings":
-        # [NFR-SEC-02] Không cho phép fallback X-User-Id và bắt buộc JWT_SECRET đủ mạnh ở production
+        # [NFR-SEC-02] Chỉ bật fallback header X-User-Id ở development/test
         if self.allow_dev_user_header is None:
             self.allow_dev_user_header = self.app_env in ("development", "test")
 
         if self.app_env == "production" and self.allow_dev_user_header:
             raise ValueError("ALLOW_DEV_USER_HEADER is not allowed in production")
 
-        if self.app_env == "production" and (
-            not self.jwt_secret or len(self.jwt_secret.encode("utf-8")) < 32
-        ):
-            raise ValueError("JWT_SECRET must be at least 32 bytes in production")
+        if self.app_env == "production":
+            if not self.jwt_secret or len(self.jwt_secret.encode("utf-8")) < 32:
+                raise ValueError("JWT_SECRET (>= 32 bytes) is required in production")
 
         if self.otp_delivery is None:
             self.otp_delivery = "smtp" if self.app_env == "production" else "console"
