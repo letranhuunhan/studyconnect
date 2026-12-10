@@ -1,0 +1,278 @@
+import base64
+import binascii
+import hashlib
+import hmac
+import json
+import time
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from fastapi import Depends, Request
+from psycopg_pool import ConnectionPool
+
+from app.config.db import get_db_pool
+from app.config.env import settings
+from app.exceptions import AppError
+
+
+@dataclass(frozen=True)
+class RoleAssignment:
+    role: str
+    department_id: str | None = None
+    assigned_category: str | None = None
+
+
+@dataclass(frozen=True)
+class CurrentUser:
+    user_id: str
+    email: str
+    full_name: str
+    status: str
+    assignments: tuple[RoleAssignment, ...]
+
+    def has_role(self, *roles: str) -> bool:
+        return any(item.role in roles for item in self.assignments)
+
+    def is_school_admin(self) -> bool:
+        return self.has_role("SchoolAdmin")
+
+    def get_managed_department_ids(self) -> set[str]:
+        return {
+            item.department_id
+            for item in self.assignments
+            if item.role == "DepartmentAdmin" and item.department_id is not None
+        }
+
+    def can_manage_department(self, department_id: str | None) -> bool:
+        if self.is_school_admin():
+            return True
+        if department_id is None:
+            return False
+        return department_id in self.get_managed_department_ids()
+
+
+@dataclass(frozen=True)
+class GroupRoleCheckContext:
+    user_id: str
+    group_id: str
+    allowed_roles: tuple[str, ...]
+
+
+def _decode_base64url_bytes(segment: str) -> bytes:
+    padding = "=" * (-len(segment) % 4)
+    try:
+        return base64.urlsafe_b64decode(f"{segment}{padding}".encode("ascii"))
+    except (binascii.Error, UnicodeEncodeError) as error:
+        raise AppError(401, "INVALID_TOKEN", "Token xác thực không hợp lệ.") from error
+
+
+def _decode_base64url_json(segment: str) -> dict[str, Any]:
+    raw_bytes = _decode_base64url_bytes(segment)
+    try:
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise AppError(401, "INVALID_TOKEN", "Token xác thực không hợp lệ.") from error
+    if not isinstance(parsed, dict):
+        raise AppError(401, "INVALID_TOKEN", "Token xác thực không hợp lệ.")
+    return parsed
+
+
+def decode_hs256_jwt(token: str, secret: str) -> dict[str, Any]:
+    parts = token.split(".")
+    if len(parts) != 3:
+        raise AppError(401, "INVALID_TOKEN", "Token xác thực không hợp lệ.")
+
+    header = _decode_base64url_json(parts[0])
+    if header.get("alg") != "HS256":
+        raise AppError(401, "INVALID_TOKEN", "Thuật toán token không được hỗ trợ.")
+
+    signing_input = f"{parts[0]}.{parts[1]}".encode("ascii")
+    expected_sig = hmac.new(secret.encode("utf-8"), signing_input, hashlib.sha256).digest()
+    actual_sig = _decode_base64url_bytes(parts[2])
+    if not hmac.compare_digest(actual_sig, expected_sig):
+        raise AppError(401, "INVALID_TOKEN", "Chữ ký token không hợp lệ.")
+
+    claims = _decode_base64url_json(parts[1])
+    exp = claims.get("exp")
+    if exp is not None:
+        if isinstance(exp, bool) or not isinstance(exp, (int, float)):
+            raise AppError(401, "INVALID_TOKEN", "Thời hạn token không hợp lệ.")
+        if float(exp) <= time.time():
+            raise AppError(401, "TOKEN_EXPIRED", "Phiên đăng nhập đã hết hạn.")
+    return claims
+
+
+def _parse_uuid(value: object) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return str(uuid.UUID(value.strip()))
+    except ValueError:
+        return None
+
+
+def _extract_bearer_user_id(auth_header: str) -> str:
+    scheme, _, token = auth_header.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        raise AppError(401, "INVALID_TOKEN", "Định dạng Authorization Bearer không hợp lệ.")
+    if not settings.jwt_secret:
+        raise AppError(401, "INVALID_TOKEN", "Hệ thống chưa cấu hình khóa xác thực JWT.")
+
+    claims = decode_hs256_jwt(token.strip(), settings.jwt_secret)
+    user_id = _parse_uuid(claims.get("sub") or claims.get("user_id") or claims.get("userId"))
+    if user_id is None:
+        raise AppError(401, "INVALID_TOKEN", "Token không chứa mã người dùng hợp lệ.")
+    return user_id
+
+
+def extract_user_id_from_request(request: Request) -> str:
+    auth_header = request.headers.get("Authorization")
+    if auth_header:
+        return _extract_bearer_user_id(auth_header)
+
+    # [NFR-SEC-02] Fallback X-User-Id chỉ bật ở dev/test khi chưa có /api/auth/login
+    allow_dev_header = settings.app_env in ("development", "test") and bool(
+        settings.allow_dev_user_header
+    )
+    dev_header = request.headers.get("X-User-Id")
+    if allow_dev_header and dev_header:
+        dev_user_id = _parse_uuid(dev_header)
+        if dev_user_id is None:
+            raise AppError(401, "INVALID_AUTH_HEADER", "Header X-User-Id không hợp lệ.")
+        return dev_user_id
+
+    raise AppError(401, "UNAUTHORIZED", "Bạn cần đăng nhập để thực hiện thao tác này.")
+
+
+def get_current_user(
+    request: Request,
+    pool: ConnectionPool = Depends(get_db_pool),
+) -> CurrentUser:
+    user_id = extract_user_id_from_request(request)
+    with pool.connection() as connection:
+        user_row = connection.execute(
+            """
+            SELECT user_id::text, email, full_name, status::text
+            FROM users
+            WHERE user_id = %s::uuid
+            """,
+            (user_id,),
+        ).fetchone()
+        if user_row is None:
+            raise AppError(401, "UNAUTHORIZED", "Không tìm thấy tài khoản hợp lệ.")
+
+        # [AC-02] Chặn mọi tài khoản chưa xác thực email hoặc đang bị khóa
+        if user_row[3] != "Active":
+            raise AppError(
+                403,
+                "ACCOUNT_NOT_ACTIVE",
+                "Tài khoản chưa được kích hoạt hoặc đang bị hạn chế.",
+            )
+
+        role_rows = connection.execute(
+            """
+            SELECT role::text, department_id::text, assigned_category
+            FROM user_role_assignments
+            WHERE user_id = %s::uuid
+            """,
+            (user_id,),
+        ).fetchall()
+
+    # Fallback mặc định 'Student' nếu tài khoản Active chưa có dòng trong user_role_assignments
+    assignments = tuple(
+        RoleAssignment(role=r[0], department_id=r[1], assigned_category=r[2])
+        for r in role_rows
+    ) or (RoleAssignment(role="Student"),)
+
+    return CurrentUser(
+        user_id=user_row[0],
+        email=user_row[1],
+        full_name=user_row[2],
+        status=user_row[3],
+        assignments=assignments,
+    )
+
+
+def require_roles(*allowed_roles: str) -> Callable[..., CurrentUser]:
+    def _verify_roles(current_user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+        if not current_user.has_role(*allowed_roles):
+            raise AppError(403, "FORBIDDEN", "Bạn không có quyền thực hiện thao tác này.")
+        return current_user
+
+    return _verify_roles
+
+
+def check_department_scope(current_user: CurrentUser, department_id: str | None) -> None:
+    # [OPEN-08] [AC-10] Admin trường quản lý mọi khoa; Admin khoa chỉ thao tác đúng khoa được giao
+    if not current_user.can_manage_department(department_id):
+        raise AppError(
+            403,
+            "DEPARTMENT_SCOPE_FORBIDDEN",
+            "Bạn không có quyền thao tác ngoài phạm vi khoa được phân công.",
+        )
+
+
+def require_department_scope(param_name: str = "department_id") -> Callable[..., CurrentUser]:
+    def _verify_department_scope(
+        request: Request,
+        current_user: CurrentUser = Depends(get_current_user),
+    ) -> CurrentUser:
+        raw_dept_id = request.path_params.get(param_name) or request.query_params.get(param_name)
+        if raw_dept_id is not None:
+            dept_id = _parse_uuid(raw_dept_id)
+            if dept_id is None:
+                raise AppError(400, "INVALID_DEPARTMENT_ID", "Mã khoa không đúng định dạng UUID.")
+            check_department_scope(current_user, dept_id)
+        elif not current_user.is_school_admin() and not current_user.get_managed_department_ids():
+            raise AppError(
+                403,
+                "DEPARTMENT_SCOPE_FORBIDDEN",
+                "Tài khoản quản trị khoa chưa được gán phạm vi khoa nào.",
+            )
+        return current_user
+
+    return _verify_department_scope
+
+
+def check_group_role(pool: ConnectionPool, context: GroupRoleCheckContext) -> str:
+    with pool.connection() as connection:
+        row = connection.execute(
+            """
+            SELECT group_role::text, is_active
+            FROM group_memberships
+            WHERE group_id = %s::uuid AND user_id = %s::uuid
+            """,
+            (context.group_id, context.user_id),
+        ).fetchone()
+
+    # [AC-06] Thành viên đã rời nhóm hoặc chưa gia nhập đều không có quyền nội bộ nhóm
+    if row is None or not row[1]:
+        raise AppError(403, "NOT_GROUP_MEMBER", "Bạn không phải thành viên đang hoạt động của nhóm.")
+    if context.allowed_roles and row[0] not in context.allowed_roles:
+        raise AppError(403, "GROUP_ROLE_FORBIDDEN", "Chức vụ trong nhóm của bạn không đủ quyền.")
+    return row[0]
+
+
+def require_group_role(
+    *allowed_group_roles: str,
+    group_id_param: str = "group_id",
+) -> Callable[..., CurrentUser]:
+    def _verify_group_role(
+        request: Request,
+        current_user: CurrentUser = Depends(get_current_user),
+        pool: ConnectionPool = Depends(get_db_pool),
+    ) -> CurrentUser:
+        group_id = _parse_uuid(request.path_params.get(group_id_param))
+        if group_id is None:
+            raise AppError(400, "INVALID_GROUP_ID", "Mã phòng học không hợp lệ.")
+        context = GroupRoleCheckContext(
+            user_id=current_user.user_id,
+            group_id=group_id,
+            allowed_roles=allowed_group_roles,
+        )
+        check_group_role(pool, context)
+        return current_user
+
+    return _verify_group_role

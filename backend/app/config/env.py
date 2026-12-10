@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     port: int = Field(default=8000, ge=1, le=65535)
     database_url: str = Field(min_length=1)
     allowed_email_domains_fallback: str | None = None
+    jwt_secret: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("JWT_SECRET", "JWT_SECRET_KEY"),
+    )
+    allow_dev_user_header: bool | None = None
     otp_ttl_minutes: int = Field(default=5, ge=1, le=60)
     otp_max_attempts: int = Field(default=5, ge=1, le=10)
     otp_resend_max_per_hour: int = Field(default=5, ge=1, le=20)
@@ -30,6 +35,12 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_email_delivery(self) -> "Settings":
+        if self.allow_dev_user_header is None:
+            self.allow_dev_user_header = self.app_env in ("development", "test")
+
+        if self.app_env == "production" and self.allow_dev_user_header:
+            raise ValueError("ALLOW_DEV_USER_HEADER is not allowed in production")
+
         if self.otp_delivery is None:
             self.otp_delivery = "smtp" if self.app_env == "production" else "console"
 
