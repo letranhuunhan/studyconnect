@@ -193,3 +193,34 @@ def test_require_department_scope_enforces_assigned_departments(
         r_bad_uuid = probe_client.get("/probe/departments/not-a-uuid", headers={"X-User-Id": seed.school_admin_id})
         assert r_bad_uuid.status_code == 400
         assert r_bad_uuid.json()["errorCode"] == "INVALID_DEPARTMENT_ID"
+
+        r_camel_other = probe_client.get(
+            f"/probe/departments?departmentId={seed.dept_b_id}",
+            headers={"X-User-Id": seed.dept_admin_a_id},
+        )
+        assert r_camel_other.status_code == 403
+        assert r_camel_other.json()["errorCode"] == "DEPARTMENT_SCOPE_FORBIDDEN"
+
+
+def test_jwt_non_ascii_and_malformed_base64_return_401_not_500(
+    api_env: tuple[TestClient, SeedData],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.exceptions import AppError
+    from app.middlewares.rbac import decode_hs256_jwt
+
+    client, _ = api_env
+    secret = "secret-key-for-test-only"
+    monkeypatch.setattr(settings, "jwt_secret", secret)
+
+    with pytest.raises(AppError) as exc_info:
+        decode_hs256_jwt("eyJhbGciOiJIUzI1NiJ9.tiếng_việt.abc", secret)
+    assert exc_info.value.status_code == 401
+    assert exc_info.value.error_code == "INVALID_TOKEN"
+
+    resp = client.get(
+        "/api/admin/study-groups",
+        headers={"Authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.abc=def.xyz"},
+    )
+    assert resp.status_code == 401
+    assert resp.json()["errorCode"] == "INVALID_TOKEN"

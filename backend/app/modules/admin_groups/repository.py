@@ -3,6 +3,7 @@ from typing import Any
 
 from psycopg import Connection
 
+from app.exceptions import AppError
 from app.modules.admin_groups.schemas import (
     AuditLogEntry,
     ListGroupsFilter,
@@ -93,7 +94,7 @@ def get_study_group_for_update(
         SELECT {_GROUP_SELECT_COLUMNS}, g.purpose_committed, u.status::text
         FROM study_groups g
         LEFT JOIN departments d ON d.department_id = g.department_id
-        JOIN users u ON u.user_id = g.created_by
+        LEFT JOIN users u ON u.user_id = g.created_by
         WHERE g.group_id = %s::uuid
         FOR UPDATE OF g
         """,
@@ -120,7 +121,7 @@ def update_group_approval_status(
                 rejection_reason = %s,
                 last_activity_at = CASE WHEN %s::text = 'Active' THEN NOW() ELSE last_activity_at END,
                 updated_at = NOW()
-            WHERE group_id = %s::uuid
+            WHERE group_id = %s::uuid AND status = 'Pending Approval'::group_status
             RETURNING *
         )
         SELECT {_GROUP_SELECT_COLUMNS}
@@ -135,6 +136,8 @@ def update_group_approval_status(
             payload.group_id,
         ),
     ).fetchone()
+    if row is None:
+        raise AppError(409, "GROUP_NOT_PENDING_APPROVAL", "Phòng học không ở trạng thái chờ phê duyệt.")
     return _serialize_group_row(row)
 
 
@@ -173,6 +176,8 @@ def create_audit_log(connection: Connection[Any], entry: AuditLogEntry) -> str:
             metadata_json,
         ),
     ).fetchone()
+    if row is None:
+        raise AppError(500, "AUDIT_LOG_FAILED", "Không thể ghi nhật ký quản trị.")
     return str(row[0])
 
 
@@ -186,4 +191,6 @@ def create_notification(connection: Connection[Any], entry: NotificationEntry) -
         """,
         (entry.user_id, entry.title, entry.body, entry.link_url),
     ).fetchone()
+    if row is None:
+        raise AppError(500, "NOTIFICATION_CREATE_FAILED", "Không thể tạo thông báo.")
     return str(row[0])

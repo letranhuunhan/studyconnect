@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import math
+import re
 import time
 import uuid
 from collections.abc import Callable
@@ -61,7 +62,12 @@ class GroupRoleCheckContext:
     allowed_roles: tuple[str, ...]
 
 
+_B64URL_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
 def _decode_base64url_bytes(segment: str) -> bytes:
+    if not _B64URL_SEGMENT_RE.fullmatch(segment):
+        raise AppError(401, "INVALID_TOKEN", "Token xác thực không hợp lệ.")
     padding = "=" * (-len(segment) % 4)
     try:
         return base64.urlsafe_b64decode(f"{segment}{padding}".encode("ascii"))
@@ -82,7 +88,7 @@ def _decode_base64url_json(segment: str) -> dict[str, Any]:
 
 def decode_hs256_jwt(token: str, secret: str) -> dict[str, Any]:
     parts = token.split(".")
-    if len(parts) != 3:
+    if len(parts) != 3 or not all(_B64URL_SEGMENT_RE.fullmatch(part) for part in parts):
         raise AppError(401, "INVALID_TOKEN", "Token xác thực không hợp lệ.")
 
     header = _decode_base64url_json(parts[0])
@@ -148,11 +154,10 @@ def extract_user_id_from_request(request: Request) -> str:
     raise AppError(401, "UNAUTHORIZED", "Bạn cần đăng nhập để thực hiện thao tác này.")
 
 
-def get_current_user(
-    request: Request,
-    pool: ConnectionPool = Depends(get_db_pool),
-) -> CurrentUser:
-    user_id = extract_user_id_from_request(request)
+def _load_user_and_roles(
+    pool: ConnectionPool,
+    user_id: str,
+) -> tuple[tuple[Any, ...], list[tuple[Any, ...]]]:
     with pool.connection() as connection:
         user_row = connection.execute(
             """
@@ -181,6 +186,15 @@ def get_current_user(
             """,
             (user_id,),
         ).fetchall()
+    return user_row, role_rows
+
+
+def get_current_user(
+    request: Request,
+    pool: ConnectionPool = Depends(get_db_pool),
+) -> CurrentUser:
+    user_id = extract_user_id_from_request(request)
+    user_row, role_rows = _load_user_and_roles(pool, user_id)
 
     # [AC-02] Fallback mặc định 'Student' theo SRS (Mục 3.1) khi tài khoản Active chưa có bản ghi phân quyền riêng
     assignments = tuple(
@@ -216,12 +230,22 @@ def check_department_scope(current_user: CurrentUser, department_id: str | None)
         )
 
 
+def _extract_department_param(request: Request, param_name: str) -> str | None:
+    if param_name in request.path_params:
+        return str(request.path_params[param_name])
+    aliases = (param_name, "departmentId") if param_name == "department_id" else (param_name,)
+    for alias in aliases:
+        if alias in request.query_params:
+            return request.query_params[alias]
+    return None
+
+
 def require_department_scope(param_name: str = "department_id") -> Callable[..., CurrentUser]:
     def _verify_department_scope(
         request: Request,
         current_user: CurrentUser = Depends(get_current_user),
     ) -> CurrentUser:
-        raw_dept_id = request.path_params.get(param_name) or request.query_params.get(param_name)
+        raw_dept_id = _extract_department_param(request, param_name)
         if raw_dept_id is not None:
             dept_id = _parse_uuid(raw_dept_id)
             if dept_id is None:

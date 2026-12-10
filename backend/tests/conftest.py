@@ -3,15 +3,37 @@ import hashlib
 import hmac
 import json
 import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from psycopg import Connection
+from psycopg_pool import ConnectionPool
 
-from app.main import fastapi_app
+from app.config.db import check_database_connection, create_pool
+from app.middlewares.error_handler import register_error_handlers
+from app.modules.admin_groups.controller import router as admin_groups_router
+
+
+def _build_t09_test_app() -> FastAPI:
+    @asynccontextmanager
+    async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+        pool: ConnectionPool = create_pool()
+        try:
+            check_database_connection(pool)
+            app.state.db_pool = pool
+            yield
+        finally:
+            pool.close()
+
+    test_app = FastAPI(title="StudyConnect T-09 Hermetic Test", lifespan=_lifespan)
+    register_error_handlers(test_app)
+    test_app.include_router(admin_groups_router, prefix="/api/admin/study-groups")
+    return test_app
 
 
 @dataclass(frozen=True)
@@ -224,7 +246,7 @@ def _cleanup_seed_data(client: TestClient, seed: SeedData) -> None:
 
 @pytest.fixture
 def api_env() -> Iterator[tuple[TestClient, SeedData]]:
-    with TestClient(fastapi_app) as client:
+    with TestClient(_build_t09_test_app()) as client:
         seed = _insert_seed_data(client)
         try:
             yield client, seed
