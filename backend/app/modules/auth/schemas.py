@@ -31,7 +31,7 @@ class VerifyEmailRequest(BaseModel):
     otp: Annotated[
         str,
         Field(
-            pattern=r"^\d{6}$",
+            pattern=r"^[0-9]{6}$",
             validation_alias=AliasChoices("otp", "otp_code"),
         ),
     ]

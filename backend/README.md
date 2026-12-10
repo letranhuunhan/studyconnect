@@ -3,12 +3,14 @@
 ## Setup
 
 1. Use Python 3.11 or newer.
-2. (Tùy chọn nếu chạy Auth) Create the PostgreSQL database and apply `database/University_Learning_Community_Schema.sql` from the repository root.
+2. Create the PostgreSQL database and apply `backend/migrations/001_init_schema.sql` from the repository root.
 3. From `backend/`, create a virtual environment and install dependencies with `pip install -r requirements.txt`.
 4. Copy `.env.example` to `.env` and configure:
    - `DATABASE_URL` (cho Auth — có thể giữ `DB_OPTIONAL_ON_STARTUP=true` ở local nếu chỉ test các API TV-07).
    - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` (cho Upload file TV-07).
 5. Start the API + Socket.IO server with `uvicorn app.main:app --reload`.
+
+The migration is idempotent and includes all current tables, enums, indexes, and default system configuration.
 
 The local default `OTP_DELIVERY=console` writes the verification code to the backend terminal. For SMTP delivery, set `OTP_DELIVERY=smtp` and configure `SMTP_HOST`, `SMTP_FROM`, and any required SMTP credentials. `SMTP_SECURE=true` uses implicit TLS; otherwise the backend uses STARTTLS.
 
