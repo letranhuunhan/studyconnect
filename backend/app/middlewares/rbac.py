@@ -102,12 +102,20 @@ def decode_hs256_jwt(token: str, secret: str) -> dict[str, Any]:
         raise AppError(401, "INVALID_TOKEN", "Chữ ký token không hợp lệ.")
 
     claims = _decode_base64url_json(parts[1])
+    now = time.time()
+    nbf = claims.get("nbf")
+    if nbf is not None:
+        if isinstance(nbf, bool) or not isinstance(nbf, (int, float)) or not math.isfinite(nbf):
+            raise AppError(401, "INVALID_TOKEN", "Thời điểm hiệu lực token không hợp lệ.")
+        if float(nbf) > now:
+            raise AppError(401, "INVALID_TOKEN", "Token chưa tới thời điểm có hiệu lực.")
+
     exp = claims.get("exp")
     if exp is None:
         raise AppError(401, "INVALID_TOKEN", "Token thiếu thời hạn sử dụng.")
     if isinstance(exp, bool) or not isinstance(exp, (int, float)) or not math.isfinite(exp):
         raise AppError(401, "INVALID_TOKEN", "Thời hạn token không hợp lệ.")
-    if float(exp) <= time.time():
+    if float(exp) <= now:
         raise AppError(401, "TOKEN_EXPIRED", "Phiên đăng nhập đã hết hạn.")
     return claims
 
@@ -233,14 +241,19 @@ def check_department_scope(current_user: CurrentUser, department_id: str | None)
 def _extract_department_param(request: Request, param_name: str) -> str | None:
     if param_name in request.path_params:
         return str(request.path_params[param_name])
-    aliases = (param_name, "departmentId") if param_name == "department_id" else (param_name,)
-    for alias in aliases:
-        if alias in request.query_params:
-            return request.query_params[alias]
-    return None
+    if param_name != "department_id":
+        return request.query_params.get(param_name)
+
+    snake_val = request.query_params.get("department_id")
+    camel_val = request.query_params.get("departmentId")
+    if snake_val is not None and camel_val is not None and snake_val != camel_val:
+        raise AppError(400, "INVALID_REQUEST", "Tham số department_id và departmentId không khớp nhau.")
+    return snake_val if snake_val is not None else camel_val
 
 
 def require_department_scope(param_name: str = "department_id") -> Callable[..., CurrentUser]:
+    """Kiểm tra phạm vi khoa trên path/query param (không thay thế check_department_scope cho JSON body)."""
+
     def _verify_department_scope(
         request: Request,
         current_user: CurrentUser = Depends(get_current_user),

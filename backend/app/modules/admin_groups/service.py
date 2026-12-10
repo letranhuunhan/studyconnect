@@ -151,11 +151,10 @@ def _apply_group_decision(
                 repository.ensure_creator_is_leader(connection, decision.group_id, group["createdBy"])
 
             repository.create_audit_log(connection, _build_audit_entry(decision, group, target_status))
-            if group["createdBy"] is not None:
-                repository.create_notification(
-                    connection,
-                    _build_decision_notification(group, target_status, reason),
-                )
+            repository.create_notification(
+                connection,
+                _build_decision_notification(group, target_status, reason),
+            )
     return updated_group
 
 

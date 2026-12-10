@@ -54,7 +54,7 @@ class Settings(BaseSettings):
             raise ValueError("ALLOW_DEV_USER_HEADER is not allowed in production")
 
         if self.app_env == "production":
-            if not self.jwt_secret or len(self.jwt_secret.encode("utf-8")) < 32:
+            if not self.jwt_secret or len(self.jwt_secret.strip().encode("utf-8")) < 32:
                 raise ValueError("JWT_SECRET (>= 32 bytes) is required in production")
 
         if self.otp_delivery is None:

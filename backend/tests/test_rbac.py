@@ -224,3 +224,44 @@ def test_jwt_non_ascii_and_malformed_base64_return_401_not_500(
     )
     assert resp.status_code == 401
     assert resp.json()["errorCode"] == "INVALID_TOKEN"
+
+
+def test_jwt_nbf_in_future_rejected_and_whitespace_secret_rejected_in_prod(
+    api_env: tuple[TestClient, SeedData],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, seed = api_env
+    secret = "secret-key-for-test-only"
+    monkeypatch.setattr(settings, "jwt_secret", secret)
+
+    now = int(time.time())
+    future_nbf = make_hs256_jwt(
+        {"sub": seed.school_admin_id, "nbf": now + 300, "exp": now + 3600},
+        secret,
+    )
+    r_nbf = client.get("/api/admin/study-groups", headers={"Authorization": f"Bearer {future_nbf}"})
+    assert r_nbf.status_code == 401
+    assert r_nbf.json()["errorCode"] == "INVALID_TOKEN"
+
+    with pytest.raises(ValidationError):
+        Settings(
+            app_env="production",
+            database_url="postgresql://postgres:postgres@localhost:5432/studyconnect",
+            jwt_secret=" " * 40,
+            otp_delivery="smtp",
+            smtp_host="smtp.example.com",
+            smtp_from="noreply@example.com",
+        )
+
+
+def test_require_department_scope_blocks_hpp_query_conflict(
+    api_env: tuple[TestClient, SeedData],
+) -> None:
+    main_client, seed = api_env
+    with _build_rbac_probe_client(main_client) as probe_client:
+        r_hpp = probe_client.get(
+            f"/probe/departments?department_id={seed.dept_a_id}&departmentId={seed.dept_b_id}",
+            headers={"X-User-Id": seed.dept_admin_a_id},
+        )
+        assert r_hpp.status_code == 400
+        assert r_hpp.json()["errorCode"] == "INVALID_REQUEST"
