@@ -14,6 +14,7 @@ from app.modules.auth.routes import router as auth_router
 from app.modules.chat.socket_service import sio
 from app.modules.storage.routes import router as storage_router
 from app.modules.students.routes import router as students_router
+from app.modules.study_groups.routes import router as study_groups_router
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +66,7 @@ register_error_handlers(fastapi_app)
 fastapi_app.include_router(auth_router, prefix="/api/auth")
 fastapi_app.include_router(storage_router, prefix="/api/upload")
 fastapi_app.include_router(students_router, prefix="/api/students")
+fastapi_app.include_router(study_groups_router, prefix="/api/study-groups")
 
 
 @fastapi_app.get("/health")
