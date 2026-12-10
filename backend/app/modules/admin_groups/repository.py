@@ -90,15 +90,21 @@ def get_study_group_for_update(
 ) -> dict[str, Any] | None:
     row = connection.execute(
         f"""
-        SELECT {_GROUP_SELECT_COLUMNS}
+        SELECT {_GROUP_SELECT_COLUMNS}, g.purpose_committed, u.status::text
         FROM study_groups g
         LEFT JOIN departments d ON d.department_id = g.department_id
+        JOIN users u ON u.user_id = g.created_by
         WHERE g.group_id = %s::uuid
         FOR UPDATE OF g
         """,
         (group_id,),
     ).fetchone()
-    return _serialize_group_row(row) if row is not None else None
+    if row is None:
+        return None
+    group = _serialize_group_row(row[:19])
+    group["purposeCommitted"] = bool(row[19])
+    group["creatorStatus"] = row[20]
+    return group
 
 
 def update_group_approval_status(
@@ -106,26 +112,28 @@ def update_group_approval_status(
     payload: UpdateGroupStatusPayload,
 ) -> dict[str, Any]:
     row = connection.execute(
-        """
+        f"""
         WITH updated AS (
             UPDATE study_groups
             SET status = %s::group_status,
                 approved_by = %s::uuid,
                 rejection_reason = %s,
+                last_activity_at = CASE WHEN %s::text = 'Active' THEN NOW() ELSE last_activity_at END,
                 updated_at = NOW()
             WHERE group_id = %s::uuid
             RETURNING *
         )
-        SELECT
-            g.group_id::text, g.name, g.description, g.subject_name, g.group_type,
-            g.department_id::text, d.code, d.name, g.major, g.purpose,
-            g.privacy::text, g.max_members, g.require_approval, g.status::text,
-            g.rejection_reason, g.created_by::text, g.approved_by::text,
-            g.created_at, g.updated_at
+        SELECT {_GROUP_SELECT_COLUMNS}
         FROM updated g
         LEFT JOIN departments d ON d.department_id = g.department_id
         """,
-        (payload.status, payload.approved_by, payload.rejection_reason, payload.group_id),
+        (
+            payload.status,
+            payload.approved_by,
+            payload.rejection_reason,
+            payload.status,
+            payload.group_id,
+        ),
     ).fetchone()
     return _serialize_group_row(row)
 
@@ -169,6 +177,7 @@ def create_audit_log(connection: Connection[Any], entry: AuditLogEntry) -> str:
 
 
 def create_notification(connection: Connection[Any], entry: NotificationEntry) -> str:
+    # [BR-17] Ghi nhận thông báo gửi tới người tạo phòng khi phê duyệt hoặc từ chối
     row = connection.execute(
         """
         INSERT INTO notifications (user_id, title, body, link_url)

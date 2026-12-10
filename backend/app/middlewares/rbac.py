@@ -3,6 +3,7 @@ import binascii
 import hashlib
 import hmac
 import json
+import math
 import time
 import uuid
 from collections.abc import Callable
@@ -96,11 +97,12 @@ def decode_hs256_jwt(token: str, secret: str) -> dict[str, Any]:
 
     claims = _decode_base64url_json(parts[1])
     exp = claims.get("exp")
-    if exp is not None:
-        if isinstance(exp, bool) or not isinstance(exp, (int, float)):
-            raise AppError(401, "INVALID_TOKEN", "Thời hạn token không hợp lệ.")
-        if float(exp) <= time.time():
-            raise AppError(401, "TOKEN_EXPIRED", "Phiên đăng nhập đã hết hạn.")
+    if exp is None:
+        raise AppError(401, "INVALID_TOKEN", "Token thiếu thời hạn sử dụng.")
+    if isinstance(exp, bool) or not isinstance(exp, (int, float)) or not math.isfinite(exp):
+        raise AppError(401, "INVALID_TOKEN", "Thời hạn token không hợp lệ.")
+    if float(exp) <= time.time():
+        raise AppError(401, "TOKEN_EXPIRED", "Phiên đăng nhập đã hết hạn.")
     return claims
 
 
@@ -180,7 +182,7 @@ def get_current_user(
             (user_id,),
         ).fetchall()
 
-    # Fallback mặc định 'Student' nếu tài khoản Active chưa có dòng trong user_role_assignments
+    # [AC-02] Fallback mặc định 'Student' theo SRS (Mục 3.1) khi tài khoản Active chưa có bản ghi phân quyền riêng
     assignments = tuple(
         RoleAssignment(role=r[0], department_id=r[1], assigned_category=r[2])
         for r in role_rows
@@ -240,9 +242,10 @@ def check_group_role(pool: ConnectionPool, context: GroupRoleCheckContext) -> st
     with pool.connection() as connection:
         row = connection.execute(
             """
-            SELECT group_role::text, is_active
-            FROM group_memberships
-            WHERE group_id = %s::uuid AND user_id = %s::uuid
+            SELECT gm.group_role::text, gm.is_active, sg.status::text
+            FROM group_memberships gm
+            JOIN study_groups sg ON sg.group_id = gm.group_id
+            WHERE gm.group_id = %s::uuid AND gm.user_id = %s::uuid
             """,
             (context.group_id, context.user_id),
         ).fetchone()
@@ -250,6 +253,9 @@ def check_group_role(pool: ConnectionPool, context: GroupRoleCheckContext) -> st
     # [AC-06] Thành viên đã rời nhóm hoặc chưa gia nhập đều không có quyền nội bộ nhóm
     if row is None or not row[1]:
         raise AppError(403, "NOT_GROUP_MEMBER", "Bạn không phải thành viên đang hoạt động của nhóm.")
+    # [AC-09] [OPEN-12] Chặn thao tác nội bộ khi phòng đã bị khóa, lưu trữ hoặc chưa hoạt động
+    if row[2] not in ("Active", "Full"):
+        raise AppError(403, "GROUP_NOT_ACCESSIBLE", "Phòng học hiện không khả dụng để truy cập.")
     if context.allowed_roles and row[0] not in context.allowed_roles:
         raise AppError(403, "GROUP_ROLE_FORBIDDEN", "Chức vụ trong nhóm của bạn không đủ quyền.")
     return row[0]

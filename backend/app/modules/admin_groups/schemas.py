@@ -61,7 +61,7 @@ class GroupDecisionParams:
 class UpdateGroupStatusPayload:
     group_id: str
     status: Literal["Active", "Rejected"]
-    approved_by: str
+    approved_by: str | None = None
     rejection_reason: str | None = None
 
 

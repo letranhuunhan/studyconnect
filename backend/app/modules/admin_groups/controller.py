@@ -5,6 +5,7 @@ from fastapi import APIRouter, Body, Depends, Query, status
 from psycopg_pool import ConnectionPool
 
 from app.config.db import get_db_pool
+from app.exceptions import AppError
 from app.middlewares.rbac import CurrentUser, require_roles
 from app.modules.admin_groups import service
 from app.modules.admin_groups.schemas import (
@@ -31,16 +32,30 @@ def get_admin_context(
     return AdminContext(actor=actor, pool=pool)
 
 
+def get_list_groups_filter(
+    status_filter: GroupStatusFilter = Query(default="Pending Approval", alias="status"),
+    department_id_snake: uuid.UUID | None = Query(default=None, alias="department_id"),
+    department_id_camel: uuid.UUID | None = Query(default=None, alias="departmentId"),
+) -> ListGroupsFilter:
+    if (
+        department_id_snake is not None
+        and department_id_camel is not None
+        and department_id_snake != department_id_camel
+    ):
+        raise AppError(400, "INVALID_REQUEST", "Tham số department_id và departmentId không khớp.")
+
+    resolved_department_id = department_id_snake or department_id_camel
+    return ListGroupsFilter(
+        status_filter=status_filter,
+        department_id=str(resolved_department_id) if resolved_department_id is not None else None,
+    )
+
+
 @router.get("", status_code=status.HTTP_200_OK)
 def list_study_groups(
-    status_filter: GroupStatusFilter = Query(default="Pending Approval", alias="status"),
-    department_id: uuid.UUID | None = Query(default=None),
+    filters: ListGroupsFilter = Depends(get_list_groups_filter),
     ctx: AdminContext = Depends(get_admin_context),
 ) -> dict[str, object]:
-    filters = ListGroupsFilter(
-        status_filter=status_filter,
-        department_id=str(department_id) if department_id is not None else None,
-    )
     items = service.list_admin_study_groups(ctx.pool, ctx.actor, filters)
     return {
         "success": True,

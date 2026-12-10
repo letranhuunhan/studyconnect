@@ -34,12 +34,18 @@ class Settings(BaseSettings):
     smtp_from: str | None = None
 
     @model_validator(mode="after")
-    def validate_email_delivery(self) -> "Settings":
+    def validate_runtime_settings(self) -> "Settings":
+        # [NFR-SEC-02] Không cho phép fallback X-User-Id và bắt buộc JWT_SECRET đủ mạnh ở production
         if self.allow_dev_user_header is None:
             self.allow_dev_user_header = self.app_env in ("development", "test")
 
         if self.app_env == "production" and self.allow_dev_user_header:
             raise ValueError("ALLOW_DEV_USER_HEADER is not allowed in production")
+
+        if self.app_env == "production" and (
+            not self.jwt_secret or len(self.jwt_secret.encode("utf-8")) < 32
+        ):
+            raise ValueError("JWT_SECRET must be at least 32 bytes in production")
 
         if self.otp_delivery is None:
             self.otp_delivery = "smtp" if self.app_env == "production" else "console"

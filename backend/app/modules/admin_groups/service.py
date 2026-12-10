@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Literal
 
 from psycopg_pool import ConnectionPool
 
@@ -23,8 +23,15 @@ def list_admin_study_groups(
     if filters.department_id is not None:
         check_department_scope(actor, filters.department_id)
     elif not actor.is_school_admin():
+        managed_dept_ids = actor.get_managed_department_ids()
+        if not managed_dept_ids:
+            raise AppError(
+                403,
+                "DEPARTMENT_SCOPE_FORBIDDEN",
+                "Tài khoản quản trị khoa chưa được gán phạm vi khoa nào.",
+            )
         # [AC-10] DepartmentAdmin chỉ được xem danh sách phòng thuộc các khoa được phân công
-        allowed_dept_ids = tuple(sorted(actor.get_managed_department_ids()))
+        allowed_dept_ids = tuple(sorted(managed_dept_ids))
 
     effective_filters = ListGroupsFilter(
         status_filter=filters.status_filter,
@@ -54,100 +61,112 @@ def _validate_pending_group_action(
     return group
 
 
-def approve_study_group(
+def _validate_approve_preconditions(group: dict[str, Any]) -> None:
+    # [FR-GROUP-02] Chỉ phê duyệt phòng khi người tạo đã xác nhận cam kết mục đích
+    if not group.get("purposeCommitted"):
+        raise AppError(
+            400,
+            "PURPOSE_NOT_COMMITTED",
+            "Phòng học chưa xác nhận cam kết sử dụng đúng mục đích.",
+        )
+    # [AC-02] Chặn kích hoạt phòng nếu tài khoản người tạo không còn Active
+    if group.get("creatorStatus") != "Active":
+        raise AppError(
+            409,
+            "CREATOR_NOT_ACTIVE",
+            "Tài khoản người tạo phòng hiện không ở trạng thái hoạt động.",
+        )
+
+
+def _build_decision_notification(
+    group: dict[str, Any],
+    target_status: Literal["Active", "Rejected"],
+    reason: str,
+) -> NotificationEntry:
+    if target_status == "Active":
+        title = "Phòng học đã được phê duyệt"
+        body = f"Phòng học '{group['name']}' đã được phê duyệt và sẵn sàng hoạt động."
+    else:
+        title = "Phòng học bị từ chối"
+        body = f"Phòng học '{group['name']}' đã bị từ chối. Lý do: {reason}"
+
+    return NotificationEntry(
+        user_id=group["createdBy"],
+        title=title,
+        body=body,
+        link_url=f"/groups/{group['groupId']}",
+    )
+
+
+def _build_audit_entry(
+    decision: GroupDecisionParams,
+    group: dict[str, Any],
+    target_status: Literal["Active", "Rejected"],
+) -> AuditLogEntry:
+    is_approve = target_status == "Active"
+    reason = (decision.reason_or_note or "").strip()
+    return AuditLogEntry(
+        actor_id=decision.actor.user_id,
+        action="APPROVE_GROUP" if is_approve else "REJECT_GROUP",
+        entity_type="study_groups",
+        entity_id=decision.group_id,
+        reason=decision.reason_or_note if is_approve else reason,
+        metadata={
+            "previousStatus": group["status"],
+            "newStatus": target_status,
+            "departmentId": group["departmentId"],
+        },
+    )
+
+
+def _apply_group_decision(
     pool: ConnectionPool,
     decision: GroupDecisionParams,
+    target_status: Literal["Active", "Rejected"],
 ) -> dict[str, Any]:
+    is_approve = target_status == "Active"
+    reason = (decision.reason_or_note or "").strip()
+    if not is_approve and not reason:
+        # [OPEN-08] [FR-GROUP-04] Từ chối phòng bắt buộc phải có lý do rõ ràng
+        raise AppError(400, "REJECTION_REASON_REQUIRED", "Bắt buộc nhập lý do khi từ chối phòng học.")
+
+    # [BR-04] [BR-05] [FR-ADMIN-05] [OPEN-08] Phê duyệt hoặc từ chối phòng chờ duyệt trong 1 transaction
     with pool.connection() as connection:
         with connection.transaction():
             locked_group = repository.get_study_group_for_update(connection, decision.group_id)
             group = _validate_pending_group_action(locked_group, decision.actor)
+            if is_approve:
+                _validate_approve_preconditions(group)
 
             updated_group = repository.update_group_approval_status(
                 connection,
                 UpdateGroupStatusPayload(
                     group_id=decision.group_id,
-                    status="Active",
-                    approved_by=decision.actor.user_id,
+                    status=target_status,
+                    approved_by=decision.actor.user_id if is_approve else None,
+                    rejection_reason=None if is_approve else reason,
                 ),
             )
-            repository.ensure_creator_is_leader(
-                connection,
-                decision.group_id,
-                group["createdBy"],
-            )
-            repository.create_audit_log(
-                connection,
-                AuditLogEntry(
-                    actor_id=decision.actor.user_id,
-                    action="APPROVE_GROUP",
-                    entity_type="study_groups",
-                    entity_id=decision.group_id,
-                    reason=decision.reason_or_note,
-                    metadata={
-                        "previousStatus": group["status"],
-                        "newStatus": "Active",
-                        "departmentId": group["departmentId"],
-                    },
-                ),
-            )
+            if is_approve:
+                repository.ensure_creator_is_leader(connection, decision.group_id, group["createdBy"])
+
+            repository.create_audit_log(connection, _build_audit_entry(decision, group, target_status))
             repository.create_notification(
                 connection,
-                NotificationEntry(
-                    user_id=group["createdBy"],
-                    title="Phòng học đã được phê duyệt",
-                    body=f"Phòng học '{group['name']}' đã được phê duyệt và sẵn sàng hoạt động.",
-                    link_url=f"/groups/{decision.group_id}",
-                ),
+                _build_decision_notification(group, target_status, reason),
             )
     return updated_group
+
+
+def approve_study_group(
+    pool: ConnectionPool,
+    decision: GroupDecisionParams,
+) -> dict[str, Any]:
+    return _apply_group_decision(pool, decision, "Active")
 
 
 def reject_study_group(
     pool: ConnectionPool,
     decision: GroupDecisionParams,
 ) -> dict[str, Any]:
-    # [OPEN-08] [FR-GROUP-04] Từ chối phòng bắt buộc phải có lý do rõ ràng
-    reason = (decision.reason_or_note or "").strip()
-    if not reason:
-        raise AppError(400, "REJECTION_REASON_REQUIRED", "Bắt buộc nhập lý do khi từ chối phòng học.")
-
-    with pool.connection() as connection:
-        with connection.transaction():
-            locked_group = repository.get_study_group_for_update(connection, decision.group_id)
-            group = _validate_pending_group_action(locked_group, decision.actor)
-
-            updated_group = repository.update_group_approval_status(
-                connection,
-                UpdateGroupStatusPayload(
-                    group_id=decision.group_id,
-                    status="Rejected",
-                    approved_by=decision.actor.user_id,
-                    rejection_reason=reason,
-                ),
-            )
-            repository.create_audit_log(
-                connection,
-                AuditLogEntry(
-                    actor_id=decision.actor.user_id,
-                    action="REJECT_GROUP",
-                    entity_type="study_groups",
-                    entity_id=decision.group_id,
-                    reason=reason,
-                    metadata={
-                        "previousStatus": group["status"],
-                        "newStatus": "Rejected",
-                        "departmentId": group["departmentId"],
-                    },
-                ),
-            )
-            repository.create_notification(
-                connection,
-                NotificationEntry(
-                    user_id=group["createdBy"],
-                    title="Phòng học bị từ chối",
-                    body=f"Phòng học '{group['name']}' đã bị từ chối. Lý do: {reason}",
-                    link_url=f"/groups/{decision.group_id}",
-                ),
-            )
-    return updated_group
+    return _apply_group_decision(pool, decision, "Rejected")
