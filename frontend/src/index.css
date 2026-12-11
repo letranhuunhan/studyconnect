@@ -1,3 +1,5 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -5,6 +7,7 @@
 @layer base {
   html {
     color-scheme: light;
+    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   }
 
   html.dark {
@@ -12,10 +15,32 @@
   }
 
   body {
-    @apply m-0 min-h-screen bg-slate-50 text-slate-900 antialiased transition-colors duration-200 dark:bg-slate-950 dark:text-slate-100;
+    @apply m-0 min-h-screen bg-ulc-bg font-sans text-ulc-text antialiased transition-colors duration-200 dark:bg-ulc-dark-bg dark:text-ulc-dark-text;
   }
 
   #root {
     @apply min-h-screen flex flex-col;
+  }
+}
+
+@layer components {
+  .ulc-card {
+    @apply rounded-ulc-card border border-ulc-border bg-ulc-surface dark:border-ulc-dark-border dark:bg-ulc-dark-surface;
+  }
+
+  .ulc-btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-ulc-control bg-ulc-primary px-[18px] py-3 text-sm font-semibold leading-[19px] text-white transition-colors hover:bg-ulc-primary-hover focus:outline-none focus:ring-2 focus:ring-ulc-primary/40 disabled:cursor-not-allowed disabled:opacity-60 dark:focus:ring-ulc-dark-accent/40;
+  }
+
+  .ulc-btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-ulc-control bg-ulc-accent-soft px-4 py-3 text-sm font-semibold leading-[19px] text-ulc-primary transition-colors hover:bg-[#DCE6FF] focus:outline-none focus:ring-2 focus:ring-ulc-primary/30 disabled:cursor-not-allowed disabled:border disabled:border-ulc-border disabled:bg-ulc-muted disabled:text-ulc-secondary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent dark:hover:bg-[#283963] dark:disabled:border-ulc-dark-border dark:disabled:bg-ulc-dark-muted dark:disabled:text-ulc-dark-secondary;
+  }
+
+  .ulc-input {
+    @apply w-full rounded-ulc-control border border-ulc-border bg-ulc-surface px-3.5 py-3 text-sm leading-[19px] text-ulc-text placeholder:text-ulc-secondary transition-colors focus:border-ulc-primary focus:outline-none focus:ring-2 focus:ring-ulc-primary/15 dark:border-ulc-dark-border dark:bg-ulc-dark-surface dark:text-ulc-dark-text dark:placeholder:text-ulc-dark-secondary dark:focus:border-ulc-dark-accent dark:focus:ring-ulc-dark-accent/20;
+  }
+
+  .ulc-select {
+    @apply w-full rounded-ulc-md border border-ulc-border bg-ulc-surface px-3 py-3 text-sm leading-[19px] text-ulc-text transition-colors focus:border-ulc-primary focus:outline-none focus:ring-2 focus:ring-ulc-primary/15 dark:border-ulc-dark-border dark:bg-ulc-dark-surface dark:text-ulc-dark-text dark:focus:border-ulc-dark-accent dark:focus:ring-ulc-dark-accent/20;
   }
 }

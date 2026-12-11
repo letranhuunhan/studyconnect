@@ -1,21 +1,14 @@
 import {
   AlertCircle,
   ArrowLeft,
-  BookOpen,
-  Building2,
-  CheckCircle2,
+  ChevronDown,
   Clock,
-  FileText,
-  FolderPlus,
   Globe,
-  GraduationCap,
   KeyRound,
   Loader2,
   Lock,
   Plus,
-  ShieldAlert,
   ShieldCheck,
-  Users,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -50,6 +43,21 @@ const COMMITMENT_RULES = [
   'Không đăng tải tài liệu vi phạm bản quyền, gian lận thi cử, spam hoặc nội dung trái nội quy nhà trường.',
   'Tôn trọng các thành viên, duy trì tương tác tích cực và chịu trách nhiệm quản lý phòng với vai trò Trưởng nhóm.',
   'Phòng mới tạo sẽ ở trạng thái Pending Approval và chỉ hoạt động công khai sau khi Admin phê duyệt.',
+]
+
+const APPROVAL_STEPS = [
+  {
+    code: '01',
+    text: 'Yêu cầu được gửi đến quản trị viên có thẩm quyền.',
+  },
+  {
+    code: '02',
+    text: 'Phòng chỉ mở tham gia sau khi được nhà trường phê duyệt.',
+  },
+  {
+    code: '03',
+    text: 'Khi phòng hoạt động, bạn sẽ là trưởng nhóm.',
+  },
 ]
 
 function validateCreateRoomForm(values) {
@@ -226,220 +234,258 @@ export default function CreateRoomPage() {
     setSubmitError('')
   }
 
-  const baseInputClass =
-    'w-full rounded-xl border bg-white py-2.5 pl-10 pr-3.5 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:outline-none focus:ring-2 dark:bg-slate-800/80 dark:text-slate-100 dark:placeholder:text-slate-500'
-
-  const getInputClass = (fieldName, extraClass = '') =>
+  const getFieldClass = (fieldName, baseClass = 'ulc-input', extraClass = '') =>
     [
-      baseInputClass,
+      baseClass,
       extraClass,
       fieldErrors[fieldName]
-        ? 'border-red-400 focus:border-red-500 focus:ring-red-500/20 dark:border-red-500/80'
-        : 'border-slate-300 focus:border-indigo-500 focus:ring-indigo-500/20 dark:border-slate-700 dark:focus:border-indigo-400',
-    ].join(' ')
+        ? '!border-ulc-danger !bg-ulc-danger-bg !text-ulc-danger placeholder:!text-ulc-danger/70 focus:!border-ulc-danger focus:!ring-ulc-danger/20 dark:!border-ulc-dark-danger dark:!bg-ulc-dark-danger-bg dark:!text-ulc-dark-danger dark:placeholder:!text-ulc-dark-danger/70'
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' ')
 
+  /* Màn hình xác nhận sau khi gửi thành công (Figma C05: Đã gửi yêu cầu tạo phòng) */
   if (createdRoom) {
     const isPrivate = createdRoom.privacy === ROOM_PRIVACY.PRIVATE
 
     return (
-      <section className="w-full max-w-2xl self-start rounded-2xl border border-slate-200 bg-white p-8 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-col items-center text-center">
-          <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400">
-            <Clock className="h-8 w-8" />
-          </div>
-
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3.5 py-1 text-xs font-semibold text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/50 dark:text-amber-300">
-            <Clock className="h-3.5 w-3.5" />
-            <span>Pending Approval (Chờ Admin duyệt)</span>
+      <div className="flex w-full flex-col gap-6">
+        <section className="flex flex-col gap-2">
+          <span className="text-xs font-bold uppercase leading-[17px] tracking-wide text-ulc-primary dark:text-ulc-dark-accent">
+            PHÒNG HỌC  /  XÁC NHẬN
           </span>
-
-          <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-            Gửi yêu cầu tạo phòng thành công!
+          <h1 className="text-3xl font-bold leading-tight tracking-tight text-ulc-text dark:text-ulc-dark-text sm:text-[38px] sm:leading-[52px]">
+            Đã gửi yêu cầu tạo phòng
           </h1>
-          <p className="mt-2 max-w-lg text-sm text-slate-600 dark:text-slate-300">
-            Phòng học <strong className="text-slate-900 dark:text-white">{createdRoom.name}</strong> đã được lưu và đang ở trạng thái{' '}
-            <strong className="text-amber-700 dark:text-amber-300">
-              Pending Approval (Chờ Admin duyệt)
-            </strong>
-            . Sau khi được phê duyệt, phòng sẽ tự động chuyển sang trạng thái Active và hiển thị cho sinh viên tìm kiếm.
+          <p className="text-[15px] leading-[21px] text-ulc-secondary dark:text-ulc-dark-secondary">
+            Yêu cầu của bạn đã vào hàng đợi của nhà trường và đang ở trạng thái Pending Approval.
           </p>
-        </div>
+        </section>
 
-        <dl className="mt-6 grid grid-cols-1 gap-3.5 rounded-2xl border border-slate-200 bg-slate-50 p-5 text-sm dark:border-slate-800 dark:bg-slate-800/50 sm:grid-cols-2">
-          <div>
-            <dt className="text-xs text-slate-500 dark:text-slate-400">Môn học</dt>
-            <dd className="mt-0.5 font-medium text-slate-900 dark:text-white">
-              {createdRoom.subject}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-slate-500 dark:text-slate-400">Khoa</dt>
-            <dd className="mt-0.5 font-medium text-slate-900 dark:text-white">
-              {createdRoom.faculty}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-slate-500 dark:text-slate-400">Ngành</dt>
-            <dd className="mt-0.5 font-medium text-slate-900 dark:text-white">
-              {createdRoom.major}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-slate-500 dark:text-slate-400">
-              Loại phòng &amp; Sĩ số tối đa
-            </dt>
-            <dd className="mt-0.5 font-medium text-slate-900 dark:text-white">
-              {isPrivate ? 'Riêng tư' : 'Công khai'} • Tối đa {createdRoom.maxMembers} thành viên
-            </dd>
-          </div>
-
-          {isPrivate && (
-            <div className="sm:col-span-2">
-              <dt className="text-xs text-slate-500 dark:text-slate-400">
-                Thiết lập phòng riêng tư
-              </dt>
-              <dd className="mt-1 flex flex-wrap items-center gap-2 text-xs font-medium text-slate-800 dark:text-slate-200">
-                {createdRoom.requireApproval && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-1 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                    Bật duyệt thành viên
-                  </span>
-                )}
-                {createdRoom.hasJoinCode && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2.5 py-1 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300">
-                    <KeyRound className="h-3.5 w-3.5" />
-                    Mã tham gia: <code className="font-mono font-bold">{createdRoom.joinCode}</code>
-                  </span>
-                )}
-              </dd>
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
+          {/* Phiếu yêu cầu (Trái) */}
+          <section className="ulc-card flex flex-1 flex-col gap-4 p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-2xl font-bold leading-[33px] text-ulc-text dark:text-ulc-dark-text">
+                {createdRoom.name}
+              </h2>
+              <span className="inline-flex items-center gap-1.5 rounded-ulc-badge bg-ulc-warning-bg px-3 py-2 text-xs font-semibold leading-[17px] text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning">
+                <Clock className="h-3.5 w-3.5" />
+                <span>Pending Approval (Chờ phê duyệt)</span>
+              </span>
             </div>
-          )}
 
-          <div className="sm:col-span-2">
-            <dt className="text-xs text-slate-500 dark:text-slate-400">
-              Mô tả mục tiêu học tập
-            </dt>
-            <dd className="mt-1 text-slate-700 dark:text-slate-300">
-              {createdRoom.description}
-            </dd>
-          </div>
-        </dl>
+            <div className="h-px w-full bg-ulc-border dark:bg-ulc-dark-border" />
 
-        <div className="mt-5 flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>
-            Phòng vừa tạo đã được lưu vào trình duyệt (localStorage). Khi quay lại trang <strong>Danh sách phòng</strong>, bạn có thể theo dõi trạng thái <strong>Pending Approval</strong> ngay ở đầu trang.
-          </span>
+            <dl className="flex flex-col gap-4 text-sm leading-[19px]">
+              <div className="flex items-center justify-between gap-4">
+                <dt className="font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
+                  Môn học
+                </dt>
+                <dd className="text-right font-semibold text-ulc-text dark:text-ulc-dark-text">
+                  {createdRoom.subject}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <dt className="font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
+                  Khoa
+                </dt>
+                <dd className="text-right font-semibold text-ulc-text dark:text-ulc-dark-text">
+                  {createdRoom.faculty}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <dt className="font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
+                  Ngành
+                </dt>
+                <dd className="text-right font-semibold text-ulc-text dark:text-ulc-dark-text">
+                  {createdRoom.major}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <dt className="font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
+                  Quy mô phòng
+                </dt>
+                <dd className="text-right font-semibold text-ulc-text dark:text-ulc-dark-text">
+                  Tối đa {createdRoom.maxMembers} thành viên
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <dt className="font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
+                  Quyền riêng tư
+                </dt>
+                <dd className="text-right font-semibold text-ulc-text dark:text-ulc-dark-text">
+                  {isPrivate ? 'Riêng tư' : 'Công khai'}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <dt className="font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
+                  Người gửi
+                </dt>
+                <dd className="text-right font-semibold text-ulc-text dark:text-ulc-dark-text">
+                  {createdRoom.leaderName}
+                </dd>
+              </div>
+
+              {isPrivate && (
+                <div className="flex flex-col gap-2 border-t border-ulc-border pt-4 dark:border-ulc-dark-border">
+                  <dt className="font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
+                    Thiết lập phòng riêng tư
+                  </dt>
+                  <dd className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                    {createdRoom.requireApproval && (
+                      <span className="inline-flex items-center gap-1.5 rounded-ulc-badge bg-ulc-accent-soft px-3 py-1.5 text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent">
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        <span>Bật duyệt thành viên</span>
+                      </span>
+                    )}
+                    {createdRoom.hasJoinCode && (
+                      <span className="inline-flex items-center gap-1.5 rounded-ulc-badge bg-ulc-warning-bg px-3 py-1.5 text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning">
+                        <KeyRound className="h-3.5 w-3.5" />
+                        <span>
+                          Mã tham gia:{' '}
+                          <code className="font-mono font-bold">
+                            {createdRoom.joinCode}
+                          </code>
+                        </span>
+                      </span>
+                    )}
+                  </dd>
+                </div>
+              )}
+
+              <div className="flex flex-col gap-1.5 border-t border-ulc-border pt-4 dark:border-ulc-dark-border">
+                <dt className="font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
+                  Mô tả mục tiêu học tập
+                </dt>
+                <dd className="leading-[21px] text-ulc-text dark:text-ulc-dark-text">
+                  {createdRoom.description}
+                </dd>
+              </div>
+            </dl>
+          </section>
+
+          {/* Bước tiếp theo (Phải - 330px theo Figma C05) */}
+          <aside className="flex w-full shrink-0 flex-col gap-3 rounded-ulc-card border border-ulc-border bg-ulc-muted p-6 dark:border-ulc-dark-border dark:bg-ulc-dark-muted lg:w-[330px]">
+            <h2 className="text-xl font-bold leading-[28px] text-ulc-text dark:text-ulc-dark-text">
+              Bước tiếp theo
+            </h2>
+            <p className="text-sm leading-[19px] text-ulc-secondary dark:text-ulc-dark-secondary">
+              Phòng chưa xuất hiện trong kết quả tìm kiếm. Khi được duyệt, phòng sẽ hoạt động và bạn trở thành trưởng nhóm.
+            </p>
+            <p className="text-[13px] leading-[18px] text-ulc-secondary dark:text-ulc-dark-secondary">
+              Phòng vừa tạo đã được lưu vào trình duyệt (localStorage) để bạn theo dõi trạng thái{' '}
+              <strong className="text-ulc-text dark:text-ulc-dark-text">
+                Pending Approval
+              </strong>{' '}
+              ngay ở đầu trang Khám phá phòng.
+            </p>
+
+            <div className="mt-2 flex flex-col gap-2.5">
+              <Link to="/rooms" className="ulc-btn-primary w-full">
+                <ArrowLeft className="h-4 w-4" />
+                <span>Quay lại tìm phòng</span>
+              </Link>
+              <button
+                type="button"
+                onClick={handleCreateAnother}
+                className="ulc-btn-secondary w-full"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Tạo phòng học khác</span>
+              </button>
+            </div>
+          </aside>
         </div>
-
-        <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-          <button
-            type="button"
-            onClick={handleCreateAnother}
-            className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Tạo phòng học khác</span>
-          </button>
-
-          <Link
-            to="/rooms"
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 dark:bg-indigo-500 dark:hover:bg-indigo-400 dark:focus:ring-offset-slate-900"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span>Quay lại danh sách phòng</span>
-          </Link>
-        </div>
-      </section>
+      </div>
     )
   }
 
   const errorCount = Object.keys(fieldErrors).length
 
   return (
-    <div className="w-full max-w-3xl self-start space-y-5">
-      <div className="flex items-center justify-between">
-        <Link
-          to="/rooms"
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 transition-colors hover:text-indigo-600 dark:text-slate-400 dark:hover:text-indigo-400"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          <span>Quay lại danh sách phòng học</span>
-        </Link>
-      </div>
-
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-8">
-        <div className="mb-6 flex items-start gap-4 border-b border-slate-100 pb-6 dark:border-slate-800">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-400">
-            <FolderPlus className="h-6 w-6" />
-          </div>
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-              Tạo phòng học mới
-            </h1>
-            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-              Điền đầy đủ thông tin phòng học và xác nhận cam kết. Yêu cầu sẽ được gửi tới Admin để phê duyệt trước khi mở hoạt động.
-            </p>
-          </div>
+    <div className="flex w-full flex-col gap-6">
+      {/* Tiêu đề trang (Figma C04) */}
+      <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div className="flex flex-col gap-2">
+          <span className="text-xs font-bold uppercase leading-[17px] tracking-wide text-ulc-primary dark:text-ulc-dark-accent">
+            PHÒNG HỌC  /  YÊU CẦU MỚI
+          </span>
+          <h1 className="text-3xl font-bold leading-tight tracking-tight text-ulc-text dark:text-ulc-dark-text sm:text-[38px] sm:leading-[52px]">
+            Tạo phòng học
+          </h1>
+          <p className="text-[15px] leading-[21px] text-ulc-secondary dark:text-ulc-dark-secondary">
+            Điền thông tin để gửi yêu cầu phê duyệt đến nhà trường.
+          </p>
         </div>
 
-        {(submitError || errorCount > 0) && (
-          <div
-            role="alert"
-            className="mb-6 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
-          >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>
-              {submitError ||
-                `Vui lòng kiểm tra và hoàn thiện ${errorCount} mục đang báo lỗi bên dưới trước khi gửi yêu cầu.`}
-            </span>
-          </div>
-        )}
+        <Link to="/rooms" className="ulc-btn-secondary shrink-0">
+          <ArrowLeft className="h-4 w-4" />
+          <span>Quay lại tìm phòng</span>
+        </Link>
+      </section>
 
-        <form onSubmit={handleSubmit} noValidate className="space-y-6">
-          {/* Tên phòng học */}
-          <div>
-            <label
-              htmlFor="room-name"
-              className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-200"
+      {/* Biểu mẫu (Trái) và Hướng dẫn xét duyệt (Phải - 310px theo Figma C04) */}
+      <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
+        {/* Cột trái: Thông tin phòng */}
+        <section className="ulc-card flex-1 p-6">
+          <h2 className="mb-4 text-xl font-bold leading-[28px] text-ulc-text dark:text-ulc-dark-text">
+            Thông tin phòng
+          </h2>
+
+          {(submitError || errorCount > 0) && (
+            <div
+              role="alert"
+              className="mb-5 flex items-start gap-2.5 rounded-ulc-control border border-ulc-danger bg-ulc-danger-bg px-4 py-3 text-sm leading-[19px] text-ulc-danger dark:border-ulc-dark-danger dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger"
             >
-              Tên phòng học <span className="text-red-500">*</span>
-            </label>
-            <div className="relative">
-              <FileText className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                {submitError ||
+                  `Chưa thể gửi yêu cầu: vui lòng kiểm tra và hoàn thiện ${errorCount} mục đang báo lỗi bên dưới.`}
+              </span>
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
+            {/* Tên phòng * */}
+            <div className="flex flex-col gap-2">
+              <label
+                htmlFor="room-name"
+                className="text-sm font-semibold leading-[19px] text-ulc-text dark:text-ulc-dark-text"
+              >
+                Tên phòng <span className="text-ulc-danger dark:text-ulc-dark-danger">*</span>
+              </label>
               <input
                 id="room-name"
                 name="name"
                 type="text"
-                placeholder="VD: Ôn thi Cấu trúc Dữ liệu & Giải thuật — Nhóm tối T3/T5"
+                placeholder="Ví dụ: Ôn tập Xác suất thống kê"
                 value={formValues.name}
                 onChange={handleInputChange}
                 disabled={isSubmitting}
-                className={getInputClass('name')}
+                className={getFieldClass('name')}
               />
+              {fieldErrors.name ? (
+                <p className="text-[13px] leading-[18px] text-ulc-danger dark:text-ulc-dark-danger">
+                  {fieldErrors.name}
+                </p>
+              ) : (
+                <p className="text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
+                  Tối thiểu 5 ký tự, nêu rõ môn học hoặc mục tiêu chính của nhóm.
+                </p>
+              )}
             </div>
-            {fieldErrors.name ? (
-              <p className="mt-1 text-xs font-medium text-red-600 dark:text-red-400">
-                {fieldErrors.name}
-              </p>
-            ) : (
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Tối thiểu 5 ký tự, nên nêu rõ môn học hoặc mục tiêu chính của nhóm.
-              </p>
-            )}
-          </div>
 
-          {/* Môn học & Sĩ số tối đa */}
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
-            <div className="sm:col-span-2">
-              <label
-                htmlFor="room-subject"
-                className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-200"
-              >
-                Môn học <span className="text-red-500">*</span>
-              </label>
-              <div className="relative">
-                <BookOpen className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            {/* Môn học * & Sĩ số tối đa * */}
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+              <div className="flex flex-col gap-2 sm:col-span-2">
+                <label
+                  htmlFor="room-subject"
+                  className="text-sm font-semibold leading-[19px] text-ulc-text dark:text-ulc-dark-text"
+                >
+                  Môn học <span className="text-ulc-danger dark:text-ulc-dark-danger">*</span>
+                </label>
                 <input
                   id="room-subject"
                   name="subject"
@@ -449,30 +495,28 @@ export default function CreateRoomPage() {
                   value={formValues.subject}
                   onChange={handleInputChange}
                   disabled={isSubmitting}
-                  className={getInputClass('subject')}
+                  className={getFieldClass('subject')}
                 />
                 <datalist id="subject-suggestions">
                   {SUBJECT_SUGGESTIONS.map((subject) => (
                     <option key={subject} value={subject} />
                   ))}
                 </datalist>
+                {fieldErrors.subject && (
+                  <p className="text-[13px] leading-[18px] text-ulc-danger dark:text-ulc-dark-danger">
+                    {fieldErrors.subject}
+                  </p>
+                )}
               </div>
-              {fieldErrors.subject && (
-                <p className="mt-1 text-xs font-medium text-red-600 dark:text-red-400">
-                  {fieldErrors.subject}
-                </p>
-              )}
-            </div>
 
-            <div>
-              <label
-                htmlFor="room-max-members"
-                className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-200"
-              >
-                Sĩ số tối đa <span className="text-red-500">*</span>
-              </label>
-              <div className="relative">
-                <Users className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <div className="flex flex-col gap-2">
+                <label
+                  htmlFor="room-max-members"
+                  className="text-sm font-semibold leading-[19px] text-ulc-text dark:text-ulc-dark-text"
+                >
+                  Quy mô (Sĩ số tối đa){' '}
+                  <span className="text-ulc-danger dark:text-ulc-dark-danger">*</span>
+                </label>
                 <input
                   id="room-max-members"
                   name="maxMembers"
@@ -480,365 +524,389 @@ export default function CreateRoomPage() {
                   min={MIN_MEMBERS}
                   max={MAX_MEMBERS}
                   step={1}
-                  placeholder="2 - 50"
+                  placeholder="Số lượng tối đa"
                   value={formValues.maxMembers}
                   onChange={handleInputChange}
                   disabled={isSubmitting}
-                  className={getInputClass('maxMembers')}
+                  className={getFieldClass('maxMembers')}
                 />
+                {fieldErrors.maxMembers ? (
+                  <p className="text-[13px] leading-[18px] text-ulc-danger dark:text-ulc-dark-danger">
+                    {fieldErrors.maxMembers}
+                  </p>
+                ) : (
+                  <p className="text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
+                    Từ {MIN_MEMBERS} đến {MAX_MEMBERS} thành viên
+                  </p>
+                )}
               </div>
-              {fieldErrors.maxMembers ? (
-                <p className="mt-1 text-xs font-medium text-red-600 dark:text-red-400">
-                  {fieldErrors.maxMembers}
-                </p>
-              ) : (
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  Từ {MIN_MEMBERS} đến {MAX_MEMBERS} người
-                </p>
-              )}
-            </div>
-          </div>
-
-          {/* Khoa & Ngành */}
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-            <div>
-              <label
-                htmlFor="room-faculty"
-                className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-200"
-              >
-                Khoa <span className="text-red-500">*</span>
-              </label>
-              <div className="relative">
-                <Building2 className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <select
-                  id="room-faculty"
-                  name="faculty"
-                  value={formValues.faculty}
-                  onChange={handleInputChange}
-                  disabled={isSubmitting}
-                  className={getInputClass('faculty')}
-                >
-                  <option value="">-- Chọn khoa --</option>
-                  {FACULTY_OPTIONS.map((faculty) => (
-                    <option key={faculty} value={faculty}>
-                      {faculty}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {fieldErrors.faculty && (
-                <p className="mt-1 text-xs font-medium text-red-600 dark:text-red-400">
-                  {fieldErrors.faculty}
-                </p>
-              )}
             </div>
 
-            <div>
-              <label
-                htmlFor="room-major"
-                className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-200"
-              >
-                Ngành <span className="text-red-500">*</span>
-              </label>
-              <div className="relative">
-                <GraduationCap className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <select
-                  id="room-major"
-                  name="major"
-                  value={formValues.major}
-                  onChange={handleInputChange}
-                  disabled={isSubmitting || !formValues.faculty}
-                  className={getInputClass(
-                    'major',
-                    !formValues.faculty ? 'cursor-not-allowed opacity-60' : '',
-                  )}
-                >
-                  <option value="">
-                    {formValues.faculty
-                      ? '-- Chọn ngành --'
-                      : '-- Chọn khoa trước --'}
-                  </option>
-                  {majorOptions.map((major) => (
-                    <option key={major} value={major}>
-                      {major}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {fieldErrors.major && (
-                <p className="mt-1 text-xs font-medium text-red-600 dark:text-red-400">
-                  {fieldErrors.major}
-                </p>
-              )}
-            </div>
-          </div>
-
-          {/* Loại phòng (Công khai / Riêng tư) */}
-          <fieldset className="space-y-3">
-            <legend className="text-sm font-medium text-slate-700 dark:text-slate-200">
-              Loại phòng <span className="text-red-500">*</span>
-            </legend>
-
+            {/* Khoa * & Ngành * */}
             <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-              <button
-                type="button"
-                onClick={() => handlePrivacyChange(ROOM_PRIVACY.PUBLIC)}
-                disabled={isSubmitting}
-                className={[
-                  'flex items-start gap-3 rounded-xl border p-4 text-left transition-all focus:outline-none focus:ring-2 focus:ring-indigo-500',
-                  formValues.privacy === ROOM_PRIVACY.PUBLIC
-                    ? 'border-indigo-500 bg-indigo-50/70 ring-1 ring-indigo-500 dark:border-indigo-400 dark:bg-indigo-500/15'
-                    : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800/50 dark:hover:border-slate-600',
-                ].join(' ')}
-              >
-                <span
-                  className={[
-                    'mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg',
-                    formValues.privacy === ROOM_PRIVACY.PUBLIC
-                      ? 'bg-indigo-600 text-white dark:bg-indigo-500'
-                      : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400',
-                  ].join(' ')}
+              <div className="flex flex-col gap-2">
+                <label
+                  htmlFor="room-faculty"
+                  className="text-sm font-semibold leading-[19px] text-ulc-text dark:text-ulc-dark-text"
                 >
-                  <Globe className="h-4 w-4" />
-                </span>
-                <div>
-                  <div className="text-sm font-semibold text-slate-900 dark:text-white">
-                    Công khai (Public)
-                  </div>
-                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                    Sinh viên trong trường dễ dàng tìm thấy và tham gia học nhóm khi còn chỗ.
-                  </p>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handlePrivacyChange(ROOM_PRIVACY.PRIVATE)}
-                disabled={isSubmitting}
-                className={[
-                  'flex items-start gap-3 rounded-xl border p-4 text-left transition-all focus:outline-none focus:ring-2 focus:ring-indigo-500',
-                  formValues.privacy === ROOM_PRIVACY.PRIVATE
-                    ? 'border-violet-500 bg-violet-50/70 ring-1 ring-violet-500 dark:border-violet-400 dark:bg-violet-500/15'
-                    : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800/50 dark:hover:border-slate-600',
-                ].join(' ')}
-              >
-                <span
-                  className={[
-                    'mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg',
-                    formValues.privacy === ROOM_PRIVACY.PRIVATE
-                      ? 'bg-violet-600 text-white dark:bg-violet-500'
-                      : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400',
-                  ].join(' ')}
-                >
-                  <Lock className="h-4 w-4" />
-                </span>
-                <div>
-                  <div className="text-sm font-semibold text-slate-900 dark:text-white">
-                    Riêng tư (Private)
-                  </div>
-                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                    Kiểm soát thành viên bằng mã tham gia hoặc bật chế độ duyệt thành viên.
-                  </p>
-                </div>
-              </button>
-            </div>
-
-            {/* Tùy chọn mở rộng khi chọn Phòng Riêng tư */}
-            {formValues.privacy === ROOM_PRIVACY.PRIVATE && (
-              <div className="space-y-4 rounded-xl border border-violet-200 bg-violet-50/50 p-4 dark:border-violet-800/60 dark:bg-violet-950/25">
-                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-violet-800 dark:text-violet-300">
-                  <ShieldCheck className="h-4 w-4" />
-                  <span>Tùy chọn bảo mật phòng riêng tư</span>
-                </div>
-
-                <label className="flex cursor-pointer items-start gap-3">
-                  <input
-                    type="checkbox"
-                    name="requireApproval"
-                    checked={formValues.requireApproval}
+                  Khoa <span className="text-ulc-danger dark:text-ulc-dark-danger">*</span>
+                </label>
+                <div className="relative">
+                  <select
+                    id="room-faculty"
+                    name="faculty"
+                    value={formValues.faculty}
                     onChange={handleInputChange}
                     disabled={isSubmitting}
-                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-800"
-                  />
-                  <span className="text-sm text-slate-700 dark:text-slate-200">
-                    <strong className="font-medium">Bật duyệt thành viên</strong>
-                    <span className="block text-xs text-slate-500 dark:text-slate-400">
-                      Trưởng nhóm hoặc Phó nhóm phải chấp thuận yêu cầu trước khi sinh viên vào phòng.
-                    </span>
-                  </span>
-                </label>
+                    className={getFieldClass(
+                      'faculty',
+                      'ulc-select appearance-none pr-9 cursor-pointer',
+                    )}
+                  >
+                    <option value="">Chọn khoa</option>
+                    {FACULTY_OPTIONS.map((faculty) => (
+                      <option key={faculty} value={faculty}>
+                        {faculty}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ulc-secondary dark:text-ulc-dark-secondary" />
+                </div>
+                {fieldErrors.faculty && (
+                  <p className="text-[13px] leading-[18px] text-ulc-danger dark:text-ulc-dark-danger">
+                    {fieldErrors.faculty}
+                  </p>
+                )}
+              </div>
 
-                <div className="space-y-2.5">
-                  <label className="flex cursor-pointer items-start gap-3">
+              <div className="flex flex-col gap-2">
+                <label
+                  htmlFor="room-major"
+                  className="text-sm font-semibold leading-[19px] text-ulc-text dark:text-ulc-dark-text"
+                >
+                  Ngành <span className="text-ulc-danger dark:text-ulc-dark-danger">*</span>
+                </label>
+                <div className="relative">
+                  <select
+                    id="room-major"
+                    name="major"
+                    value={formValues.major}
+                    onChange={handleInputChange}
+                    disabled={isSubmitting || !formValues.faculty}
+                    className={getFieldClass(
+                      'major',
+                      'ulc-select appearance-none pr-9',
+                      !formValues.faculty
+                        ? 'cursor-not-allowed bg-ulc-muted opacity-70 dark:bg-ulc-dark-muted'
+                        : 'cursor-pointer',
+                    )}
+                  >
+                    <option value="">
+                      {formValues.faculty ? 'Chọn ngành' : 'Chọn khoa trước'}
+                    </option>
+                    {majorOptions.map((major) => (
+                      <option key={major} value={major}>
+                        {major}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ulc-secondary dark:text-ulc-dark-secondary" />
+                </div>
+                {fieldErrors.major && (
+                  <p className="text-[13px] leading-[18px] text-ulc-danger dark:text-ulc-dark-danger">
+                    {fieldErrors.major}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* Loại phòng (Công khai / Riêng tư) */}
+            <fieldset className="flex flex-col gap-2.5">
+              <legend className="text-sm font-semibold leading-[19px] text-ulc-text dark:text-ulc-dark-text">
+                Quyền riêng tư{' '}
+                <span className="text-ulc-danger dark:text-ulc-dark-danger">*</span>
+              </legend>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => handlePrivacyChange(ROOM_PRIVACY.PUBLIC)}
+                  disabled={isSubmitting}
+                  className={[
+                    'flex items-start gap-3 rounded-ulc-md border p-3.5 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-ulc-primary/30',
+                    formValues.privacy === ROOM_PRIVACY.PUBLIC
+                      ? 'border-ulc-primary bg-ulc-accent-soft dark:border-ulc-dark-accent dark:bg-ulc-dark-accent-soft'
+                      : 'border-ulc-border bg-ulc-surface hover:border-ulc-primary/50 dark:border-ulc-dark-border dark:bg-ulc-dark-surface dark:hover:border-ulc-dark-accent/50',
+                  ].join(' ')}
+                >
+                  <span
+                    className={[
+                      'mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-ulc-sm',
+                      formValues.privacy === ROOM_PRIVACY.PUBLIC
+                        ? 'bg-ulc-primary text-white'
+                        : 'bg-ulc-muted text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary',
+                    ].join(' ')}
+                  >
+                    <Globe className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <div className="text-sm font-semibold leading-[19px] text-ulc-text dark:text-ulc-dark-text">
+                      Công khai (Public)
+                    </div>
+                    <p className="mt-0.5 text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
+                      Sinh viên dễ dàng tìm thấy và tham gia học nhóm khi còn chỗ.
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handlePrivacyChange(ROOM_PRIVACY.PRIVATE)}
+                  disabled={isSubmitting}
+                  className={[
+                    'flex items-start gap-3 rounded-ulc-md border p-3.5 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-ulc-primary/30',
+                    formValues.privacy === ROOM_PRIVACY.PRIVATE
+                      ? 'border-ulc-primary bg-ulc-accent-soft dark:border-ulc-dark-accent dark:bg-ulc-dark-accent-soft'
+                      : 'border-ulc-border bg-ulc-surface hover:border-ulc-primary/50 dark:border-ulc-dark-border dark:bg-ulc-dark-surface dark:hover:border-ulc-dark-accent/50',
+                  ].join(' ')}
+                >
+                  <span
+                    className={[
+                      'mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-ulc-sm',
+                      formValues.privacy === ROOM_PRIVACY.PRIVATE
+                        ? 'bg-ulc-primary text-white'
+                        : 'bg-ulc-muted text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary',
+                    ].join(' ')}
+                  >
+                    <Lock className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <div className="text-sm font-semibold leading-[19px] text-ulc-text dark:text-ulc-dark-text">
+                      Riêng tư (Private)
+                    </div>
+                    <p className="mt-0.5 text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
+                      Kiểm soát thành viên bằng duyệt thủ công hoặc mã tham gia.
+                    </p>
+                  </div>
+                </button>
+              </div>
+
+              {/* Quyền vào phòng riêng (Figma C07) */}
+              {formValues.privacy === ROOM_PRIVACY.PRIVATE && (
+                <div className="mt-1 flex flex-col gap-3.5 rounded-ulc-md border border-ulc-border bg-ulc-muted p-4 dark:border-ulc-dark-border dark:bg-ulc-dark-muted">
+                  <div className="flex items-center gap-2 text-sm font-bold leading-[19px] text-ulc-text dark:text-ulc-dark-text">
+                    <ShieldCheck className="h-4 w-4 text-ulc-primary dark:text-ulc-dark-accent" />
+                    <span>Quyền vào phòng riêng</span>
+                  </div>
+
+                  <label className="flex cursor-pointer items-start gap-2.5">
                     <input
                       type="checkbox"
-                      name="useJoinCode"
-                      checked={formValues.useJoinCode}
+                      name="requireApproval"
+                      checked={formValues.requireApproval}
                       onChange={handleInputChange}
                       disabled={isSubmitting}
-                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-800"
+                      className="mt-0.5 h-4 w-4 rounded border-ulc-border accent-ulc-primary dark:border-ulc-dark-border"
                     />
-                    <span className="text-sm text-slate-700 dark:text-slate-200">
-                      <strong className="font-medium">Sử dụng mã tham gia (Join Code)</strong>
-                      <span className="block text-xs text-slate-500 dark:text-slate-400">
-                        Thành viên cần nhập đúng mã mời để gửi yêu cầu hoặc vào phòng riêng tư.
+                    <span className="text-sm leading-[19px] text-ulc-text dark:text-ulc-dark-text">
+                      <strong className="font-semibold">Bật duyệt thành viên</strong>
+                      <span className="mt-0.5 block text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
+                        Trưởng nhóm hoặc Phó nhóm phải chấp thuận yêu cầu trước khi sinh viên vào phòng.
                       </span>
                     </span>
                   </label>
 
-                  {formValues.useJoinCode && (
-                    <div className="pl-7">
-                      <label
-                        htmlFor="room-join-code"
-                        className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-200"
-                      >
-                        Mã tham gia <span className="text-red-500">*</span>
-                      </label>
-                      <div className="relative max-w-xs">
-                        <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                        <input
-                          id="room-join-code"
-                          name="joinCode"
-                          type="text"
-                          placeholder="VD: CNPM2026"
-                          value={formValues.joinCode}
-                          onChange={handleInputChange}
-                          disabled={isSubmitting}
-                          className={getInputClass('joinCode', 'uppercase')}
-                        />
+                  <div className="flex flex-col gap-2.5">
+                    <label className="flex cursor-pointer items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        name="useJoinCode"
+                        checked={formValues.useJoinCode}
+                        onChange={handleInputChange}
+                        disabled={isSubmitting}
+                        className="mt-0.5 h-4 w-4 rounded border-ulc-border accent-ulc-primary dark:border-ulc-dark-border"
+                      />
+                      <span className="text-sm leading-[19px] text-ulc-text dark:text-ulc-dark-text">
+                        <strong className="font-semibold">
+                          Sử dụng mã tham gia (Join Code)
+                        </strong>
+                        <span className="mt-0.5 block text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
+                          Thành viên cần nhập đúng mã mời để gửi yêu cầu hoặc vào phòng riêng tư.
+                        </span>
+                      </span>
+                    </label>
+
+                    {formValues.useJoinCode && (
+                      <div className="pl-6 sm:pl-7">
+                        <label
+                          htmlFor="room-join-code"
+                          className="mb-1.5 block text-xs font-semibold leading-[17px] text-ulc-text dark:text-ulc-dark-text"
+                        >
+                          Mã hoặc mật khẩu{' '}
+                          <span className="text-ulc-danger dark:text-ulc-dark-danger">*</span>
+                        </label>
+                        <div className="relative max-w-xs">
+                          <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ulc-secondary dark:text-ulc-dark-secondary" />
+                          <input
+                            id="room-join-code"
+                            name="joinCode"
+                            type="text"
+                            placeholder="VD: CNPM2026"
+                            value={formValues.joinCode}
+                            onChange={handleInputChange}
+                            disabled={isSubmitting}
+                            className={getFieldClass('joinCode', 'ulc-input', 'pl-10 uppercase')}
+                          />
+                        </div>
+                        {fieldErrors.joinCode && (
+                          <p className="mt-1.5 text-[13px] leading-[18px] text-ulc-danger dark:text-ulc-dark-danger">
+                            {fieldErrors.joinCode}
+                          </p>
+                        )}
                       </div>
-                      {fieldErrors.joinCode && (
-                        <p className="mt-1 text-xs font-medium text-red-600 dark:text-red-400">
-                          {fieldErrors.joinCode}
-                        </p>
-                      )}
-                    </div>
+                    )}
+                  </div>
+
+                  {fieldErrors.privateOptions && (
+                    <p className="text-[13px] leading-[18px] text-ulc-danger dark:text-ulc-dark-danger">
+                      {fieldErrors.privateOptions}
+                    </p>
                   )}
                 </div>
+              )}
+            </fieldset>
 
-                {fieldErrors.privateOptions && (
-                  <p className="text-xs font-medium text-red-600 dark:text-red-400">
-                    {fieldErrors.privateOptions}
-                  </p>
-                )}
+            {/* Mô tả mục tiêu học tập * */}
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="room-description"
+                  className="text-sm font-semibold leading-[19px] text-ulc-text dark:text-ulc-dark-text"
+                >
+                  Mô tả mục tiêu học tập{' '}
+                  <span className="text-ulc-danger dark:text-ulc-dark-danger">*</span>
+                </label>
+                <span className="text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
+                  {formValues.description.trim().length}/1000
+                </span>
               </div>
-            )}
-          </fieldset>
-
-          {/* Mô tả mục tiêu học tập */}
-          <div>
-            <div className="mb-1.5 flex items-center justify-between">
-              <label
-                htmlFor="room-description"
-                className="block text-sm font-medium text-slate-700 dark:text-slate-200"
-              >
-                Mô tả mục tiêu học tập <span className="text-red-500">*</span>
-              </label>
-              <span className="text-xs text-slate-400 dark:text-slate-500">
-                {formValues.description.trim().length}/1000
-              </span>
-            </div>
-            <textarea
-              id="room-description"
-              name="description"
-              rows={4}
-              placeholder="Mô tả rõ nội dung dự kiến học, lịch trao đổi mong muốn, đối tượng phù hợp và mục tiêu đầu ra của nhóm..."
-              value={formValues.description}
-              onChange={handleInputChange}
-              disabled={isSubmitting}
-              className={[
-                'w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:outline-none focus:ring-2 dark:bg-slate-800/80 dark:text-slate-100 dark:placeholder:text-slate-500',
-                fieldErrors.description
-                  ? 'border-red-400 focus:border-red-500 focus:ring-red-500/20 dark:border-red-500/80'
-                  : 'border-slate-300 focus:border-indigo-500 focus:ring-indigo-500/20 dark:border-slate-700 dark:focus:border-indigo-400',
-              ].join(' ')}
-            />
-            {fieldErrors.description && (
-              <p className="mt-1 text-xs font-medium text-red-600 dark:text-red-400">
-                {fieldErrors.description}
-              </p>
-            )}
-          </div>
-
-          {/* Khung Cam kết khi tạo phòng học */}
-          <div
-            className={[
-              'rounded-2xl border p-5 transition-colors',
-              fieldErrors.purposeCommitted
-                ? 'border-red-300 bg-red-50/50 dark:border-red-800/70 dark:bg-red-950/25'
-                : 'border-amber-200 bg-amber-50/60 dark:border-amber-900/60 dark:bg-amber-950/25',
-            ].join(' ')}
-          >
-            <div className="mb-3 flex items-center gap-2.5">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">
-                <ShieldAlert className="h-4 w-4" />
-              </span>
-              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                Cam kết khi tạo phòng học
-              </h2>
-            </div>
-
-            <ul className="mb-4 list-disc space-y-1.5 pl-5 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-              {COMMITMENT_RULES.map((rule) => (
-                <li key={rule}>{rule}</li>
-              ))}
-            </ul>
-
-            <label
-              htmlFor="purpose-committed"
-              className="flex cursor-pointer items-start gap-3 rounded-xl border border-amber-200/80 bg-white/90 p-3.5 dark:border-amber-900/50 dark:bg-slate-900/80"
-            >
-              <input
-                id="purpose-committed"
-                name="purposeCommitted"
-                type="checkbox"
-                checked={formValues.purposeCommitted}
+              <textarea
+                id="room-description"
+                name="description"
+                rows={4}
+                placeholder="Nội dung, mục tiêu học tập và kế hoạch sinh hoạt của nhóm..."
+                value={formValues.description}
                 onChange={handleInputChange}
                 disabled={isSubmitting}
-                className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-800"
+                className={getFieldClass(
+                  'description',
+                  'w-full rounded-ulc-md border border-ulc-border bg-ulc-surface p-3 text-sm leading-[19px] text-ulc-text placeholder:text-ulc-secondary transition-colors focus:border-ulc-primary focus:outline-none focus:ring-2 focus:ring-ulc-primary/15 dark:border-ulc-dark-border dark:bg-ulc-dark-surface dark:text-ulc-dark-text dark:placeholder:text-ulc-dark-secondary dark:focus:border-ulc-dark-accent dark:focus:ring-ulc-dark-accent/20',
+                )}
               />
-              <span className="text-sm font-medium text-slate-800 dark:text-slate-100">
-                Tôi cam kết tuân thủ quy định của StudyConnect và chịu trách nhiệm quản lý phòng học{' '}
-                <span className="text-red-500">*</span>
-              </span>
-            </label>
-
-            {fieldErrors.purposeCommitted && (
-              <p className="mt-2 text-xs font-medium text-red-600 dark:text-red-400">
-                {fieldErrors.purposeCommitted}
-              </p>
-            )}
-          </div>
-
-          {/* Nút hành động */}
-          <div className="flex flex-col-reverse gap-3 border-t border-slate-100 pt-5 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-end">
-            <Link
-              to="/rooms"
-              className="inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-            >
-              Hủy bỏ
-            </Link>
-
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-6 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-indigo-500 dark:hover:bg-indigo-400 dark:focus:ring-offset-slate-900"
-            >
-              {isSubmitting ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Đang gửi yêu cầu...</span>
-                </>
-              ) : (
-                <>
-                  <FolderPlus className="h-4 w-4" />
-                  <span>Gửi yêu cầu tạo phòng</span>
-                </>
+              {fieldErrors.description && (
+                <p className="text-[13px] leading-[18px] text-ulc-danger dark:text-ulc-dark-danger">
+                  {fieldErrors.description}
+                </p>
               )}
-            </button>
-          </div>
-        </form>
-      </section>
+            </div>
+
+            {/* Đường phân cách 1px (Figma C04) */}
+            <div className="h-px w-full bg-ulc-border dark:bg-ulc-dark-border" />
+
+            {/* Khung Cam kết khi tạo phòng học */}
+            <div
+              className={[
+                'flex flex-col gap-3 rounded-ulc-md border p-4 transition-colors',
+                fieldErrors.purposeCommitted
+                  ? 'border-ulc-danger bg-ulc-danger-bg dark:border-ulc-dark-danger dark:bg-ulc-dark-danger-bg'
+                  : 'border-ulc-border bg-ulc-muted dark:border-ulc-dark-border dark:bg-ulc-dark-muted',
+              ].join(' ')}
+            >
+              <h3 className="text-sm font-bold leading-[19px] text-ulc-text dark:text-ulc-dark-text">
+                Cam kết khi tạo phòng học
+              </h3>
+
+              <ul className="list-disc space-y-1.5 pl-5 text-[13px] leading-[18px] text-ulc-secondary dark:text-ulc-dark-secondary">
+                {COMMITMENT_RULES.map((rule) => (
+                  <li key={rule}>{rule}</li>
+                ))}
+              </ul>
+
+              <label
+                htmlFor="purpose-committed"
+                className="flex cursor-pointer items-start gap-2.5 rounded-ulc-control border border-ulc-border bg-ulc-surface p-3 dark:border-ulc-dark-border dark:bg-ulc-dark-surface"
+              >
+                <input
+                  id="purpose-committed"
+                  name="purposeCommitted"
+                  type="checkbox"
+                  checked={formValues.purposeCommitted}
+                  onChange={handleInputChange}
+                  disabled={isSubmitting}
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-ulc-border accent-ulc-primary dark:border-ulc-dark-border"
+                />
+                <span className="text-sm leading-[19px] text-ulc-text dark:text-ulc-dark-text">
+                  Tôi cam kết sử dụng phòng đúng mục đích học tập và tuân thủ quy định của StudyConnect.{' '}
+                  <span className="text-ulc-danger dark:text-ulc-dark-danger">*</span>
+                </span>
+              </label>
+
+              {fieldErrors.purposeCommitted && (
+                <p className="text-[13px] leading-[18px] text-ulc-danger dark:text-ulc-dark-danger">
+                  {fieldErrors.purposeCommitted}
+                </p>
+              )}
+            </div>
+
+            {/* Nút hành động */}
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="ulc-btn-primary"
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Đang gửi yêu cầu...</span>
+                  </>
+                ) : (
+                  <span>Gửi yêu cầu phê duyệt</span>
+                )}
+              </button>
+
+              <Link to="/rooms" className="ulc-btn-secondary">
+                Hủy bỏ
+              </Link>
+            </div>
+          </form>
+        </section>
+
+        {/* Cột phải: Các bước xét duyệt (310px theo Figma C04) */}
+        <aside className="ulc-card flex w-full shrink-0 flex-col gap-[15px] p-6 lg:w-[310px]">
+          <h2 className="text-xl font-bold leading-[28px] text-ulc-text dark:text-ulc-dark-text">
+            Sau khi gửi
+          </h2>
+
+          <span className="inline-flex w-fit items-center gap-1.5 rounded-ulc-badge bg-ulc-warning-bg px-3 py-2 text-xs font-semibold leading-[17px] text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning">
+            <Clock className="h-3.5 w-3.5" />
+            <span>Chờ phê duyệt</span>
+          </span>
+
+          <ol className="flex flex-col gap-3.5">
+            {APPROVAL_STEPS.map((step) => (
+              <li key={step.code} className="flex items-start gap-2.5">
+                <span className="flex shrink-0 items-center justify-center rounded-ulc-sm bg-ulc-accent-soft px-[9px] py-[7px] text-xs font-bold leading-[17px] text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent">
+                  {step.code}
+                </span>
+                <p className="text-[13px] leading-[18px] text-ulc-secondary dark:text-ulc-dark-secondary">
+                  {step.text}
+                </p>
+              </li>
+            ))}
+          </ol>
+        </aside>
+      </div>
     </div>
   )
 }
