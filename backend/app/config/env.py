@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,6 +19,11 @@ class Settings(BaseSettings):
     )
     db_optional_on_startup: bool = True
     allowed_email_domains_fallback: str | None = None
+    jwt_secret: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("JWT_SECRET", "JWT_SECRET_KEY"),
+    )
+    allow_dev_user_header: bool | None = None
     otp_ttl_minutes: int = Field(default=5, ge=1, le=60)
     otp_max_attempts: int = Field(default=5, ge=1, le=10)
     otp_resend_max_per_hour: int = Field(default=5, ge=1, le=20)
@@ -40,7 +45,21 @@ class Settings(BaseSettings):
     cloudinary_folder: str = "studyconnect/uploads"
 
     @model_validator(mode="after")
-    def validate_email_delivery(self) -> "Settings":
+    def validate_runtime_settings(self) -> "Settings":
+        if self.jwt_secret is not None:
+            self.jwt_secret = self.jwt_secret.strip() or None
+
+        # [NFR-SEC-02] Chỉ bật fallback header X-User-Id ở development/test
+        if self.allow_dev_user_header is None:
+            self.allow_dev_user_header = self.app_env in ("development", "test")
+
+        if self.app_env == "production" and self.allow_dev_user_header:
+            raise ValueError("ALLOW_DEV_USER_HEADER is not allowed in production")
+
+        if self.app_env == "production":
+            if not self.jwt_secret or len(self.jwt_secret.encode("utf-8")) < 32:
+                raise ValueError("JWT_SECRET (>= 32 bytes) is required in production")
+
         if self.otp_delivery is None:
             self.otp_delivery = "smtp" if self.app_env == "production" else "console"
 
