@@ -13,7 +13,11 @@ class Settings(BaseSettings):
 
     app_env: Literal["development", "test", "production"] = "development"
     port: int = Field(default=8000, ge=1, le=65535)
-    database_url: str = Field(min_length=1)
+    database_url: str = Field(
+        default="postgresql://postgres:postgres@localhost:5432/studyconnect",
+        min_length=1,
+    )
+    db_optional_on_startup: bool = True
     allowed_email_domains_fallback: str | None = None
     otp_ttl_minutes: int = Field(default=5, ge=1, le=60)
     otp_max_attempts: int = Field(default=5, ge=1, le=10)
@@ -27,6 +31,13 @@ class Settings(BaseSettings):
     smtp_user: str | None = None
     smtp_password: str | None = None
     smtp_from: str | None = None
+
+    # Cấu hình TV-07: CORS và Cloudinary
+    cors_origin: str = "*"
+    cloudinary_cloud_name: str = ""
+    cloudinary_api_key: str = ""
+    cloudinary_api_secret: str = ""
+    cloudinary_folder: str = "studyconnect/uploads"
 
     @model_validator(mode="after")
     def validate_email_delivery(self) -> "Settings":
