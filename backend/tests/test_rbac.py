@@ -256,6 +256,7 @@ def test_jwt_nbf_in_future_rejected_and_whitespace_secret_rejected_in_prod(
 
 def test_require_department_scope_blocks_hpp_query_conflict(
     api_env: tuple[TestClient, SeedData],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     main_client, seed = api_env
     with _build_rbac_probe_client(main_client) as probe_client:
@@ -265,3 +266,16 @@ def test_require_department_scope_blocks_hpp_query_conflict(
         )
         assert r_hpp.status_code == 400
         assert r_hpp.json()["errorCode"] == "INVALID_REQUEST"
+
+        r_dup = probe_client.get(
+            f"/probe/departments?department_id={seed.dept_a_id}&department_id={seed.dept_b_id}",
+            headers={"X-User-Id": seed.dept_admin_a_id},
+        )
+        assert r_dup.status_code == 400
+        assert r_dup.json()["errorCode"] == "INVALID_REQUEST"
+
+    monkeypatch.setattr(settings, "jwt_secret", "   ")
+    token = make_hs256_jwt({"sub": seed.school_admin_id, "exp": int(time.time()) + 300}, "   ")
+    r_ws = main_client.get("/api/admin/study-groups", headers={"Authorization": f"Bearer {token}"})
+    assert r_ws.status_code == 401
+    assert r_ws.json()["errorCode"] == "INVALID_TOKEN"

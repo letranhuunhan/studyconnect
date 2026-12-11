@@ -29,18 +29,20 @@ class ApproveGroupRequest(BaseModel):
 
 class RejectGroupRequest(BaseModel):
     rejection_reason: Annotated[
-        str,
+        str | None,
         Field(
-            min_length=1,
+            default=None,
             max_length=1000,
             validation_alias=AliasChoices("rejection_reason", "rejectionReason", "reason"),
         ),
-    ]
+    ] = None
 
     @field_validator("rejection_reason", mode="before")
     @classmethod
     def trim_reason(cls, value: object) -> object:
-        return value.strip() if isinstance(value, str) else value
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
 
 
 @dataclass(frozen=True)

@@ -30,7 +30,9 @@ _GROUP_SELECT_COLUMNS = """
     g.created_by::text,
     g.approved_by::text,
     g.created_at,
-    g.updated_at
+    g.updated_at,
+    u.full_name AS creator_name,
+    u.email AS creator_email
 """
 
 
@@ -55,6 +57,8 @@ def _serialize_group_row(row: tuple[Any, ...]) -> dict[str, Any]:
         "approvedBy": row[16],
         "createdAt": row[17].isoformat() if row[17] else None,
         "updatedAt": row[18].isoformat() if row[18] else None,
+        "creatorName": row[19],
+        "creatorEmail": row[20],
     }
 
 
@@ -78,6 +82,7 @@ def get_study_groups(
         SELECT {_GROUP_SELECT_COLUMNS}
         FROM study_groups g
         LEFT JOIN departments d ON d.department_id = g.department_id
+        JOIN users u ON u.user_id = g.created_by
         WHERE {" AND ".join(conditions)}
         ORDER BY g.created_at ASC
     """
@@ -94,18 +99,41 @@ def get_study_group_for_update(
         SELECT {_GROUP_SELECT_COLUMNS}, g.purpose_committed, u.status::text
         FROM study_groups g
         LEFT JOIN departments d ON d.department_id = g.department_id
-        LEFT JOIN users u ON u.user_id = g.created_by
+        JOIN users u ON u.user_id = g.created_by
         WHERE g.group_id = %s::uuid
-        FOR UPDATE OF g
+        FOR UPDATE OF g, u
         """,
         (group_id,),
     ).fetchone()
     if row is None:
         return None
-    group = _serialize_group_row(row[:19])
-    group["purposeCommitted"] = bool(row[19])
-    group["creatorStatus"] = row[20]
+    group = _serialize_group_row(row[:21])
+    group["purposeCommitted"] = bool(row[21])
+    group["creatorStatus"] = row[22]
     return group
+
+
+def get_max_active_groups_limit(connection: Connection[Any]) -> int:
+    # [BR-03] Đọc cấu hình động số nhóm tối đa từ system_configs
+    row = connection.execute(
+        "SELECT config_value FROM system_configs WHERE config_key = 'max_active_groups_per_student'"
+    ).fetchone()
+    return int(row[0]) if row and str(row[0]).strip().isdigit() else 10
+
+
+def count_user_active_groups(connection: Connection[Any], user_id: str) -> int:
+    row = connection.execute(
+        """
+        SELECT COUNT(*)
+        FROM group_memberships gm
+        JOIN study_groups sg ON sg.group_id = gm.group_id
+        WHERE gm.user_id = %s::uuid
+          AND gm.is_active = TRUE
+          AND sg.status IN ('Active', 'Full', 'Locked')
+        """,
+        (user_id,),
+    ).fetchone()
+    return int(row[0]) if row else 0
 
 
 def update_group_approval_status(
@@ -127,6 +155,7 @@ def update_group_approval_status(
         SELECT {_GROUP_SELECT_COLUMNS}
         FROM updated g
         LEFT JOIN departments d ON d.department_id = g.department_id
+        JOIN users u ON u.user_id = g.created_by
         """,
         (
             payload.status,
@@ -155,6 +184,17 @@ def ensure_creator_is_leader(
         DO UPDATE SET group_role = 'Leader', is_active = TRUE, left_at = NULL
         """,
         (group_id, creator_id),
+    )
+
+
+def deactivate_group_memberships(connection: Connection[Any], group_id: str) -> None:
+    connection.execute(
+        """
+        UPDATE group_memberships
+        SET is_active = FALSE, left_at = NOW()
+        WHERE group_id = %s::uuid AND is_active = TRUE
+        """,
+        (group_id,),
     )
 
 

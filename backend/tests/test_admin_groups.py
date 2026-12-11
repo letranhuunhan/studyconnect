@@ -12,10 +12,14 @@ def test_department_admin_lists_only_own_department_and_supports_alias_ac10(
     client, seed = api_env
     resp = client.get("/api/admin/study-groups", headers={"X-User-Id": seed.dept_admin_a_id})
     assert resp.status_code == 200
-    group_ids = {item["groupId"] for item in resp.json()["data"]["items"]}
+    items = resp.json()["data"]["items"]
+    group_ids = {item["groupId"] for item in items}
     assert seed.group_a_pending_id in group_ids
     assert seed.group_b_pending_id not in group_ids
     assert seed.group_null_pending_id not in group_ids
+    group_a = next(item for item in items if item["groupId"] == seed.group_a_pending_id)
+    assert group_a["creatorName"] == "Student"
+    assert group_a["creatorEmail"].endswith("@student.hcmus.edu.vn")
 
     resp_camel = client.get(
         f"/api/admin/study-groups?departmentId={seed.dept_a_id}",
@@ -160,30 +164,25 @@ def test_approve_blocks_uncommitted_purpose_and_inactive_creator(
     assert r_inactive_creator.json()["errorCode"] == "CREATOR_NOT_ACTIVE"
 
 
-def test_reject_service_requires_non_empty_reason_open08(
+def test_reject_http_requires_non_empty_reason_open08(
     api_env: tuple[TestClient, SeedData],
 ) -> None:
-    from app.exceptions import AppError
-    from app.middlewares.rbac import CurrentUser, RoleAssignment
-    from app.modules.admin_groups import service
-    from app.modules.admin_groups.schemas import GroupDecisionParams
-
     client, seed = api_env
-    actor = CurrentUser(
-        user_id=seed.dept_admin_a_id,
-        email="dept_a@hcmus.edu.vn",
-        full_name="Dept Admin A",
-        status="Active",
-        assignments=(RoleAssignment(role="DepartmentAdmin", department_id=seed.dept_a_id),),
+    r_no_body = client.post(
+        f"/api/admin/study-groups/{seed.group_a_pending_id}/reject",
+        headers={"X-User-Id": seed.dept_admin_a_id},
     )
-    for empty_reason in (None, "", "   "):
-        with pytest.raises(AppError) as exc_info:
-            service.reject_study_group(
-                client.app.state.db_pool,
-                GroupDecisionParams(group_id=seed.group_a_pending_id, actor=actor, reason_or_note=empty_reason),
-            )
-        assert exc_info.value.status_code == 400
-        assert exc_info.value.error_code == "REJECTION_REASON_REQUIRED"
+    assert r_no_body.status_code == 400
+    assert r_no_body.json()["errorCode"] == "REJECTION_REASON_REQUIRED"
+
+    for empty_payload in ({}, {"rejectionReason": "   "}, {"rejection_reason": ""}):
+        resp = client.post(
+            f"/api/admin/study-groups/{seed.group_a_pending_id}/reject",
+            headers={"X-User-Id": seed.dept_admin_a_id},
+            json=empty_payload,
+        )
+        assert resp.status_code == 400
+        assert resp.json()["errorCode"] == "REJECTION_REASON_REQUIRED"
 
 
 def test_reject_group_keeps_approved_by_null_and_records_logs(
@@ -283,6 +282,61 @@ def test_approve_with_whitespace_note_stores_null_audit_reason(
             (seed.group_a_pending_id,),
         ).fetchone()
         assert audit_row == (None,)
+
+
+def test_approve_blocks_when_creator_reaches_max_groups_br03(
+    api_env: tuple[TestClient, SeedData],
+) -> None:
+    client, seed = api_env
+    extra_group_ids = [str(uuid.uuid4()) for _ in range(10)]
+    with client.app.state.db_pool.connection() as conn:
+        with conn.transaction():
+            for idx, gid in enumerate(extra_group_ids):
+                conn.execute(
+                    """
+                    INSERT INTO study_groups (
+                        group_id, name, subject_name, group_type, department_id,
+                        purpose, purpose_committed, privacy, max_members, status, created_by
+                    ) VALUES (%s, %s, 'Test', 'On thi', %s, 'Test BR-03', TRUE, 'Public', 10, 'Active', %s)
+                    """,
+                    (gid, f"Active {idx}", seed.dept_a_id, seed.student_id),
+                )
+                conn.execute(
+                    "INSERT INTO group_memberships (group_id, user_id, group_role, is_active) VALUES (%s, %s, 'Leader', TRUE)",
+                    (gid, seed.student_id),
+                )
+
+    resp = client.post(
+        f"/api/admin/study-groups/{seed.group_a_pending_id}/approve",
+        headers={"X-User-Id": seed.dept_admin_a_id},
+    )
+    assert resp.status_code == 409
+    assert resp.json()["errorCode"] == "MAX_GROUPS_REACHED"
+
+
+def test_reject_deactivates_precreated_leader_membership(
+    api_env: tuple[TestClient, SeedData],
+) -> None:
+    client, seed = api_env
+    with client.app.state.db_pool.connection() as conn:
+        with conn.transaction():
+            conn.execute(
+                "INSERT INTO group_memberships (group_id, user_id, group_role, is_active) VALUES (%s, %s, 'Leader', TRUE)",
+                (seed.group_a_pending_id, seed.student_id),
+            )
+
+    resp = client.post(
+        f"/api/admin/study-groups/{seed.group_a_pending_id}/reject",
+        headers={"X-User-Id": seed.dept_admin_a_id},
+        json={"rejectionReason": "Khong dat yeu cau"},
+    )
+    assert resp.status_code == 200
+    with client.app.state.db_pool.connection() as conn:
+        row = conn.execute(
+            "SELECT is_active, left_at IS NOT NULL FROM group_memberships WHERE group_id = %s AND user_id = %s",
+            (seed.group_a_pending_id, seed.student_id),
+        ).fetchone()
+        assert row == (False, True)
 
 
 @pytest.mark.xfail(

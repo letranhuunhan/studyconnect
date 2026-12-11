@@ -46,6 +46,9 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_runtime_settings(self) -> "Settings":
+        if self.jwt_secret is not None:
+            self.jwt_secret = self.jwt_secret.strip() or None
+
         # [NFR-SEC-02] Chỉ bật fallback header X-User-Id ở development/test
         if self.allow_dev_user_header is None:
             self.allow_dev_user_header = self.app_env in ("development", "test")
@@ -54,7 +57,7 @@ class Settings(BaseSettings):
             raise ValueError("ALLOW_DEV_USER_HEADER is not allowed in production")
 
         if self.app_env == "production":
-            if not self.jwt_secret or len(self.jwt_secret.strip().encode("utf-8")) < 32:
+            if not self.jwt_secret or len(self.jwt_secret.encode("utf-8")) < 32:
                 raise ValueError("JWT_SECRET (>= 32 bytes) is required in production")
 
         if self.otp_delivery is None:

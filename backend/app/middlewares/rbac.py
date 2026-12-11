@@ -133,10 +133,11 @@ def _extract_bearer_user_id(auth_header: str) -> str:
     scheme, _, token = auth_header.partition(" ")
     if scheme.lower() != "bearer" or not token.strip():
         raise AppError(401, "INVALID_TOKEN", "Định dạng Authorization Bearer không hợp lệ.")
-    if not settings.jwt_secret:
+    secret = (settings.jwt_secret or "").strip()
+    if not secret:
         raise AppError(401, "INVALID_TOKEN", "Hệ thống chưa cấu hình khóa xác thực JWT.")
 
-    claims = decode_hs256_jwt(token.strip(), settings.jwt_secret)
+    claims = decode_hs256_jwt(token.strip(), secret)
     user_id = _parse_uuid(claims.get("sub") or claims.get("user_id") or claims.get("userId"))
     if user_id is None:
         raise AppError(401, "INVALID_TOKEN", "Token không chứa mã người dùng hợp lệ.")
@@ -242,13 +243,18 @@ def _extract_department_param(request: Request, param_name: str) -> str | None:
     if param_name in request.path_params:
         return str(request.path_params[param_name])
     if param_name != "department_id":
-        return request.query_params.get(param_name)
+        values = request.query_params.getlist(param_name)
+        if len(values) > 1:
+            raise AppError(400, "INVALID_REQUEST", f"Tham số {param_name} không được lặp lại.")
+        return values[0] if values else None
 
-    snake_val = request.query_params.get("department_id")
-    camel_val = request.query_params.get("departmentId")
-    if snake_val is not None and camel_val is not None and snake_val != camel_val:
+    snake_vals = request.query_params.getlist("department_id")
+    camel_vals = request.query_params.getlist("departmentId")
+    if len(snake_vals) > 1 or len(camel_vals) > 1:
+        raise AppError(400, "INVALID_REQUEST", "Tham số khoa không được truyền lặp lại.")
+    if snake_vals and camel_vals and snake_vals[0] != camel_vals[0]:
         raise AppError(400, "INVALID_REQUEST", "Tham số department_id và departmentId không khớp nhau.")
-    return snake_val if snake_val is not None else camel_val
+    return snake_vals[0] if snake_vals else (camel_vals[0] if camel_vals else None)
 
 
 def require_department_scope(param_name: str = "department_id") -> Callable[..., CurrentUser]:

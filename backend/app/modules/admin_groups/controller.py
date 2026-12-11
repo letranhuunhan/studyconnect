@@ -86,13 +86,13 @@ def approve_study_group(
 @router.post("/{group_id}/reject", status_code=status.HTTP_200_OK)
 def reject_study_group(
     group_id: uuid.UUID,
-    payload: RejectGroupRequest,
+    payload: RejectGroupRequest | None = Body(default=None),
     ctx: AdminContext = Depends(get_admin_context),
 ) -> dict[str, object]:
     decision = GroupDecisionParams(
         group_id=str(group_id),
         actor=ctx.actor,
-        reason_or_note=payload.rejection_reason,
+        reason_or_note=payload.rejection_reason if payload is not None else None,
     )
     group = service.reject_study_group(ctx.pool, decision)
     return {

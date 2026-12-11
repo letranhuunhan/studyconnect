@@ -1,5 +1,6 @@
 from typing import Any, Literal
 
+from psycopg import Connection
 from psycopg_pool import ConnectionPool
 
 from app.exceptions import AppError
@@ -61,7 +62,10 @@ def _validate_pending_group_action(
     return group
 
 
-def _validate_approve_preconditions(group: dict[str, Any]) -> None:
+def _validate_approve_preconditions(
+    connection: Connection[Any],
+    group: dict[str, Any],
+) -> None:
     # [FR-GROUP-02] Chỉ phê duyệt phòng khi người tạo đã xác nhận cam kết mục đích
     if not group.get("purposeCommitted"):
         raise AppError(
@@ -75,6 +79,14 @@ def _validate_approve_preconditions(group: dict[str, Any]) -> None:
             409,
             "CREATOR_NOT_ACTIVE",
             "Tài khoản người tạo phòng hiện không ở trạng thái hoạt động.",
+        )
+    # [BR-03] [AC-03] Không cho phép phê duyệt thêm nếu người tạo đã chạm trần nhóm hoạt động
+    max_groups = repository.get_max_active_groups_limit(connection)
+    if repository.count_user_active_groups(connection, group["createdBy"]) >= max_groups:
+        raise AppError(
+            409,
+            "MAX_GROUPS_REACHED",
+            f"Người tạo phòng đã đạt giới hạn tối đa {max_groups} nhóm đang hoạt động.",
         )
 
 
@@ -136,7 +148,7 @@ def _apply_group_decision(
             locked_group = repository.get_study_group_for_update(connection, decision.group_id)
             group = _validate_pending_group_action(locked_group, decision.actor)
             if is_approve:
-                _validate_approve_preconditions(group)
+                _validate_approve_preconditions(connection, group)
 
             updated_group = repository.update_group_approval_status(
                 connection,
@@ -149,6 +161,8 @@ def _apply_group_decision(
             )
             if is_approve:
                 repository.ensure_creator_is_leader(connection, decision.group_id, group["createdBy"])
+            else:
+                repository.deactivate_group_memberships(connection, decision.group_id)
 
             repository.create_audit_log(connection, _build_audit_entry(decision, group, target_status))
             repository.create_notification(
