@@ -1,0 +1,247 @@
+import {
+  BookOpen,
+  KeyRound,
+  LogIn,
+  Menu,
+  Plus,
+  Search,
+  UserPlus,
+  X,
+} from 'lucide-react'
+import { useState } from 'react'
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { useTheme } from '../context/ThemeContext'
+import { getAuthSession } from '../services/authApi'
+
+const workspaceNavItems = [
+  { to: '/rooms', label: 'Khám phá phòng', icon: Search, end: true },
+  { to: '/rooms/create', label: 'Tạo phòng', icon: Plus, end: false },
+]
+
+const authNavItems = [
+  { to: '/login', label: 'Đăng nhập', icon: LogIn },
+  { to: '/register', label: 'Đăng ký', icon: UserPlus },
+  { to: '/verify-otp', label: 'Xác thực OTP', icon: KeyRound },
+]
+
+const ROUTE_BREADCRUMBS = {
+  '/rooms': 'Cộng đồng  /  Phòng học',
+  '/rooms/create': 'Cộng đồng  /  Phòng học',
+  '/login': 'Tài khoản  /  Đăng nhập',
+  '/register': 'Tài khoản  /  Đăng ký',
+  '/verify-otp': 'Tài khoản  /  Xác thực OTP',
+}
+
+export default function Layout() {
+  const { isDark, setTheme } = useTheme()
+  const location = useLocation()
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+
+  const session = getAuthSession()
+  const displayName = session?.user?.fullName || 'Sinh viên HCMUS'
+  const roleLabel = session?.user?.role || 'Sinh viên'
+  const breadcrumb =
+    ROUTE_BREADCRUMBS[location.pathname] || 'Cộng đồng  /  Phòng học'
+
+  const isAuthRoute = ['/login', '/register', '/verify-otp'].includes(
+    location.pathname,
+  )
+
+  const getSidebarLinkClass = ({ isActive }) =>
+    [
+      'flex w-full items-center gap-2.5 rounded-ulc-sm px-2.5 py-2.5 text-sm leading-[19px] transition-colors',
+      isActive
+        ? 'bg-ulc-accent-soft font-semibold text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent'
+        : 'font-medium text-ulc-text hover:bg-ulc-border/45 dark:text-ulc-dark-text dark:hover:bg-ulc-dark-border/45',
+    ].join(' ')
+
+  const sidebarContent = (
+    <div className="flex h-full flex-col gap-6 p-5">
+      {/* Nhận diện thương hiệu */}
+      <Link
+        to="/rooms"
+        onClick={() => setMobileMenuOpen(false)}
+        className="flex items-center gap-2.5"
+      >
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-ulc-logo bg-ulc-primary text-white">
+          <BookOpen className="h-5 w-5" />
+        </span>
+        <div className="min-w-0">
+          <div className="truncate text-[15px] font-bold leading-[21px] text-ulc-text dark:text-ulc-dark-text">
+            ULC / HCMUS
+          </div>
+          <div className="truncate text-xs font-medium leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
+            StudyConnect
+          </div>
+        </div>
+      </Link>
+
+      <div className="h-px w-full bg-ulc-border dark:bg-ulc-dark-border" />
+
+      {/* Không gian học tập */}
+      <nav aria-label="Điều hướng chính" className="flex flex-col gap-5">
+        <div className="flex flex-col gap-1.5">
+          <span className="px-1 text-[11px] font-bold uppercase leading-[15px] tracking-wider text-ulc-secondary dark:text-ulc-dark-secondary">
+            Không gian học tập
+          </span>
+          {workspaceNavItems.map((item) => {
+            const Icon = item.icon
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.end}
+                onClick={() => setMobileMenuOpen(false)}
+                className={getSidebarLinkClass}
+              >
+                <Icon className="h-[18px] w-[18px] shrink-0" />
+                <span>{item.label}</span>
+              </NavLink>
+            )
+          })}
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <span className="px-1 text-[11px] font-bold uppercase leading-[15px] tracking-wider text-ulc-secondary dark:text-ulc-dark-secondary">
+            Tài khoản
+          </span>
+          {authNavItems.map((item) => {
+            const Icon = item.icon
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                onClick={() => setMobileMenuOpen(false)}
+                className={getSidebarLinkClass}
+              >
+                <Icon className="h-[18px] w-[18px] shrink-0" />
+                <span>{item.label}</span>
+              </NavLink>
+            )
+          })}
+        </div>
+      </nav>
+
+      {/* Spacer đẩy tài khoản xuống đáy */}
+      <div className="flex-1" />
+
+      <div className="h-px w-full bg-ulc-border dark:bg-ulc-dark-border" />
+
+      {/* Tài khoản hiện tại */}
+      <div className="flex flex-col gap-0.5">
+        <div className="truncate text-sm font-semibold leading-[19px] text-ulc-text dark:text-ulc-dark-text">
+          {displayName}
+        </div>
+        <div className="truncate text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
+          {session?.user?.email || 'Tài khoản sinh viên'}
+        </div>
+      </div>
+    </div>
+  )
+
+  return (
+    <div className="flex min-h-screen w-full bg-ulc-bg text-ulc-text transition-colors duration-200 dark:bg-ulc-dark-bg dark:text-ulc-dark-text">
+      {/* Sidebar Desktop (238px theo Figma ULC) */}
+      <aside className="hidden w-[238px] shrink-0 border-r border-ulc-border bg-ulc-muted dark:border-ulc-dark-border dark:bg-ulc-dark-muted lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col">
+        {sidebarContent}
+      </aside>
+
+      {/* Sidebar Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-40 flex lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu điều hướng"
+        >
+          <div
+            className="fixed inset-0 bg-[rgba(5,9,18,0.48)] dark:bg-[rgba(5,9,18,0.72)]"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative z-10 flex h-full w-[260px] flex-col border-r border-ulc-border bg-ulc-muted dark:border-ulc-dark-border dark:bg-ulc-dark-muted">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(false)}
+              aria-label="Đóng menu"
+              className="absolute right-3 top-4 rounded-ulc-sm p-1.5 text-ulc-secondary hover:bg-ulc-border/50 hover:text-ulc-text dark:text-ulc-dark-secondary dark:hover:bg-ulc-dark-border/50 dark:hover:text-ulc-dark-text"
+            >
+              <X className="h-5 w-5" />
+            </button>
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
+
+      {/* Khu vực nội dung bên phải */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Thanh tiêu đề (Header 72px theo Figma ULC) */}
+        <header className="sticky top-0 z-20 flex h-[72px] shrink-0 items-center justify-between gap-3 border-b border-ulc-border bg-ulc-surface px-4 dark:border-ulc-dark-border dark:bg-ulc-dark-surface sm:px-6 lg:px-10">
+          <div className="flex min-w-0 items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Mở menu điều hướng"
+              className="inline-flex items-center justify-center rounded-ulc-sm border border-ulc-border bg-ulc-muted p-2 text-ulc-text transition-colors hover:bg-ulc-accent-soft dark:border-ulc-dark-border dark:bg-ulc-dark-muted dark:text-ulc-dark-text dark:hover:bg-ulc-dark-accent-soft lg:hidden"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <span className="truncate text-sm font-medium leading-[19px] text-ulc-secondary dark:text-ulc-dark-secondary">
+              {breadcrumb}
+            </span>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-3">
+            {/* ULC / Theme Switcher (Light | Dark) */}
+            <div
+              role="group"
+              aria-label="Chuyển đổi giao diện Sáng / Tối"
+              className="inline-flex items-center gap-1 rounded-ulc-md border border-ulc-border bg-ulc-muted p-1 dark:border-ulc-dark-border dark:bg-ulc-dark-muted"
+            >
+              <button
+                type="button"
+                onClick={() => setTheme('light')}
+                aria-pressed={!isDark}
+                className={[
+                  'rounded-ulc-sm px-2.5 py-1.5 text-xs font-semibold leading-[17px] transition-colors',
+                  !isDark
+                    ? 'bg-ulc-accent-soft text-ulc-primary'
+                    : 'text-ulc-dark-secondary hover:text-ulc-dark-text',
+                ].join(' ')}
+              >
+                Light
+              </button>
+              <button
+                type="button"
+                onClick={() => setTheme('dark')}
+                aria-pressed={isDark}
+                className={[
+                  'rounded-ulc-sm px-2.5 py-1.5 text-xs font-semibold leading-[17px] transition-colors',
+                  isDark
+                    ? 'bg-ulc-dark-accent-soft text-ulc-dark-accent'
+                    : 'text-ulc-secondary hover:text-ulc-text',
+                ].join(' ')}
+              >
+                Dark
+              </button>
+            </div>
+
+            {/* ULC / Badge (Sinh viên) */}
+            <span className="hidden rounded-ulc-badge bg-ulc-accent-soft px-2.5 py-[5px] text-xs font-semibold leading-[17px] text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent sm:inline-flex">
+              {roleLabel}
+            </span>
+          </div>
+        </header>
+
+        {/* Nội dung màn hình (padding 40px trên desktop theo Figma ULC) */}
+        <main
+          className={[
+            'flex flex-1 flex-col px-4 py-6 sm:px-6 sm:py-8 lg:p-10',
+            isAuthRoute ? 'items-center justify-center' : 'items-stretch',
+          ].join(' ')}
+        >
+          <Outlet />
+        </main>
+      </div>
+    </div>
+  )
+}
