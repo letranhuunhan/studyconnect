@@ -1,14 +1,32 @@
 import asyncio
+from datetime import datetime, timezone
+import io
+import os
 import socket
 import threading
-import time
+import unittest
+from unittest.mock import patch
+from uuid import UUID, uuid4
+import zipfile
 
+os.environ.setdefault("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/studyconnect")
+os.environ.setdefault("DB_OPTIONAL_ON_STARTUP", "true")
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.testclient import TestClient
+import httpx
+import psycopg
+from psycopg import errors as pg_errors
+from pydantic import ValidationError
 import socketio
 import uvicorn
 
+from app.config.db import get_db_pool
+from app.config.env import Settings
 from app.main import app, fastapi_app
 from app.middlewares.upload_security import has_valid_magic_bytes
+from app.modules.chat import socket_service
 
 
 def _find_free_port() -> int:
@@ -17,203 +35,658 @@ def _find_free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def test_http_endpoints() -> None:
-    with TestClient(fastapi_app) as client:
-        # 1. Health check
-        health_res = client.get("/health")
-        assert health_res.status_code == 200
-        assert health_res.json() == {"status": "ok"}
-        print("✓ GET /health passed")
+def _build_minimal_docx() -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/document.xml", "<w:document/>")
+    return buf.getvalue()
 
-        # 2. Auth route vẫn tồn tại và báo 503 sạch sẽ khi chưa bật PostgreSQL
-        auth_res = client.post(
-            "/api/auth/resend-otp",
-            json={"email": "test@student.hcmus.edu.vn"},
+
+def _build_plain_zip() -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("readme.txt", "not a docx")
+    return buf.getvalue()
+
+
+class _FakeResult:
+    def __init__(self, row: tuple[object, ...] | None = None) -> None:
+        self._row = row
+
+    def fetchone(self) -> tuple[object, ...] | None:
+        return self._row
+
+
+class _FakeTransaction:
+    def __enter__(self) -> "_FakeTransaction":
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        return None
+
+
+class _FakeConnection:
+    def __init__(self, handler) -> None:
+        self._handler = handler
+        self.calls: list[tuple[str, object]] = []
+
+    def __enter__(self) -> "_FakeConnection":
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        return None
+
+    def transaction(self) -> _FakeTransaction:
+        return _FakeTransaction()
+
+    def execute(self, query: str, params: object = None) -> _FakeResult:
+        self.calls.append((query, params))
+        return _FakeResult(self._handler(query, params))
+
+
+class _FakePool:
+    def __init__(self, handler) -> None:
+        self.connection_obj = _FakeConnection(handler)
+
+    def connection(self) -> _FakeConnection:
+        return self.connection_obj
+
+
+class TestConfigAndCors(unittest.TestCase):
+    def test_production_blocks_wildcard_cors(self) -> None:
+        for origin in ("*", "http://localhost:5173,*"):
+            with self.assertRaises(ValidationError):
+                Settings(
+                    _env_file=None,
+                    app_env="production",
+                    database_url="postgresql://user:pass@localhost:5432/db",
+                    otp_delivery="smtp",
+                    smtp_host="smtp.example.com",
+                    smtp_from="no-reply@example.com",
+                    cors_origin=origin,
+                )
+
+    def test_cors_wildcard_disables_credentials(self) -> None:
+        mixed_settings = Settings(
+            _env_file=None,
+            app_env="development",
+            database_url="postgresql://user:pass@localhost:5432/db",
+            cors_origin="http://localhost:5173,*",
         )
-        assert auth_res.status_code == 503
-        assert auth_res.json()["errorCode"] == "DATABASE_UNAVAILABLE"
-        print("✓ Auth route preserved (returns 503 without DB)")
+        origins = mixed_settings.get_cors_origins()
+        self.assertEqual(origins, ["*"])
 
-        # 3. GET /api/students/profile/1
-        get_res = client.get("/api/students/profile/1")
-        assert get_res.status_code == 200
-        original_student = get_res.json()["data"]
-        assert original_student["id"] == "1"
-        print("✓ GET /api/students/profile/1 passed")
-
-        # 4. GET unknown student -> 404
-        not_found_res = client.get("/api/students/profile/unknown-999")
-        assert not_found_res.status_code == 404
-        print("✓ GET /api/students/profile/:id (404) passed")
-
-        # 5. PUT validation: empty fullName -> 400
-        bad_name_res = client.put(
-            "/api/students/profile/1",
-            json={"fullName": "   "},
+        probe_app = FastAPI()
+        probe_app.add_middleware(
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_credentials=("*" not in origins),
+            allow_methods=["*"],
+            allow_headers=["*"],
         )
-        assert bad_name_res.status_code == 400
-        print("✓ PUT profile empty fullName validation passed")
 
-        # 6. PUT validation: invalid avatarUrl -> 400
-        bad_url_res = client.put(
-            "/api/students/profile/1",
-            json={"fullName": "Nguyễn Minh Tuấn", "avatarUrl": "not-a-valid-url"},
+        @probe_app.get("/ping")
+        def _ping() -> dict[str, bool]:
+            return {"ok": True}
+
+        with TestClient(probe_app) as client:
+            res = client.get("/ping", headers={"Origin": "https://evil.example"})
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(res.headers.get("access-control-allow-origin"), "*")
+            self.assertIsNone(res.headers.get("access-control-allow-credentials"))
+
+    def test_optional_db_startup_probes_fast_without_create_pool(self) -> None:
+        with (
+            patch("app.main.psycopg.connect", side_effect=psycopg.OperationalError("db down")),
+            patch("app.main.create_pool") as mock_create_pool,
+        ):
+            with TestClient(fastapi_app) as client:
+                res = client.get("/health")
+                self.assertEqual(res.status_code, 200)
+                mock_create_pool.assert_not_called()
+                self.assertIsNone(fastapi_app.state.db_pool)
+
+
+class TestUploadAndStorage(unittest.TestCase):
+    def setUp(self) -> None:
+        self._connect_patch = patch(
+            "app.main.psycopg.connect",
+            side_effect=psycopg.OperationalError("db down"),
         )
-        assert bad_url_res.status_code == 400
-        print("✓ PUT profile invalid avatarUrl validation passed")
+        self._pool_patch = patch("app.main.create_pool")
+        self._connect_patch.start()
+        self._pool_patch.start()
 
-        # 7. PUT valid profile update & restore
-        update_res = client.put(
-            "/api/students/profile/1",
-            json={
-                "fullName": "Nguyễn Minh Tuấn (Updated)",
-                "studentCode": original_student["studentCode"],
-                "major": original_student["major"],
-                "academicYear": original_student["academicYear"],
-                "bio": "Đang test cập nhật hồ sơ",
-                "avatarUrl": "https://example.com/avatar.png",
-                "skills": ["Python", "FastAPI", "Socket.IO"],
-            },
+    def tearDown(self) -> None:
+        self._pool_patch.stop()
+        self._connect_patch.stop()
+    def test_rejects_invalid_and_spoofed_files(self) -> None:
+        with TestClient(fastapi_app) as client:
+            txt_res = client.post(
+                "/api/upload",
+                files={"file": ("note.txt", b"hello", "text/plain")},
+            )
+            self.assertEqual(txt_res.status_code, 400)
+
+            spoof_jpg = client.post(
+                "/api/upload",
+                files={"file": ("fake.jpg", b"#!/bin/sh\nrm -rf", "image/jpeg")},
+            )
+            self.assertEqual(spoof_jpg.status_code, 400)
+
+            docx_mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            fake_docx = client.post(
+                "/api/upload",
+                files={"file": ("fake.docx", _build_plain_zip(), docx_mime)},
+            )
+            self.assertEqual(fake_docx.status_code, 400)
+
+            big_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * (5 * 1024 * 1024)
+            big_res = client.post(
+                "/api/upload",
+                files={"file": ("big.png", big_png, "image/png")},
+            )
+            self.assertEqual(big_res.status_code, 413)
+
+    def test_magic_bytes_helpers(self) -> None:
+        self.assertTrue(has_valid_magic_bytes(b"\xff\xd8\xff\xe0", ".jpg"))
+        self.assertTrue(has_valid_magic_bytes(b"\x89PNG\r\n\x1a\n", ".png"))
+        self.assertFalse(has_valid_magic_bytes(b"\x89PNG\x00\x00\x00\x00", ".png"))
+        self.assertTrue(has_valid_magic_bytes(b"RIFF1234WEBP", ".webp"))
+        self.assertTrue(has_valid_magic_bytes(b"%PDF-1.7", ".pdf"))
+        self.assertTrue(has_valid_magic_bytes(_build_minimal_docx(), ".docx"))
+        self.assertFalse(has_valid_magic_bytes(_build_plain_zip(), ".docx"))
+
+    def test_cloudinary_503_when_unconfigured(self) -> None:
+        with patch("app.modules.storage.service.is_cloudinary_configured", return_value=False):
+            with TestClient(fastapi_app) as client:
+                res = client.post(
+                    "/api/upload",
+                    files={"file": ("avatar.png", b"\x89PNG\r\n\x1a\n1234", "image/png")},
+                )
+                self.assertEqual(res.status_code, 503)
+                self.assertEqual(res.json()["errorCode"], "STORAGE_NOT_CONFIGURED")
+
+    def test_cloudinary_201_sanitizes_name_strips_charset_and_sets_timeout(self) -> None:
+        captured_kwargs: dict[str, object] = {}
+
+        def fake_upload(_stream: object, **kwargs: object) -> dict[str, object]:
+            captured_kwargs.update(kwargs)
+            return {
+                "secure_url": "https://res.cloudinary.com/demo/image/upload/avatar.png",
+                "public_id": "studyconnect/uploads/uuid",
+                "resource_type": "image",
+            }
+
+        with (
+            patch("app.modules.storage.service.is_cloudinary_configured", return_value=True),
+            patch("app.modules.storage.service.configure_cloudinary"),
+            patch("app.modules.storage.service.cloudinary.uploader.upload", side_effect=fake_upload),
+        ):
+            with TestClient(fastapi_app) as client:
+                res = client.post(
+                    "/api/upload",
+                    files={
+                        "file": (
+                            "../../secret/avatar.png",
+                            b"\x89PNG\r\n\x1a\n1234",
+                            "image/png; charset=utf-8",
+                        )
+                    },
+                )
+                self.assertEqual(res.status_code, 201)
+                self.assertEqual(res.json()["data"]["originalName"], "avatar.png")
+                self.assertEqual(captured_kwargs.get("timeout"), 15)
+
+    def test_cloudinary_502_hides_internal_exception_and_missing_url(self) -> None:
+        with (
+            patch("app.modules.storage.service.is_cloudinary_configured", return_value=True),
+            patch("app.modules.storage.service.configure_cloudinary"),
+            patch(
+                "app.modules.storage.service.cloudinary.uploader.upload",
+                side_effect=RuntimeError("internal-api-secret-leak"),
+            ),
+        ):
+            with TestClient(fastapi_app) as client:
+                res = client.post(
+                    "/api/upload",
+                    files={"file": ("avatar.png", b"\x89PNG\r\n\x1a\n1234", "image/png")},
+                )
+                self.assertEqual(res.status_code, 502)
+                self.assertEqual(res.json()["errorCode"], "UPLOAD_FAILED")
+                self.assertNotIn("internal-api-secret-leak", res.text)
+
+        with (
+            patch("app.modules.storage.service.is_cloudinary_configured", return_value=True),
+            patch("app.modules.storage.service.configure_cloudinary"),
+            patch("app.modules.storage.service.cloudinary.uploader.upload", return_value={}),
+        ):
+            with TestClient(fastapi_app) as client:
+                res = client.post(
+                    "/api/upload",
+                    files={"file": ("avatar.png", b"\x89PNG\r\n\x1a\n1234", "image/png")},
+                )
+                self.assertEqual(res.status_code, 502)
+
+
+class TestStudentProfilesPostgreSQL(unittest.TestCase):
+    def setUp(self) -> None:
+        self._connect_patch = patch(
+            "app.main.psycopg.connect",
+            side_effect=psycopg.OperationalError("db down"),
         )
-        assert update_res.status_code == 200
-        assert update_res.json()["data"]["fullName"] == "Nguyễn Minh Tuấn (Updated)"
-        assert update_res.json()["data"]["skills"] == ["Python", "FastAPI", "Socket.IO"]
+        self._pool_patch = patch("app.main.create_pool")
+        self._connect_patch.start()
+        self._pool_patch.start()
 
-        # Restore original data
-        client.put("/api/students/profile/1", json=original_student)
-        print("✓ PUT /api/students/profile/1 update & restore passed")
+    def tearDown(self) -> None:
+        fastapi_app.dependency_overrides.clear()
+        self._pool_patch.stop()
+        self._connect_patch.stop()
 
-        # 8. Upload security middleware checks
-        # 8a. Reject .txt
-        txt_res = client.post(
-            "/api/upload",
-            files={"file": ("note.txt", b"hello", "text/plain")},
-        )
-        assert txt_res.status_code == 400
-        print("✓ POST /api/upload rejects .txt passed")
+    def test_get_profile_200_404_and_invalid_uuid(self) -> None:
+        uid = uuid4()
+        dept_id = uuid4()
+        now = datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc)
 
-        # 8b. Reject spoofed .jpg
-        spoof_res = client.post(
-            "/api/upload",
-            files={"file": ("fake.jpg", b"#!/bin/sh\nrm -rf", "image/jpeg")},
-        )
-        assert spoof_res.status_code == 400
-        print("✓ POST /api/upload rejects spoofed magic bytes passed")
+        def handler(query: str, params: object) -> tuple[object, ...] | None:
+            if "FROM users u" in query and params == (uid,):
+                return (
+                    uid,
+                    "sv@student.hcmus.edu.vn",
+                    "Nguyễn Minh Tuấn",
+                    "https://example.com/a.png",
+                    "25120001",
+                    dept_id,
+                    "Công nghệ thông tin",
+                    2025,
+                    "Sinh viên năm nhất",
+                    {"show_student_code": True, "show_bio": True},
+                    now,
+                )
+            return None
 
-        # 8c. Reject >5MB file -> 413
-        big_data = b"\x89PNG" + b"\x00" * (5 * 1024 * 1024)
-        big_res = client.post(
-            "/api/upload",
-            files={"file": ("big.png", big_data, "image/png")},
-        )
-        assert big_res.status_code == 413
-        print("✓ POST /api/upload rejects >5MB file passed")
+        fastapi_app.dependency_overrides[get_db_pool] = lambda: _FakePool(handler)
 
-        # 8d. Magic bytes checks for all 5 allowed types
-        assert has_valid_magic_bytes(b"\xff\xd8\xff\xe0", ".jpg")
-        assert has_valid_magic_bytes(b"\x89PNG\r\n\x1a\n", ".png")
-        assert has_valid_magic_bytes(b"RIFF1234WEBP", ".webp")
-        assert has_valid_magic_bytes(b"%PDF-1.7", ".pdf")
-        assert has_valid_magic_bytes(b"PK\x03\x04test", ".docx")
-        print("✓ Magic-byte validation for jpg/png/webp/pdf/docx passed")
+        with TestClient(fastapi_app) as client:
+            ok_res = client.get(f"/api/students/profile/{uid}")
+            self.assertEqual(ok_res.status_code, 200)
+            body = ok_res.json()
+            self.assertEqual(body["message"], "Lấy thông tin hồ sơ sinh viên thành công.")
+            self.assertEqual(body["data"]["departmentId"], str(dept_id))
+            self.assertEqual(body["data"]["cohortYear"], 2025)
+            self.assertEqual(
+                body["data"]["privacySettings"],
+                {"showStudentCode": True, "showBio": True},
+            )
+
+            missing_res = client.get(f"/api/students/profile/{uuid4()}")
+            self.assertEqual(missing_res.status_code, 404)
+            self.assertEqual(missing_res.json()["errorCode"], "STUDENT_NOT_FOUND")
+
+            bad_uuid = client.get("/api/students/profile/not-a-uuid")
+            self.assertEqual(bad_uuid.status_code, 400)
+
+    def test_put_profile_validation_and_db_constraints(self) -> None:
+        uid = uuid4()
+        dept_id = uuid4()
+        now = datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc)
+        fake_pool = _FakePool(lambda *_args: None)
+        fastapi_app.dependency_overrides[get_db_pool] = lambda: fake_pool
+
+        with TestClient(fastapi_app) as client:
+            self.assertEqual(
+                client.put(f"/api/students/profile/{uid}", json={"fullName": "   "}).status_code,
+                400,
+            )
+            self.assertEqual(
+                client.put(
+                    f"/api/students/profile/{uid}",
+                    json={"fullName": "A", "avatarUrl": "javascript:alert(1)"},
+                ).status_code,
+                400,
+            )
+            self.assertEqual(
+                client.put(
+                    f"/api/students/profile/{uid}",
+                    json={"fullName": "A", "studentCode": "X" * 31},
+                ).status_code,
+                400,
+            )
+
+        def ok_handler(query: str, _params: object) -> tuple[object, ...] | None:
+            if "FROM users" in query:
+                return (uid, "sv@student.hcmus.edu.vn", None)
+            if "FROM student_profiles" in query:
+                return None
+            if "INSERT INTO student_profiles" in query:
+                return (now,)
+            return None
+
+        ok_pool = _FakePool(ok_handler)
+        fastapi_app.dependency_overrides[get_db_pool] = lambda: ok_pool
+        with TestClient(fastapi_app) as client:
+            res = client.put(
+                f"/api/students/profile/{uid}",
+                json={
+                    "fullName": "Nguyễn Minh Tuấn",
+                    "studentCode": "   ",
+                    "departmentId": str(dept_id),
+                    "cohortYear": 2025,
+                    "privacySettings": {"showStudentCode": True, "showBio": False},
+                },
+            )
+            self.assertEqual(res.status_code, 200)
+            self.assertIsNone(res.json()["data"]["studentCode"])
+            insert_calls = [
+                params for query, params in ok_pool.connection_obj.calls if "INSERT INTO student_profiles" in query
+            ]
+            self.assertEqual(len(insert_calls), 1)
+            self.assertIsNone(insert_calls[0][1])
+
+        def unique_err_handler(query: str, _params: object) -> tuple[object, ...] | None:
+            if "FROM users" in query:
+                return (uid, "sv@student.hcmus.edu.vn", None)
+            if "INSERT INTO student_profiles" in query:
+                raise pg_errors.UniqueViolation("duplicate key")
+            return None
+
+        fastapi_app.dependency_overrides[get_db_pool] = lambda: _FakePool(unique_err_handler)
+        with TestClient(fastapi_app) as client:
+            dup_res = client.put(
+                f"/api/students/profile/{uid}",
+                json={"fullName": "Nguyễn Minh Tuấn", "studentCode": "25120001"},
+            )
+            self.assertEqual(dup_res.status_code, 409)
+            self.assertEqual(dup_res.json()["errorCode"], "STUDENT_CODE_ALREADY_EXISTS")
+
+        def fk_err_handler(query: str, _params: object) -> tuple[object, ...] | None:
+            if "FROM users" in query:
+                return (uid, "sv@student.hcmus.edu.vn", None)
+            if "INSERT INTO student_profiles" in query:
+                raise pg_errors.ForeignKeyViolation("invalid department")
+            return None
+
+        fastapi_app.dependency_overrides[get_db_pool] = lambda: _FakePool(fk_err_handler)
+        with TestClient(fastapi_app) as client:
+            fk_res = client.put(
+                f"/api/students/profile/{uid}",
+                json={"fullName": "Nguyễn Minh Tuấn", "departmentId": str(uuid4())},
+            )
+            self.assertEqual(fk_res.status_code, 400)
+            self.assertEqual(fk_res.json()["errorCode"], "INVALID_DEPARTMENT")
+
+    def test_put_profile_partial_privacy_settings_preserves_existing_keys(self) -> None:
+        uid = uuid4()
+        now = datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc)
+
+        def partial_handler(query: str, _params: object) -> tuple[object, ...] | None:
+            if "FROM users" in query:
+                return (uid, "sv@student.hcmus.edu.vn", None)
+            if "FROM student_profiles" in query:
+                return (
+                    "25120001",
+                    None,
+                    "CNTT",
+                    2025,
+                    "Bio cũ",
+                    {"show_student_code": True, "show_bio": True},
+                )
+            if "INSERT INTO student_profiles" in query:
+                return (now,)
+            return None
+
+        partial_pool = _FakePool(partial_handler)
+        fastapi_app.dependency_overrides[get_db_pool] = lambda: partial_pool
+        with TestClient(fastapi_app) as client:
+            res = client.put(
+                f"/api/students/profile/{uid}",
+                json={
+                    "fullName": "Nguyễn Minh Tuấn",
+                    "privacySettings": {"showBio": False},
+                },
+            )
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(
+                res.json()["data"]["privacySettings"],
+                {"showStudentCode": True, "showBio": False},
+            )
+            insert_calls = [
+                params
+                for query, params in partial_pool.connection_obj.calls
+                if "INSERT INTO student_profiles" in query
+            ]
+            self.assertEqual(
+                insert_calls[0][6].obj,
+                {"show_student_code": True, "show_bio": False},
+            )
 
 
-async def test_socketio_realtime() -> None:
-    port = _find_free_port()
-    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
-    server = uvicorn.Server(config)
+class TestSocketIOAndASGIApp(unittest.IsolatedAsyncioTestCase):
+    async def test_realtime_security_and_chat_flow(self) -> None:
+        socket_service._room_messages.clear()
+        port = _find_free_port()
+        with (
+            patch("app.main.psycopg.connect", side_effect=psycopg.OperationalError("db down")),
+            patch("app.main.create_pool"),
+        ):
+            config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+            server = uvicorn.Server(config)
+            thread = threading.Thread(target=server.run, daemon=True)
+            thread.start()
 
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
+            for _ in range(50):
+                if server.started:
+                    break
+                await asyncio.sleep(0.1)
+            self.assertTrue(server.started)
 
-    # Wait until server is ready
-    for _ in range(50):
-        if server.started:
-            break
-        await asyncio.sleep(0.1)
+            base_url = f"http://127.0.0.1:{port}"
+            client_a = socketio.AsyncClient()
+            client_b = socketio.AsyncClient()
+            client_poll = socketio.AsyncClient()
 
-    assert server.started, "Uvicorn server did not start in time"
-    base_url = f"http://127.0.0.1:{port}"
+            joined_a = asyncio.Event()
+            joined_b = asyncio.Event()
+            joined_poll = asyncio.Event()
+            error_events_a: list[dict[str, object]] = []
+            error_event_a = asyncio.Event()
+            error_events_b: list[dict[str, object]] = []
+            error_event_b = asyncio.Event()
+            typing_events_b: list[dict[str, object]] = []
+            typing_event_b = asyncio.Event()
+            received_a: dict[str, object] = {}
+            received_b: dict[str, object] = {}
+            received_poll: dict[str, object] = {}
+            msg_event_a = asyncio.Event()
+            msg_event_b = asyncio.Event()
+            msg_event_poll = asyncio.Event()
 
-    client_a = socketio.AsyncClient()
-    client_b = socketio.AsyncClient()
+            @client_a.on("joined_room")
+            async def _on_joined_a(_data: object) -> None:
+                joined_a.set()
 
-    joined_a = asyncio.Event()
-    joined_b = asyncio.Event()
-    typing_received: dict[str, object] = {}
-    typing_event = asyncio.Event()
-    msg_a_data: dict[str, object] = {}
-    msg_b_data: dict[str, object] = {}
-    msg_a_event = asyncio.Event()
-    msg_b_event = asyncio.Event()
+            @client_b.on("joined_room")
+            async def _on_joined_b(_data: object) -> None:
+                joined_b.set()
 
-    @client_a.on("joined_room")
-    async def on_joined_a(_data: object) -> None:
-        joined_a.set()
+            @client_poll.on("joined_room")
+            async def _on_joined_poll(_data: object) -> None:
+                joined_poll.set()
 
-    @client_b.on("joined_room")
-    async def on_joined_b(_data: object) -> None:
-        joined_b.set()
+            @client_a.on("chat_error")
+            async def _on_err_a(data: dict[str, object]) -> None:
+                error_events_a.append(data)
+                error_event_a.set()
 
-    @client_b.on("typing")
-    async def on_typing_b(data: dict[str, object]) -> None:
-        typing_received.update(data)
-        typing_event.set()
+            @client_b.on("chat_error")
+            async def _on_err_b(data: dict[str, object]) -> None:
+                error_events_b.append(data)
+                error_event_b.set()
 
-    @client_a.on("receive_message")
-    async def on_msg_a(data: dict[str, object]) -> None:
-        msg_a_data.update(data)
-        msg_a_event.set()
+            @client_b.on("typing")
+            async def _on_typing_b(data: dict[str, object]) -> None:
+                typing_events_b.append(data)
+                typing_event_b.set()
 
-    @client_b.on("receive_message")
-    async def on_msg_b(data: dict[str, object]) -> None:
-        msg_b_data.update(data)
-        msg_b_event.set()
+            @client_a.on("receive_message")
+            async def _on_msg_a(data: dict[str, object]) -> None:
+                received_a.update(data)
+                msg_event_a.set()
 
-    try:
-        await client_a.connect(base_url, transports=["websocket"])
-        await client_b.connect(base_url, transports=["websocket"])
+            @client_b.on("receive_message")
+            async def _on_msg_b(data: dict[str, object]) -> None:
+                received_b.update(data)
+                msg_event_b.set()
 
-        await client_a.emit("join_room", {"roomId": "room-math-101", "senderId": "sv1"})
-        await client_b.emit("join_room", {"roomId": "room-math-101", "senderId": "sv2"})
-        await asyncio.wait_for(asyncio.gather(joined_a.wait(), joined_b.wait()), timeout=5)
+            @client_poll.on("receive_message")
+            async def _on_msg_poll(data: dict[str, object]) -> None:
+                received_poll.update(data)
+                msg_event_poll.set()
 
-        await client_a.emit(
-            "typing",
-            {
-                "roomId": "room-math-101",
-                "senderId": "sv1",
-                "senderName": "Minh Tuấn",
-                "isTyping": True,
-            },
-        )
-        await asyncio.wait_for(typing_event.wait(), timeout=5)
-        assert typing_received["senderId"] == "sv1"
-        assert typing_received["isTyping"] is True
+            try:
+                async with httpx.AsyncClient() as http_client:
+                    health_res = await http_client.get(f"{base_url}/health")
+                    self.assertEqual(health_res.status_code, 200)
 
-        await client_a.emit(
-            "send_message",
-            {
-                "senderId": "sv1",
-                "roomId": "room-math-101",
-                "content": "Chào mọi người, mình gửi tài liệu ôn tập!",
-                "fileUrl": "https://res.cloudinary.com/demo/raw/upload/test.pdf",
-                "timestamp": "2026-12-10T10:30:00.000Z",
-            },
-        )
-        await asyncio.wait_for(asyncio.gather(msg_a_event.wait(), msg_b_event.wait()), timeout=5)
-        assert msg_a_data["content"] == "Chào mọi người, mình gửi tài liệu ôn tập!"
-        assert msg_b_data["fileUrl"] == "https://res.cloudinary.com/demo/raw/upload/test.pdf"
-        assert msg_b_data["roomId"] == "room-math-101"
-        print("✓ Socket.IO join_room, typing, send_message, receive_message passed")
-    finally:
-        await client_a.disconnect()
-        await client_b.disconnect()
-        server.should_exit = True
-        thread.join(timeout=5)
+                await client_a.connect(base_url, transports=["websocket"])
+                await client_b.connect(base_url, transports=["websocket"])
+
+                # 1. Chưa join_room thì không thể gửi tin nhắn vào phòng
+                await client_a.emit(
+                    "send_message",
+                    {"roomId": "room-math-101", "senderId": "sv1", "content": "Inject!"},
+                )
+                await asyncio.wait_for(error_event_a.wait(), timeout=5)
+                self.assertIn("chưa tham gia", str(error_events_a[-1]["message"]))
+                error_event_a.clear()
+
+                # 2. roomId trùng sid của victim không làm crash hay mất kênh to=sid
+                victim_sid = client_b.sid
+                await client_a.emit("join_room", {"roomId": victim_sid, "senderId": "sv1"})
+                await asyncio.wait_for(joined_a.wait(), timeout=5)
+                joined_a.clear()
+                await client_b.emit("leave_room", {"roomId": victim_sid})
+                await client_b.emit("send_message", {"roomId": "room-other", "senderId": "sv2", "content": "hi"})
+                await asyncio.wait_for(error_event_b.wait(), timeout=5)
+                self.assertTrue(len(error_events_b) >= 1)
+
+                # 3. Join phòng hợp lệ
+                await client_a.emit(
+                    "join_room",
+                    {"roomId": "room-math-101", "senderId": "sv1", "senderName": "Minh Tuấn"},
+                )
+                await client_b.emit(
+                    "join_room",
+                    {"roomId": "room-math-101", "senderId": "sv2", "senderName": "Thảo Vy"},
+                )
+                await asyncio.wait_for(asyncio.gather(joined_a.wait(), joined_b.wait()), timeout=5)
+
+                # 4. Chặn XSS javascript: URL trong fileUrl và timestamp quá dài
+                await client_a.emit(
+                    "send_message",
+                    {
+                        "roomId": "room-math-101",
+                        "senderId": "sv1",
+                        "fileUrl": "javascript:alert(1)",
+                    },
+                )
+                await asyncio.wait_for(error_event_a.wait(), timeout=5)
+                self.assertIn("http/https", str(error_events_a[-1]["message"]))
+                error_event_a.clear()
+
+                await client_a.emit(
+                    "send_message",
+                    {
+                        "roomId": "room-math-101",
+                        "senderId": "sv1",
+                        "content": "Valid text",
+                        "timestamp": "2" * 65,
+                    },
+                )
+                await asyncio.wait_for(error_event_a.wait(), timeout=5)
+                self.assertIn("timestamp", str(error_events_a[-1]["message"]))
+                error_event_a.clear()
+
+                # 5. Bỏ qua isTyping="false" (không phải bool) và phát đúng isTyping=True
+                await client_a.emit(
+                    "typing",
+                    {"roomId": "room-math-101", "senderId": "sv1", "isTyping": "false"},
+                )
+                await client_a.emit(
+                    "typing",
+                    {
+                        "roomId": "room-math-101",
+                        "senderId": "sv1",
+                        "senderName": "Minh Tuấn",
+                        "isTyping": True,
+                    },
+                )
+                await asyncio.wait_for(typing_event_b.wait(), timeout=5)
+                self.assertEqual(len(typing_events_b), 1)
+                self.assertTrue(typing_events_b[0]["isTyping"])
+
+                # 6. Chuẩn hóa fileUrl="   " -> None và gửi fileUrl https hợp lệ
+                await client_a.emit(
+                    "send_message",
+                    {
+                        "senderId": "sv1",
+                        "senderName": "Minh Tuấn",
+                        "roomId": "room-math-101",
+                        "content": "Tin nhắn không đính kèm file",
+                        "fileUrl": "   ",
+                    },
+                )
+                await asyncio.wait_for(asyncio.gather(msg_event_a.wait(), msg_event_b.wait()), timeout=5)
+                self.assertIsNone(received_b["fileUrl"])
+                msg_event_a.clear()
+                msg_event_b.clear()
+
+                await client_a.emit(
+                    "send_message",
+                    {
+                        "senderId": "sv1",
+                        "senderName": "Minh Tuấn",
+                        "roomId": "room-math-101",
+                        "content": "Chào mọi người!",
+                        "fileUrl": "https://res.cloudinary.com/demo/raw/upload/test.pdf",
+                    },
+                )
+                await asyncio.wait_for(asyncio.gather(msg_event_a.wait(), msg_event_b.wait()), timeout=5)
+                self.assertEqual(received_a["content"], "Chào mọi người!")
+                self.assertEqual(received_b["senderName"], "Minh Tuấn")
+                self.assertEqual(
+                    received_b["fileUrl"],
+                    "https://res.cloudinary.com/demo/raw/upload/test.pdf",
+                )
+
+                # 7. Kiểm tra fallback transport polling
+                await client_poll.connect(base_url, transports=["polling"])
+                await client_poll.emit(
+                    "join_room",
+                    {"roomId": "room-polling", "senderId": "sv3", "senderName": "Polling User"},
+                )
+                await asyncio.wait_for(joined_poll.wait(), timeout=5)
+                await client_poll.emit(
+                    "send_message",
+                    {
+                        "senderId": "sv3",
+                        "senderName": "Polling User",
+                        "roomId": "room-polling",
+                        "content": "Hello via polling!",
+                    },
+                )
+                await asyncio.wait_for(msg_event_poll.wait(), timeout=5)
+                self.assertEqual(received_poll["content"], "Hello via polling!")
+            finally:
+                await client_poll.disconnect()
+                await client_a.disconnect()
+                await client_b.disconnect()
+                socket_service._room_messages.clear()
+                server.should_exit = True
+                thread.join(timeout=5)
 
 
 if __name__ == "__main__":
-    test_http_endpoints()
-    asyncio.run(test_socketio_realtime())
-    print("\nALL PYTHON FASTAPI + SOCKET.IO SMOKE TESTS PASSED!")
+    unittest.main()

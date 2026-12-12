@@ -2,15 +2,15 @@
 
 ## Setup
 
-1. Use Python 3.11 or newer.
+1. Use Python 3.11, 3.12, or 3.13 (standard Windows/macOS/Linux Python build).
 2. Create the PostgreSQL database and apply `backend/migrations/001_init_schema.sql` from the repository root.
 3. From `backend/`, create a virtual environment and install dependencies with `pip install -r requirements.txt`.
 4. Copy `.env.example` to `.env` and configure:
-   - `DATABASE_URL` (cho Auth — có thể giữ `DB_OPTIONAL_ON_STARTUP=true` ở local nếu chỉ test các API TV-07).
+   - `DATABASE_URL` (cho Auth & Hồ sơ sinh viên — có thể đặt `DB_OPTIONAL_ON_STARTUP=true` khi dev local nếu chỉ test Storage/Chat trước).
+   - `CORS_ORIGIN` (danh sách origin frontend cách nhau bởi dấu phẩy; không dùng `*` ở production).
    - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` (cho Upload file TV-07).
 5. Start the API + Socket.IO server with `uvicorn app.main:app --reload`.
-
-The migration is idempotent and includes all current tables, enums, indexes, and default system configuration.
+6. Run TV-07 test suite with `python -m unittest tests/test_tv07_smoke.py`.
 
 The local default `OTP_DELIVERY=console` writes the verification code to the backend terminal. For SMTP delivery, set `OTP_DELIVERY=smtp` and configure `SMTP_HOST`, `SMTP_FROM`, and any required SMTP credentials. `SMTP_SECURE=true` uses implicit TLS; otherwise the backend uses STARTTLS.
 
@@ -27,7 +27,7 @@ Email domains are loaded from the `allowed_email_domains` row in `system_configs
 If registration is retried for an email already in `Pending Verification`, the API responds with `409 EMAIL_VERIFICATION_PENDING`; use `/api/auth/resend-otp` to issue another code. The hourly send cap includes the initial registration OTP.
 
 ### Storage, Realtime Chat & Student Profile (TV-07)
-- `POST /api/upload` — `multipart/form-data` với field `file` (chỉ nhận ảnh `jpg/jpeg/png/webp` hoặc tài liệu `pdf/docx`, tối đa 5MB, kiểm tra magic bytes và đổi tên ngẫu nhiên bằng UUID, đẩy lên Cloudinary).
-- `GET /api/students/profile/{id}` — Xem hồ sơ sinh viên (lưu tạm in-memory + `app/data/students.json`).
-- `PUT /api/students/profile/{id}` — Cập nhật hồ sơ sinh viên (`fullName`, `studentCode`, `major`, `academicYear`, `bio`, `avatarUrl`, `skills`).
-- `Socket.IO` (cùng cổng server tại `/socket.io`) — hỗ trợ các sự kiện: `join_room`, `send_message`, `receive_message`, `typing`, `leave_room`.
+- `POST /api/upload` — `multipart/form-data` với field `file` (chỉ nhận ảnh `jpg/jpeg/png/webp` hoặc tài liệu `pdf/docx`, tối đa 5MB, kiểm tra magic bytes / cấu trúc `.docx` và đổi tên ngẫu nhiên bằng UUID, đẩy lên Cloudinary với timeout 15s).
+- `GET /api/students/profile/{student_id}` — Xem hồ sơ sinh viên từ PostgreSQL (`users` + `student_profiles`, `student_id` dạng UUID; trả đủ `departmentId`, `privacySettings`, `cohortYear`, `studentCode`, `major`, `bio`, `avatarUrl`).
+- `PUT /api/students/profile/{student_id}` — Cập nhật hồ sơ sinh viên trong PostgreSQL (hỗ trợ cả `snake_case` và `camelCase`, bắt lỗi trùng `studentCode` -> `409` và `departmentId` không tồn tại -> `400`).
+- `Socket.IO` (cùng cổng server tại `/socket.io`) — hỗ trợ các sự kiện: `join_room`, `send_message`, `receive_message`, `typing`, `leave_room` (bắt buộc vào phòng mới được gửi/typing, tách tiền tố phòng nội bộ tránh đụng `sid`, giới hạn LRU RAM và chặn URL không phải `http/https`).
