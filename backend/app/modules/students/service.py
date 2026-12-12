@@ -174,15 +174,17 @@ def update_profile_by_id(
                     if "bio" in fields_set
                     else (existing_profile[4] if existing_profile else None)
                 )
+                next_privacy = _merge_privacy_settings(
+                    existing_profile[5] if existing_profile else None
+                )
                 if "privacy_settings" in fields_set and payload.privacy_settings is not None:
-                    next_privacy = {
-                        "show_student_code": payload.privacy_settings.show_student_code,
-                        "show_bio": payload.privacy_settings.show_bio,
-                    }
-                else:
-                    next_privacy = _merge_privacy_settings(
-                        existing_profile[5] if existing_profile else None
-                    )
+                    privacy_fields_set = payload.privacy_settings.model_fields_set
+                    if "show_student_code" in privacy_fields_set:
+                        next_privacy["show_student_code"] = (
+                            payload.privacy_settings.show_student_code
+                        )
+                    if "show_bio" in privacy_fields_set:
+                        next_privacy["show_bio"] = payload.privacy_settings.show_bio
 
                 connection.execute(
                     """

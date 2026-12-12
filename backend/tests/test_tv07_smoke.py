@@ -12,6 +12,8 @@ import zipfile
 os.environ.setdefault("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/studyconnect")
 os.environ.setdefault("DB_OPTIONAL_ON_STARTUP", "true")
 
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.testclient import TestClient
 import httpx
 from psycopg import errors as pg_errors
@@ -91,26 +93,46 @@ class _FakePool:
 
 class TestConfigAndCors(unittest.TestCase):
     def test_production_blocks_wildcard_cors(self) -> None:
-        with self.assertRaises(ValidationError):
-            Settings(
-                _env_file=None,
-                app_env="production",
-                database_url="postgresql://user:pass@localhost:5432/db",
-                otp_delivery="smtp",
-                smtp_host="smtp.example.com",
-                smtp_from="no-reply@example.com",
-                cors_origin="*",
-            )
+        for origin in ("*", "http://localhost:5173,*"):
+            with self.assertRaises(ValidationError):
+                Settings(
+                    _env_file=None,
+                    app_env="production",
+                    database_url="postgresql://user:pass@localhost:5432/db",
+                    otp_delivery="smtp",
+                    smtp_host="smtp.example.com",
+                    smtp_from="no-reply@example.com",
+                    cors_origin=origin,
+                )
 
     def test_cors_wildcard_disables_credentials(self) -> None:
-        with TestClient(fastapi_app) as client:
-            res = client.get("/health", headers={"Origin": "https://evil.example"})
+        mixed_settings = Settings(
+            _env_file=None,
+            app_env="development",
+            database_url="postgresql://user:pass@localhost:5432/db",
+            cors_origin="http://localhost:5173,*",
+        )
+        origins = mixed_settings.get_cors_origins()
+        self.assertEqual(origins, ["*"])
+
+        probe_app = FastAPI()
+        probe_app.add_middleware(
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_credentials=("*" not in origins),
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+
+        @probe_app.get("/ping")
+        def _ping() -> dict[str, bool]:
+            return {"ok": True}
+
+        with TestClient(probe_app) as client:
+            res = client.get("/ping", headers={"Origin": "https://evil.example"})
             self.assertEqual(res.status_code, 200)
-            if res.headers.get("access-control-allow-origin") == "*":
-                self.assertNotEqual(
-                    res.headers.get("access-control-allow-credentials"),
-                    "true",
-                )
+            self.assertEqual(res.headers.get("access-control-allow-origin"), "*")
+            self.assertIsNone(res.headers.get("access-control-allow-credentials"))
 
 
 class TestUploadAndStorage(unittest.TestCase):
@@ -356,6 +378,41 @@ class TestStudentProfilesPostgreSQL(unittest.TestCase):
             self.assertEqual(fk_res.status_code, 400)
             self.assertEqual(fk_res.json()["errorCode"], "INVALID_DEPARTMENT")
 
+    def test_put_profile_partial_privacy_settings_preserves_existing_keys(self) -> None:
+        uid = uuid4()
+        now = datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc)
+
+        def partial_handler(query: str, _params: object) -> tuple[object, ...] | None:
+            if "FROM users" in query:
+                return (uid, "sv@student.hcmus.edu.vn", None)
+            if "FROM student_profiles" in query:
+                return (
+                    "25120001",
+                    None,
+                    "CNTT",
+                    2025,
+                    "Bio cũ",
+                    {"show_student_code": True, "show_bio": True},
+                )
+            if "INSERT INTO student_profiles" in query:
+                return (now,)
+            return None
+
+        fastapi_app.dependency_overrides[get_db_pool] = lambda: _FakePool(partial_handler)
+        with TestClient(fastapi_app) as client:
+            res = client.put(
+                f"/api/students/profile/{uid}",
+                json={
+                    "fullName": "Nguyễn Minh Tuấn",
+                    "privacySettings": {"showBio": False},
+                },
+            )
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(
+                res.json()["data"]["privacySettings"],
+                {"show_student_code": True, "show_bio": False},
+            )
+
 
 class TestSocketIOAndASGIApp(unittest.IsolatedAsyncioTestCase):
     async def test_realtime_security_and_chat_flow(self) -> None:
@@ -441,6 +498,8 @@ class TestSocketIOAndASGIApp(unittest.IsolatedAsyncioTestCase):
             # 2. roomId trùng sid của victim không làm crash hay mất kênh to=sid
             victim_sid = client_b.sid
             await client_a.emit("join_room", {"roomId": victim_sid, "senderId": "sv1"})
+            await asyncio.wait_for(joined_a.wait(), timeout=5)
+            joined_a.clear()
             await client_b.emit("leave_room", {"roomId": victim_sid})
             await client_b.emit("send_message", {"roomId": "room-other", "senderId": "sv2", "content": "hi"})
             await asyncio.wait_for(error_event_b.wait(), timeout=5)
@@ -457,7 +516,7 @@ class TestSocketIOAndASGIApp(unittest.IsolatedAsyncioTestCase):
             )
             await asyncio.wait_for(asyncio.gather(joined_a.wait(), joined_b.wait()), timeout=5)
 
-            # 4. Chặn XSS javascript: URL trong fileUrl
+            # 4. Chặn XSS javascript: URL trong fileUrl và timestamp quá dài
             await client_a.emit(
                 "send_message",
                 {
@@ -468,6 +527,20 @@ class TestSocketIOAndASGIApp(unittest.IsolatedAsyncioTestCase):
             )
             await asyncio.wait_for(error_event_a.wait(), timeout=5)
             self.assertIn("http/https", str(error_events_a[-1]["message"]))
+            error_event_a.clear()
+
+            await client_a.emit(
+                "send_message",
+                {
+                    "roomId": "room-math-101",
+                    "senderId": "sv1",
+                    "content": "Valid text",
+                    "timestamp": "2" * 65,
+                },
+            )
+            await asyncio.wait_for(error_event_a.wait(), timeout=5)
+            self.assertIn("timestamp", str(error_events_a[-1]["message"]))
+            error_event_a.clear()
 
             # 5. Bỏ qua isTyping="false" (không phải bool) và phát đúng isTyping=True
             await client_a.emit(

@@ -3,7 +3,7 @@
 ## Setup
 
 1. Use Python 3.11, 3.12, or 3.13 (standard Windows/macOS/Linux Python build).
-2. Create the PostgreSQL database and apply `database/University_Learning_Community_Schema.sql` from the repository root.
+2. Create the PostgreSQL database and apply `backend/migrations/001_init_schema.sql` from the repository root.
 3. From `backend/`, create a virtual environment and install dependencies with `pip install -r requirements.txt`.
 4. Copy `.env.example` to `.env` and configure:
    - `DATABASE_URL` (cho Auth & Hồ sơ sinh viên — có thể đặt `DB_OPTIONAL_ON_STARTUP=true` khi dev local nếu chỉ test Storage/Chat trước).

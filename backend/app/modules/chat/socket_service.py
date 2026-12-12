@@ -17,13 +17,14 @@ MAX_ROOM_ID_LENGTH = 100
 MAX_SENDER_LENGTH = 100
 MAX_CONTENT_LENGTH = 2000
 MAX_FILE_URL_LENGTH = 2048
+MAX_TIMESTAMP_LENGTH = 64
 
 _room_messages: OrderedDict[str, list[dict[str, object]]] = OrderedDict()
 
 _cors_origins = settings.get_cors_origins()
 sio = socketio.AsyncServer(
     async_mode="asgi",
-    cors_allowed_origins="*" if _cors_origins == ["*"] else _cors_origins,
+    cors_allowed_origins="*" if "*" in _cors_origins else _cors_origins,
 )
 
 
@@ -108,6 +109,10 @@ def _validate_message_payload(payload: object) -> tuple[dict[str, object] | None
         else None
     )
     raw_ts = payload.get("timestamp")
+    if raw_ts is not None and not isinstance(raw_ts, str):
+        return None, "Thời gian tin nhắn (timestamp) phải là chuỗi."
+    if isinstance(raw_ts, str) and len(raw_ts.strip()) > MAX_TIMESTAMP_LENGTH:
+        return None, f"timestamp tối đa {MAX_TIMESTAMP_LENGTH} ký tự."
     timestamp = (
         raw_ts.strip()
         if isinstance(raw_ts, str) and raw_ts.strip()

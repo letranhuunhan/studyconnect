@@ -50,17 +50,17 @@ class Settings(BaseSettings):
         if self.otp_delivery == "smtp" and bool(self.smtp_user) != bool(self.smtp_password):
             raise ValueError("SMTP_USER and SMTP_PASSWORD must either both be set or both be empty")
 
-        if self.app_env == "production" and self.cors_origin.strip() == "*":
-            raise ValueError("CORS_ORIGIN='*' is not allowed in production")
+        cors_items = [origin.strip() for origin in self.cors_origin.split(",") if origin.strip()]
+        if self.app_env == "production" and "*" in cors_items:
+            raise ValueError("CORS_ORIGIN containing '*' is not allowed in production")
 
         return self
 
-    def get_cors_origins(self) -> list[str] | str:
+    def get_cors_origins(self) -> list[str]:
         """Chuẩn hóa danh sách origin cho FastAPI CORS và Socket.IO."""
-        cleaned = self.cors_origin.strip()
-        if cleaned == "*":
+        origins = [origin.strip() for origin in self.cors_origin.strip().split(",") if origin.strip()]
+        if "*" in origins:
             return ["*"]
-        origins = [origin.strip() for origin in cleaned.split(",") if origin.strip()]
         return origins or ["http://localhost:5173"]
 
 
