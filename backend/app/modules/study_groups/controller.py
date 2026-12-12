@@ -15,6 +15,8 @@ from app.modules.study_groups.schemas import (
 router = APIRouter(tags=["Study Groups"])
 
 
+# TODO(NFR-SEC-02): Header X-User-Id chưa được ký số nên người gọi có thể giả mạo.
+# Thay thế bằng dependency xác thực JWT ngay khi ghép nhánh Auth/RBAC (TV-03 & TV-09).
 def get_current_user_id(
     x_user_id: Annotated[UUID | None, Header(alias="X-User-Id")] = None,
 ) -> UUID:
@@ -24,6 +26,7 @@ def get_current_user_id(
     return x_user_id
 
 
+# TODO(NFR-SEC-02): Thay bằng JWT tùy chọn (không bắt buộc đăng nhập) cùng lúc với hàm trên.
 def get_optional_user_id(
     x_user_id: Annotated[UUID | None, Header(alias="X-User-Id")] = None,
 ) -> UUID | None:

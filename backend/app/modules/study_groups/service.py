@@ -23,6 +23,11 @@ def _get_int_config(connection: Any, config_key: str, default_value: int) -> int
     return int(str(row[0]).strip())
 
 
+def _escape_like(value: str) -> str:
+    # Escape ký tự đặc biệt của LIKE/ILIKE để người dùng gõ % hoặc _ được hiểu là ký tự thường
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def _hash_invite_code(invite_code: str | None) -> str | None:
     if not invite_code:
         return None
@@ -35,8 +40,9 @@ def _hash_invite_code(invite_code: str | None) -> str | None:
 
 def _ensure_creator_eligible(connection: Any, user_id: UUID) -> None:
     # [AC-02] Chỉ tài khoản đã xác thực OTP và đang Active mới được tạo phòng
+    # FOR UPDATE khóa dòng user để các request tạo phòng đồng thời phải chạy tuần tự (chống vượt BR-03)
     user_row = connection.execute(
-        "SELECT status FROM users WHERE user_id = %s",
+        "SELECT status FROM users WHERE user_id = %s FOR UPDATE",
         (user_id,),
     ).fetchone()
     if user_row is None:
@@ -48,7 +54,7 @@ def _ensure_creator_eligible(connection: Any, user_id: UUID) -> None:
             "Tài khoản chưa kích hoạt hoặc đang bị khóa, không thể tạo phòng.",
         )
 
-    # [BR-03] Sinh viên chỉ được tham gia tối đa 10 nhóm đang hoạt động (Active/Full/Locked)
+    # [BR-03, AC-03] Tối đa 10 nhóm đang hoạt động hoặc đang chờ duyệt (Pending Approval/Active/Full/Locked)
     max_groups = _get_int_config(connection, "max_active_groups_per_student", 10)
     active_count = connection.execute(
         """
@@ -57,7 +63,7 @@ def _ensure_creator_eligible(connection: Any, user_id: UUID) -> None:
         JOIN study_groups sg ON sg.group_id = gm.group_id
         WHERE gm.user_id = %s
           AND gm.is_active = TRUE
-          AND sg.status IN ('Active', 'Full', 'Locked')
+          AND sg.status IN ('Pending Approval', 'Active', 'Full', 'Locked')
         """,
         (user_id,),
     ).fetchone()[0]
@@ -65,7 +71,7 @@ def _ensure_creator_eligible(connection: Any, user_id: UUID) -> None:
         raise AppError(
             409,
             "MAX_GROUPS_REACHED",
-            f"Bạn đã đạt giới hạn tối đa {max_groups} nhóm đang hoạt động.",
+            f"Bạn đã đạt giới hạn tối đa {max_groups} nhóm (gồm cả phòng đang chờ duyệt).",
         )
 
 
@@ -118,6 +124,7 @@ def create_study_group(
             "Bạn phải xác nhận cam kết sử dụng phòng học đúng mục đích.",
         )
 
+    # Phòng Public đã bị schema xóa invite_code nên hàm này trả về None, không tốn chi phí bcrypt
     invite_code_hash = _hash_invite_code(payload.invite_code)
 
     with pool.connection() as connection:
@@ -125,7 +132,10 @@ def create_study_group(
             _ensure_creator_eligible(connection, user_id)
             _validate_department(connection, payload.department_id)
 
-            default_waitlist = _get_int_config(connection, "default_waitlist_limit", 5)
+            # Kẹp giá trị cấu hình trong [2, 5] để không vi phạm CHECK constraint của DB
+            default_waitlist = max(
+                2, min(5, _get_int_config(connection, "default_waitlist_limit", 5))
+            )
             waitlist_limit = payload.waitlist_limit or default_waitlist
 
             # [BR-04, BR-05, FR-GROUP-03] Mọi phòng do sinh viên tạo mặc định là Pending Approval
@@ -203,25 +213,26 @@ def search_study_groups(
     filters: StudyGroupSearchParams,
 ) -> dict[str, Any]:
     # [AC-04, BR-07] Tìm kiếm công khai chỉ hiện phòng Active; ẩn Pending Approval và Full
+    # Các chuỗi tìm kiếm đã được schema strip; chuỗi rỗng đã thành None nên không tạo điều kiện lọc
     conditions = ["sg.status = 'Active'"]
     params: list[Any] = []
 
     if filters.q:
-        keyword = f"%{filters.q.strip()}%"
+        keyword = f"%{_escape_like(filters.q)}%"
         conditions.append("(sg.name ILIKE %s OR sg.subject_name ILIKE %s OR COALESCE(sg.description, '') ILIKE %s)")
         params.extend([keyword, keyword, keyword])
     if filters.subject_name:
         conditions.append("sg.subject_name ILIKE %s")
-        params.append(f"%{filters.subject_name.strip()}%")
+        params.append(f"%{_escape_like(filters.subject_name)}%")
     if filters.department_id:
         conditions.append("sg.department_id = %s")
         params.append(filters.department_id)
     if filters.major:
         conditions.append("sg.major ILIKE %s")
-        params.append(f"%{filters.major.strip()}%")
+        params.append(f"%{_escape_like(filters.major)}%")
     if filters.group_type:
         conditions.append("sg.group_type = %s")
-        params.append(filters.group_type.strip())
+        params.append(filters.group_type)
     if filters.privacy:
         conditions.append("sg.privacy = %s")
         params.append(filters.privacy)

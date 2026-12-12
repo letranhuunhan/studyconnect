@@ -34,10 +34,21 @@ class CreateStudyGroupRequest(BaseModel):
         cleaned = value.strip()
         return cleaned if cleaned else None
 
+    @field_validator("invite_code")
+    @classmethod
+    def validate_invite_code_bytes(cls, value: str | None) -> str | None:
+        # bcrypt chỉ nhận tối đa 72 byte UTF-8 (tiếng Việt chiếm 2-3 byte/ký tự)
+        if value is not None and len(value.encode("utf-8")) > 72:
+            raise ValueError("invite_code không được vượt quá 72 byte UTF-8.")
+        return value
+
     @model_validator(mode="after")
     def validate_business_inputs(self) -> "CreateStudyGroupRequest":
-        # [FR-GROUP-08] Phòng riêng tư cần mã mời để kiểm tra khi tự động/xin tham gia
-        if self.privacy == "Private" and not self.invite_code:
+        if self.privacy == "Public":
+            # Phòng Public không dùng mã mời: bỏ đi để service không hash/lưu thừa
+            self.invite_code = None
+        elif not self.invite_code:
+            # [FR-GROUP-08] Phòng riêng tư cần mã mời để kiểm tra khi tự động/xin tham gia
             raise ValueError("Phòng Private bắt buộc phải có invite_code (tối thiểu 4 ký tự).")
 
         if self.expires_at is not None:
@@ -60,3 +71,12 @@ class StudyGroupSearchParams(BaseModel):
     privacy: Literal["Public", "Private"] | None = None
     page: Annotated[int, Field(ge=1)] = 1
     limit: Annotated[int, Field(ge=1, le=50)] = 12
+
+    @field_validator("q", "subject_name", "major", "group_type", mode="before")
+    @classmethod
+    def strip_search_strings(cls, value: object) -> object:
+        # Chuỗi rỗng / toàn khoảng trắng -> None để không tạo điều kiện lọc sai
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned or None
+        return value
