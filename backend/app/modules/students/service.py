@@ -19,9 +19,22 @@ def _merge_privacy_settings(raw: object) -> dict[str, bool]:
     if isinstance(raw, dict):
         if "show_student_code" in raw:
             merged["show_student_code"] = bool(raw["show_student_code"])
+        elif "showStudentCode" in raw:
+            merged["show_student_code"] = bool(raw["showStudentCode"])
         if "show_bio" in raw:
             merged["show_bio"] = bool(raw["show_bio"])
+        elif "showBio" in raw:
+            merged["show_bio"] = bool(raw["showBio"])
     return merged
+
+
+def _serialize_privacy_settings(raw: object) -> dict[str, bool]:
+    """Chuyển key privacy_settings từ snake_case (DB) sang camelCase cho FE (T-08)."""
+    merged = _merge_privacy_settings(raw)
+    return {
+        "showStudentCode": merged["show_student_code"],
+        "showBio": merged["show_bio"],
+    }
 
 
 def _format_profile_row(
@@ -49,7 +62,7 @@ def _format_profile_row(
         "major": major,
         "cohortYear": cohort_year,
         "bio": bio,
-        "privacySettings": _merge_privacy_settings(privacy_settings),
+        "privacySettings": _serialize_privacy_settings(privacy_settings),
         "updatedAt": updated_at.isoformat() if updated_at is not None else None,
     }
 

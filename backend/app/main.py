@@ -4,6 +4,7 @@ import logging
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+import psycopg
 from psycopg_pool import ConnectionPool
 import socketio
 
@@ -22,6 +23,10 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     pool: ConnectionPool | None = None
     try:
+        if settings.db_optional_on_startup and settings.app_env != "production":
+            # Thử kết nối nhanh (2s) để tránh create_pool() retry 30s khi dev/test chưa bật PostgreSQL
+            with psycopg.connect(settings.database_url, connect_timeout=2) as probe_conn:
+                probe_conn.execute("SELECT 1")
         pool = create_pool()
         check_database_connection(pool)
         app.state.db_pool = pool

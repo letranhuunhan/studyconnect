@@ -16,6 +16,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.testclient import TestClient
 import httpx
+import psycopg
 from psycopg import errors as pg_errors
 from pydantic import ValidationError
 import socketio
@@ -25,6 +26,7 @@ from app.config.db import get_db_pool
 from app.config.env import Settings
 from app.main import app, fastapi_app
 from app.middlewares.upload_security import has_valid_magic_bytes
+from app.modules.chat import socket_service
 
 
 def _find_free_port() -> int:
@@ -134,8 +136,31 @@ class TestConfigAndCors(unittest.TestCase):
             self.assertEqual(res.headers.get("access-control-allow-origin"), "*")
             self.assertIsNone(res.headers.get("access-control-allow-credentials"))
 
+    def test_optional_db_startup_probes_fast_without_create_pool(self) -> None:
+        with (
+            patch("app.main.psycopg.connect", side_effect=psycopg.OperationalError("db down")),
+            patch("app.main.create_pool") as mock_create_pool,
+        ):
+            with TestClient(fastapi_app) as client:
+                res = client.get("/health")
+                self.assertEqual(res.status_code, 200)
+                mock_create_pool.assert_not_called()
+                self.assertIsNone(fastapi_app.state.db_pool)
+
 
 class TestUploadAndStorage(unittest.TestCase):
+    def setUp(self) -> None:
+        self._connect_patch = patch(
+            "app.main.psycopg.connect",
+            side_effect=psycopg.OperationalError("db down"),
+        )
+        self._pool_patch = patch("app.main.create_pool")
+        self._connect_patch.start()
+        self._pool_patch.start()
+
+    def tearDown(self) -> None:
+        self._pool_patch.stop()
+        self._connect_patch.stop()
     def test_rejects_invalid_and_spoofed_files(self) -> None:
         with TestClient(fastapi_app) as client:
             txt_res = client.post(
@@ -246,8 +271,19 @@ class TestUploadAndStorage(unittest.TestCase):
 
 
 class TestStudentProfilesPostgreSQL(unittest.TestCase):
+    def setUp(self) -> None:
+        self._connect_patch = patch(
+            "app.main.psycopg.connect",
+            side_effect=psycopg.OperationalError("db down"),
+        )
+        self._pool_patch = patch("app.main.create_pool")
+        self._connect_patch.start()
+        self._pool_patch.start()
+
     def tearDown(self) -> None:
         fastapi_app.dependency_overrides.clear()
+        self._pool_patch.stop()
+        self._connect_patch.stop()
 
     def test_get_profile_200_404_and_invalid_uuid(self) -> None:
         uid = uuid4()
@@ -280,7 +316,10 @@ class TestStudentProfilesPostgreSQL(unittest.TestCase):
             self.assertEqual(body["message"], "Lấy thông tin hồ sơ sinh viên thành công.")
             self.assertEqual(body["data"]["departmentId"], str(dept_id))
             self.assertEqual(body["data"]["cohortYear"], 2025)
-            self.assertEqual(body["data"]["privacySettings"]["show_student_code"], True)
+            self.assertEqual(
+                body["data"]["privacySettings"],
+                {"showStudentCode": True, "showBio": True},
+            )
 
             missing_res = client.get(f"/api/students/profile/{uuid4()}")
             self.assertEqual(missing_res.status_code, 404)
@@ -398,7 +437,8 @@ class TestStudentProfilesPostgreSQL(unittest.TestCase):
                 return (now,)
             return None
 
-        fastapi_app.dependency_overrides[get_db_pool] = lambda: _FakePool(partial_handler)
+        partial_pool = _FakePool(partial_handler)
+        fastapi_app.dependency_overrides[get_db_pool] = lambda: partial_pool
         with TestClient(fastapi_app) as client:
             res = client.put(
                 f"/api/students/profile/{uid}",
@@ -410,179 +450,242 @@ class TestStudentProfilesPostgreSQL(unittest.TestCase):
             self.assertEqual(res.status_code, 200)
             self.assertEqual(
                 res.json()["data"]["privacySettings"],
+                {"showStudentCode": True, "showBio": False},
+            )
+            insert_calls = [
+                params
+                for query, params in partial_pool.connection_obj.calls
+                if "INSERT INTO student_profiles" in query
+            ]
+            self.assertEqual(
+                insert_calls[0][6].obj,
                 {"show_student_code": True, "show_bio": False},
             )
 
 
 class TestSocketIOAndASGIApp(unittest.IsolatedAsyncioTestCase):
     async def test_realtime_security_and_chat_flow(self) -> None:
+        socket_service._room_messages.clear()
         port = _find_free_port()
-        config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
-        server = uvicorn.Server(config)
-        thread = threading.Thread(target=server.run, daemon=True)
-        thread.start()
+        with (
+            patch("app.main.psycopg.connect", side_effect=psycopg.OperationalError("db down")),
+            patch("app.main.create_pool"),
+        ):
+            config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+            server = uvicorn.Server(config)
+            thread = threading.Thread(target=server.run, daemon=True)
+            thread.start()
 
-        for _ in range(50):
-            if server.started:
-                break
-            await asyncio.sleep(0.1)
-        self.assertTrue(server.started)
+            for _ in range(50):
+                if server.started:
+                    break
+                await asyncio.sleep(0.1)
+            self.assertTrue(server.started)
 
-        base_url = f"http://127.0.0.1:{port}"
-        client_a = socketio.AsyncClient()
-        client_b = socketio.AsyncClient()
+            base_url = f"http://127.0.0.1:{port}"
+            client_a = socketio.AsyncClient()
+            client_b = socketio.AsyncClient()
+            client_poll = socketio.AsyncClient()
 
-        joined_a = asyncio.Event()
-        joined_b = asyncio.Event()
-        error_events_a: list[dict[str, object]] = []
-        error_event_a = asyncio.Event()
-        error_events_b: list[dict[str, object]] = []
-        error_event_b = asyncio.Event()
-        typing_events_b: list[dict[str, object]] = []
-        typing_event_b = asyncio.Event()
-        received_a: dict[str, object] = {}
-        received_b: dict[str, object] = {}
-        msg_event_a = asyncio.Event()
-        msg_event_b = asyncio.Event()
+            joined_a = asyncio.Event()
+            joined_b = asyncio.Event()
+            joined_poll = asyncio.Event()
+            error_events_a: list[dict[str, object]] = []
+            error_event_a = asyncio.Event()
+            error_events_b: list[dict[str, object]] = []
+            error_event_b = asyncio.Event()
+            typing_events_b: list[dict[str, object]] = []
+            typing_event_b = asyncio.Event()
+            received_a: dict[str, object] = {}
+            received_b: dict[str, object] = {}
+            received_poll: dict[str, object] = {}
+            msg_event_a = asyncio.Event()
+            msg_event_b = asyncio.Event()
+            msg_event_poll = asyncio.Event()
 
-        @client_a.on("joined_room")
-        async def _on_joined_a(_data: object) -> None:
-            joined_a.set()
+            @client_a.on("joined_room")
+            async def _on_joined_a(_data: object) -> None:
+                joined_a.set()
 
-        @client_b.on("joined_room")
-        async def _on_joined_b(_data: object) -> None:
-            joined_b.set()
+            @client_b.on("joined_room")
+            async def _on_joined_b(_data: object) -> None:
+                joined_b.set()
 
-        @client_a.on("chat_error")
-        async def _on_err_a(data: dict[str, object]) -> None:
-            error_events_a.append(data)
-            error_event_a.set()
+            @client_poll.on("joined_room")
+            async def _on_joined_poll(_data: object) -> None:
+                joined_poll.set()
 
-        @client_b.on("chat_error")
-        async def _on_err_b(data: dict[str, object]) -> None:
-            error_events_b.append(data)
-            error_event_b.set()
+            @client_a.on("chat_error")
+            async def _on_err_a(data: dict[str, object]) -> None:
+                error_events_a.append(data)
+                error_event_a.set()
 
-        @client_b.on("typing")
-        async def _on_typing_b(data: dict[str, object]) -> None:
-            typing_events_b.append(data)
-            typing_event_b.set()
+            @client_b.on("chat_error")
+            async def _on_err_b(data: dict[str, object]) -> None:
+                error_events_b.append(data)
+                error_event_b.set()
 
-        @client_a.on("receive_message")
-        async def _on_msg_a(data: dict[str, object]) -> None:
-            received_a.update(data)
-            msg_event_a.set()
+            @client_b.on("typing")
+            async def _on_typing_b(data: dict[str, object]) -> None:
+                typing_events_b.append(data)
+                typing_event_b.set()
 
-        @client_b.on("receive_message")
-        async def _on_msg_b(data: dict[str, object]) -> None:
-            received_b.update(data)
-            msg_event_b.set()
+            @client_a.on("receive_message")
+            async def _on_msg_a(data: dict[str, object]) -> None:
+                received_a.update(data)
+                msg_event_a.set()
 
-        try:
-            async with httpx.AsyncClient() as http_client:
-                health_res = await http_client.get(f"{base_url}/health")
-                self.assertEqual(health_res.status_code, 200)
+            @client_b.on("receive_message")
+            async def _on_msg_b(data: dict[str, object]) -> None:
+                received_b.update(data)
+                msg_event_b.set()
 
-            await client_a.connect(base_url, transports=["websocket"])
-            await client_b.connect(base_url, transports=["websocket"])
+            @client_poll.on("receive_message")
+            async def _on_msg_poll(data: dict[str, object]) -> None:
+                received_poll.update(data)
+                msg_event_poll.set()
 
-            # 1. Chưa join_room thì không thể gửi tin nhắn vào phòng
-            await client_a.emit(
-                "send_message",
-                {"roomId": "room-math-101", "senderId": "sv1", "content": "Inject!"},
-            )
-            await asyncio.wait_for(error_event_a.wait(), timeout=5)
-            self.assertIn("chưa tham gia", str(error_events_a[-1]["message"]))
-            error_event_a.clear()
+            try:
+                async with httpx.AsyncClient() as http_client:
+                    health_res = await http_client.get(f"{base_url}/health")
+                    self.assertEqual(health_res.status_code, 200)
 
-            # 2. roomId trùng sid của victim không làm crash hay mất kênh to=sid
-            victim_sid = client_b.sid
-            await client_a.emit("join_room", {"roomId": victim_sid, "senderId": "sv1"})
-            await asyncio.wait_for(joined_a.wait(), timeout=5)
-            joined_a.clear()
-            await client_b.emit("leave_room", {"roomId": victim_sid})
-            await client_b.emit("send_message", {"roomId": "room-other", "senderId": "sv2", "content": "hi"})
-            await asyncio.wait_for(error_event_b.wait(), timeout=5)
-            self.assertTrue(len(error_events_b) >= 1)
+                await client_a.connect(base_url, transports=["websocket"])
+                await client_b.connect(base_url, transports=["websocket"])
 
-            # 3. Join phòng hợp lệ
-            await client_a.emit(
-                "join_room",
-                {"roomId": "room-math-101", "senderId": "sv1", "senderName": "Minh Tuấn"},
-            )
-            await client_b.emit(
-                "join_room",
-                {"roomId": "room-math-101", "senderId": "sv2", "senderName": "Thảo Vy"},
-            )
-            await asyncio.wait_for(asyncio.gather(joined_a.wait(), joined_b.wait()), timeout=5)
+                # 1. Chưa join_room thì không thể gửi tin nhắn vào phòng
+                await client_a.emit(
+                    "send_message",
+                    {"roomId": "room-math-101", "senderId": "sv1", "content": "Inject!"},
+                )
+                await asyncio.wait_for(error_event_a.wait(), timeout=5)
+                self.assertIn("chưa tham gia", str(error_events_a[-1]["message"]))
+                error_event_a.clear()
 
-            # 4. Chặn XSS javascript: URL trong fileUrl và timestamp quá dài
-            await client_a.emit(
-                "send_message",
-                {
-                    "roomId": "room-math-101",
-                    "senderId": "sv1",
-                    "fileUrl": "javascript:alert(1)",
-                },
-            )
-            await asyncio.wait_for(error_event_a.wait(), timeout=5)
-            self.assertIn("http/https", str(error_events_a[-1]["message"]))
-            error_event_a.clear()
+                # 2. roomId trùng sid của victim không làm crash hay mất kênh to=sid
+                victim_sid = client_b.sid
+                await client_a.emit("join_room", {"roomId": victim_sid, "senderId": "sv1"})
+                await asyncio.wait_for(joined_a.wait(), timeout=5)
+                joined_a.clear()
+                await client_b.emit("leave_room", {"roomId": victim_sid})
+                await client_b.emit("send_message", {"roomId": "room-other", "senderId": "sv2", "content": "hi"})
+                await asyncio.wait_for(error_event_b.wait(), timeout=5)
+                self.assertTrue(len(error_events_b) >= 1)
 
-            await client_a.emit(
-                "send_message",
-                {
-                    "roomId": "room-math-101",
-                    "senderId": "sv1",
-                    "content": "Valid text",
-                    "timestamp": "2" * 65,
-                },
-            )
-            await asyncio.wait_for(error_event_a.wait(), timeout=5)
-            self.assertIn("timestamp", str(error_events_a[-1]["message"]))
-            error_event_a.clear()
+                # 3. Join phòng hợp lệ
+                await client_a.emit(
+                    "join_room",
+                    {"roomId": "room-math-101", "senderId": "sv1", "senderName": "Minh Tuấn"},
+                )
+                await client_b.emit(
+                    "join_room",
+                    {"roomId": "room-math-101", "senderId": "sv2", "senderName": "Thảo Vy"},
+                )
+                await asyncio.wait_for(asyncio.gather(joined_a.wait(), joined_b.wait()), timeout=5)
 
-            # 5. Bỏ qua isTyping="false" (không phải bool) và phát đúng isTyping=True
-            await client_a.emit(
-                "typing",
-                {"roomId": "room-math-101", "senderId": "sv1", "isTyping": "false"},
-            )
-            await client_a.emit(
-                "typing",
-                {
-                    "roomId": "room-math-101",
-                    "senderId": "sv1",
-                    "senderName": "Minh Tuấn",
-                    "isTyping": True,
-                },
-            )
-            await asyncio.wait_for(typing_event_b.wait(), timeout=5)
-            self.assertEqual(len(typing_events_b), 1)
-            self.assertTrue(typing_events_b[0]["isTyping"])
+                # 4. Chặn XSS javascript: URL trong fileUrl và timestamp quá dài
+                await client_a.emit(
+                    "send_message",
+                    {
+                        "roomId": "room-math-101",
+                        "senderId": "sv1",
+                        "fileUrl": "javascript:alert(1)",
+                    },
+                )
+                await asyncio.wait_for(error_event_a.wait(), timeout=5)
+                self.assertIn("http/https", str(error_events_a[-1]["message"]))
+                error_event_a.clear()
 
-            # 6. Gửi tin nhắn hợp lệ -> cả phòng nhận được receive_message kèm senderName
-            await client_a.emit(
-                "send_message",
-                {
-                    "senderId": "sv1",
-                    "senderName": "Minh Tuấn",
-                    "roomId": "room-math-101",
-                    "content": "Chào mọi người!",
-                    "fileUrl": "https://res.cloudinary.com/demo/raw/upload/test.pdf",
-                },
-            )
-            await asyncio.wait_for(asyncio.gather(msg_event_a.wait(), msg_event_b.wait()), timeout=5)
-            self.assertEqual(received_a["content"], "Chào mọi người!")
-            self.assertEqual(received_b["senderName"], "Minh Tuấn")
-            self.assertEqual(
-                received_b["fileUrl"],
-                "https://res.cloudinary.com/demo/raw/upload/test.pdf",
-            )
-        finally:
-            await client_a.disconnect()
-            await client_b.disconnect()
-            server.should_exit = True
-            thread.join(timeout=5)
+                await client_a.emit(
+                    "send_message",
+                    {
+                        "roomId": "room-math-101",
+                        "senderId": "sv1",
+                        "content": "Valid text",
+                        "timestamp": "2" * 65,
+                    },
+                )
+                await asyncio.wait_for(error_event_a.wait(), timeout=5)
+                self.assertIn("timestamp", str(error_events_a[-1]["message"]))
+                error_event_a.clear()
+
+                # 5. Bỏ qua isTyping="false" (không phải bool) và phát đúng isTyping=True
+                await client_a.emit(
+                    "typing",
+                    {"roomId": "room-math-101", "senderId": "sv1", "isTyping": "false"},
+                )
+                await client_a.emit(
+                    "typing",
+                    {
+                        "roomId": "room-math-101",
+                        "senderId": "sv1",
+                        "senderName": "Minh Tuấn",
+                        "isTyping": True,
+                    },
+                )
+                await asyncio.wait_for(typing_event_b.wait(), timeout=5)
+                self.assertEqual(len(typing_events_b), 1)
+                self.assertTrue(typing_events_b[0]["isTyping"])
+
+                # 6. Chuẩn hóa fileUrl="   " -> None và gửi fileUrl https hợp lệ
+                await client_a.emit(
+                    "send_message",
+                    {
+                        "senderId": "sv1",
+                        "senderName": "Minh Tuấn",
+                        "roomId": "room-math-101",
+                        "content": "Tin nhắn không đính kèm file",
+                        "fileUrl": "   ",
+                    },
+                )
+                await asyncio.wait_for(asyncio.gather(msg_event_a.wait(), msg_event_b.wait()), timeout=5)
+                self.assertIsNone(received_b["fileUrl"])
+                msg_event_a.clear()
+                msg_event_b.clear()
+
+                await client_a.emit(
+                    "send_message",
+                    {
+                        "senderId": "sv1",
+                        "senderName": "Minh Tuấn",
+                        "roomId": "room-math-101",
+                        "content": "Chào mọi người!",
+                        "fileUrl": "https://res.cloudinary.com/demo/raw/upload/test.pdf",
+                    },
+                )
+                await asyncio.wait_for(asyncio.gather(msg_event_a.wait(), msg_event_b.wait()), timeout=5)
+                self.assertEqual(received_a["content"], "Chào mọi người!")
+                self.assertEqual(received_b["senderName"], "Minh Tuấn")
+                self.assertEqual(
+                    received_b["fileUrl"],
+                    "https://res.cloudinary.com/demo/raw/upload/test.pdf",
+                )
+
+                # 7. Kiểm tra fallback transport polling
+                await client_poll.connect(base_url, transports=["polling"])
+                await client_poll.emit(
+                    "join_room",
+                    {"roomId": "room-polling", "senderId": "sv3", "senderName": "Polling User"},
+                )
+                await asyncio.wait_for(joined_poll.wait(), timeout=5)
+                await client_poll.emit(
+                    "send_message",
+                    {
+                        "senderId": "sv3",
+                        "senderName": "Polling User",
+                        "roomId": "room-polling",
+                        "content": "Hello via polling!",
+                    },
+                )
+                await asyncio.wait_for(msg_event_poll.wait(), timeout=5)
+                self.assertEqual(received_poll["content"], "Hello via polling!")
+            finally:
+                await client_poll.disconnect()
+                await client_a.disconnect()
+                await client_b.disconnect()
+                socket_service._room_messages.clear()
+                server.should_exit = True
+                thread.join(timeout=5)
 
 
 if __name__ == "__main__":

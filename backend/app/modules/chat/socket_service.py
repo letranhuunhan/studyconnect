@@ -25,6 +25,7 @@ _cors_origins = settings.get_cors_origins()
 sio = socketio.AsyncServer(
     async_mode="asgi",
     cors_allowed_origins="*" if "*" in _cors_origins else _cors_origins,
+    cors_credentials=("*" not in _cors_origins),
 )
 
 
@@ -94,10 +95,14 @@ def _validate_message_payload(payload: object) -> tuple[dict[str, object] | None
 
     raw_file_url = payload.get("fileUrl")
     file_url: str | None = None
-    if raw_file_url is not None and raw_file_url != "":
-        if not isinstance(raw_file_url, str) or not _is_safe_http_url(raw_file_url.strip()):
+    if raw_file_url is not None:
+        if not isinstance(raw_file_url, str):
             return None, "fileUrl phải là đường dẫn http/https hợp lệ."
-        file_url = raw_file_url.strip()
+        cleaned_url = raw_file_url.strip()
+        if cleaned_url:
+            if not _is_safe_http_url(cleaned_url):
+                return None, "fileUrl phải là đường dẫn http/https hợp lệ."
+            file_url = cleaned_url
 
     if not content and not file_url:
         return None, "Tin nhắn phải có nội dung văn bản (content) hoặc fileUrl."
