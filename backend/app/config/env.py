@@ -13,11 +13,8 @@ class Settings(BaseSettings):
 
     app_env: Literal["development", "test", "production"] = "development"
     port: int = Field(default=8000, ge=1, le=65535)
-    database_url: str = Field(
-        default="postgresql://postgres:postgres@localhost:5432/studyconnect",
-        min_length=1,
-    )
-    db_optional_on_startup: bool = True
+    database_url: str = Field(min_length=1)
+    db_optional_on_startup: bool = False
     allowed_email_domains_fallback: str | None = None
     otp_ttl_minutes: int = Field(default=5, ge=1, le=60)
     otp_max_attempts: int = Field(default=5, ge=1, le=10)
@@ -33,7 +30,7 @@ class Settings(BaseSettings):
     smtp_from: str | None = None
 
     # Cấu hình TV-07: CORS và Cloudinary
-    cors_origin: str = "*"
+    cors_origin: str = "http://localhost:5173,http://127.0.0.1:5173"
     cloudinary_cloud_name: str = ""
     cloudinary_api_key: str = ""
     cloudinary_api_secret: str = ""
@@ -53,7 +50,18 @@ class Settings(BaseSettings):
         if self.otp_delivery == "smtp" and bool(self.smtp_user) != bool(self.smtp_password):
             raise ValueError("SMTP_USER and SMTP_PASSWORD must either both be set or both be empty")
 
+        if self.app_env == "production" and self.cors_origin.strip() == "*":
+            raise ValueError("CORS_ORIGIN='*' is not allowed in production")
+
         return self
+
+    def get_cors_origins(self) -> list[str] | str:
+        """Chuẩn hóa danh sách origin cho FastAPI CORS và Socket.IO."""
+        cleaned = self.cors_origin.strip()
+        if cleaned == "*":
+            return ["*"]
+        origins = [origin.strip() for origin in cleaned.split(",") if origin.strip()]
+        return origins or ["http://localhost:5173"]
 
 
 settings = Settings()

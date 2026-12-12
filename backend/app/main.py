@@ -33,8 +33,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if settings.db_optional_on_startup and settings.app_env != "production":
             logger.warning(
                 "Không thể kết nối PostgreSQL khi khởi động (%s). "
-                "Các API TV-07 (Upload, Chat, Hồ sơ sinh viên) vẫn hoạt động; "
-                "API Auth sẽ báo 503 cho đến khi bật DB.",
+                "Các API phụ thuộc DB (Auth, Hồ sơ sinh viên) sẽ báo 503 cho đến khi bật DB.",
                 exc,
             )
             app.state.db_pool = None
@@ -50,13 +49,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 fastapi_app = FastAPI(title="StudyConnect API", lifespan=lifespan)
 
-cors_origins = ["*"] if settings.cors_origin == "*" else [
-    origin.strip() for origin in settings.cors_origin.split(",") if origin.strip()
-]
+cors_origins = settings.get_cors_origins()
+# Không bật allow_credentials=True khi origin là wildcard ["*"] (theo chuẩn CORS)
 fastapi_app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins,
-    allow_credentials=True,
+    allow_credentials=(cors_origins != ["*"]),
     allow_methods=["*"],
     allow_headers=["*"],
 )
