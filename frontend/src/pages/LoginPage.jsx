@@ -88,8 +88,11 @@ export default function LoginPage() {
 
     setIsSubmitting(true)
     try {
+      const rawIdentifier = formValues.identifier.trim()
       const response = await loginUser({
-        identifier: formValues.identifier,
+        identifier: rawIdentifier.includes('@')
+          ? rawIdentifier.toLowerCase()
+          : rawIdentifier,
         password: formValues.password,
       })
 
