@@ -82,7 +82,12 @@ export default function VerifyOtpPage() {
   const canResend = resendCooldown === 0 && !isResending && !successMessage
 
   const handleDigitChange = (index, rawValue) => {
-    const digitsOnly = rawValue.replace(/\D/g, '')
+    let digitsOnly = rawValue.replace(/\D/g, '')
+    // Ô đã có số mà gõ thêm 1 số -> ghi đè bằng số mới gõ, không đẩy sang ô kế tiếp
+    const current = otpDigits[index]
+    if (current && digitsOnly.length === 2) {
+      digitsOnly = digitsOnly[0] === current ? digitsOnly[1] : digitsOnly[0]
+    }
     if (!digitsOnly) {
       setOtpDigits((prev) => {
         const next = [...prev]
