@@ -20,8 +20,8 @@ export default function App() {
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
             <Route path="/verify-otp" element={<VerifyOtpPage />} />
-            <Route path="*" element={<Navigate to="/rooms" replace />} />
             <Route path="/admin/rooms/approval" element={<RoomApprovalPage />} />
+            <Route path="*" element={<Navigate to="/rooms" replace />} />
           </Route>
         </Routes>
       </BrowserRouter>
