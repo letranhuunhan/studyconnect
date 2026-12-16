@@ -1,10 +1,12 @@
 import {
   BookOpen,
+  ClipboardCheck,
   KeyRound,
   LogIn,
   Menu,
   Plus,
   Search,
+  UserCog,
   UserPlus,
   X,
 } from 'lucide-react'
@@ -24,12 +26,30 @@ const authNavItems = [
   { to: '/verify-otp', label: 'Xác thực OTP', icon: KeyRound },
 ]
 
+// Mục quản trị: chỉ hiện với vai trò quản trị tương ứng (server vẫn kiểm tra quyền)
+const adminNavItems = [
+  {
+    to: '/admin/rooms/approval',
+    label: 'Duyệt phòng',
+    icon: ClipboardCheck,
+    roles: ['SchoolAdmin', 'DepartmentAdmin'],
+  },
+  {
+    to: '/admin/accounts',
+    label: 'Quản lý tài khoản',
+    icon: UserCog,
+    roles: ['SchoolAdmin'],
+  },
+]
+
 const ROUTE_BREADCRUMBS = {
   '/rooms': 'Cộng đồng  /  Phòng học',
   '/rooms/create': 'Cộng đồng  /  Phòng học',
   '/login': 'Tài khoản  /  Đăng nhập',
   '/register': 'Tài khoản  /  Đăng ký',
   '/verify-otp': 'Tài khoản  /  Xác thực OTP',
+  '/admin/rooms/approval': 'Quản trị  /  Duyệt phòng',
+  '/admin/accounts': 'Quản trị  /  Tài khoản',
 }
 
 export default function Layout() {
@@ -40,6 +60,9 @@ export default function Layout() {
   const session = getAuthSession()
   const displayName = session?.user?.fullName || 'Sinh viên HCMUS'
   const roleLabel = session?.user?.role || 'Sinh viên'
+  const visibleAdminNavItems = adminNavItems.filter((item) =>
+    item.roles.includes(session?.user?.role),
+  )
   const breadcrumb =
     ROUTE_BREADCRUMBS[location.pathname] || 'Cộng đồng  /  Phòng học'
 
@@ -100,6 +123,28 @@ export default function Layout() {
             )
           })}
         </div>
+
+        {visibleAdminNavItems.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            <span className="px-1 text-[11px] font-bold uppercase leading-[15px] tracking-wider text-ulc-secondary dark:text-ulc-dark-secondary">
+              Quản trị
+            </span>
+            {visibleAdminNavItems.map((item) => {
+              const Icon = item.icon
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={getSidebarLinkClass}
+                >
+                  <Icon className="h-[18px] w-[18px] shrink-0" />
+                  <span>{item.label}</span>
+                </NavLink>
+              )
+            })}
+          </div>
+        )}
 
         <div className="flex flex-col gap-1.5">
           <span className="px-1 text-[11px] font-bold uppercase leading-[15px] tracking-wider text-ulc-secondary dark:text-ulc-dark-secondary">
