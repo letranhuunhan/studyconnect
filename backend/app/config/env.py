@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     cloudinary_api_secret: str = ""
     cloudinary_folder: str = "studyconnect/uploads"
 
+    # Cấu hình TV-09 (T-19): Cron job quét Waitlist quá hạn 24h
+    waitlist_cron_enabled: bool = True
+    waitlist_cron_interval_seconds: int = Field(default=60, ge=5, le=86400)
+
     @model_validator(mode="after")
     def validate_runtime_settings(self) -> "Settings":
         if self.jwt_secret is not None:

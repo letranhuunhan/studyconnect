@@ -1,5 +1,6 @@
+import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 import logging
 
 from fastapi import FastAPI
@@ -14,15 +15,43 @@ from app.middlewares.error_handler import register_error_handlers
 from app.modules.admin_groups.controller import router as admin_groups_router
 from app.modules.auth.routes import router as auth_router
 from app.modules.chat.socket_service import sio
+from app.modules.notifications.controller import router as notifications_router
 from app.modules.storage.routes import router as storage_router
 from app.modules.students.routes import router as students_router
 from app.modules.study_groups.routes import router as study_groups_router
+from app.modules.waitlist.cron import run_waitlist_cron_loop
 
 logger = logging.getLogger(__name__)
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+def _start_waitlist_cron(
+    pool: ConnectionPool | None,
+) -> tuple[asyncio.Event, asyncio.Task[None]] | None:
+    if pool is None or not settings.waitlist_cron_enabled or settings.app_env == "test":
+        return None
+    stop_event = asyncio.Event()
+    task = asyncio.create_task(
+        run_waitlist_cron_loop(pool, settings.waitlist_cron_interval_seconds, stop_event)
+    )
+    return stop_event, task
+
+
+async def _stop_waitlist_cron(
+    cron_handle: tuple[asyncio.Event, asyncio.Task[None]] | None,
+) -> None:
+    if cron_handle is None:
+        return
+    stop_event, task = cron_handle
+    stop_event.set()
+    try:
+        await asyncio.wait_for(task, timeout=5.0)
+    except (asyncio.TimeoutError, asyncio.CancelledError):
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+
+def _init_db_pool() -> ConnectionPool | None:
     pool: ConnectionPool | None = None
     try:
         if settings.db_optional_on_startup and settings.app_env != "production":
@@ -31,27 +60,33 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 probe_conn.execute("SELECT 1")
         pool = create_pool()
         check_database_connection(pool)
-        app.state.db_pool = pool
+        return pool
     except Exception as exc:
         if pool is not None:
             pool.close()
-            pool = None
-
         if settings.db_optional_on_startup and settings.app_env != "production":
             logger.warning(
                 "Không thể kết nối PostgreSQL khi khởi động (%s). "
-                "Các API phụ thuộc DB (Auth, Hồ sơ sinh viên) sẽ báo 503 cho đến khi bật DB.",
+                "Các API phụ thuộc DB sẽ báo 503 cho đến khi bật DB.",
                 exc,
             )
-            app.state.db_pool = None
-        else:
-            raise
+            return None
+        raise
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    pool = _init_db_pool()
+    app.state.db_pool = pool
+    cron_handle = _start_waitlist_cron(pool)
     try:
         yield
     finally:
-        if pool is not None:
-            pool.close()
+        try:
+            await _stop_waitlist_cron(cron_handle)
+        finally:
+            if pool is not None:
+                pool.close()
 
 
 fastapi_app = FastAPI(title="StudyConnect API", lifespan=lifespan)
@@ -69,6 +104,7 @@ fastapi_app.add_middleware(
 register_error_handlers(fastapi_app)
 fastapi_app.include_router(auth_router, prefix="/api/auth")
 fastapi_app.include_router(admin_groups_router, prefix="/api/admin/study-groups")
+fastapi_app.include_router(notifications_router, prefix="/api/notifications")
 fastapi_app.include_router(storage_router, prefix="/api/upload")
 fastapi_app.include_router(students_router, prefix="/api/students")
 fastapi_app.include_router(study_groups_router, prefix="/api/study-groups")
