@@ -7,6 +7,7 @@ import RegisterPage from './pages/RegisterPage'
 import RoomDetailPage from './pages/RoomDetailPage'
 import RoomsPage from './pages/RoomsPage'
 import VerifyOtpPage from './pages/VerifyOtpPage'
+import RoomApprovalPage from './pages/admin/RoomApprovalPage'
 
 export default function App() {
   return (
@@ -22,6 +23,7 @@ export default function App() {
             <Route path="/register" element={<RegisterPage />} />
             <Route path="/verify-otp" element={<VerifyOtpPage />} />
             <Route path="*" element={<Navigate to="/rooms" replace />} />
+            <Route path="/admin/rooms/approval" element={<RoomApprovalPage />} />
           </Route>
         </Routes>
       </BrowserRouter>

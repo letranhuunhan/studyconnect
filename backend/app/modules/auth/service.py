@@ -1,17 +1,27 @@
+from datetime import datetime, timedelta, timezone
 import logging
 import secrets
 from typing import Any
+import uuid
 
 import bcrypt
+import jwt
+from psycopg import Connection
 from psycopg.errors import UniqueViolation
 from psycopg_pool import ConnectionPool
 
 from app.config.env import settings
 from app.exceptions import AppError
 from app.modules.auth.email_service import EmailDeliveryError, send_verification_otp
-from app.modules.auth.schemas import RegisterRequest, VerifyEmailRequest
+from app.modules.auth.schemas import LoginRequest, RegisterRequest, VerifyEmailRequest
 
 logger = logging.getLogger(__name__)
+
+# Hash giả cố định để cân bằng thời gian bcrypt khi email không tồn tại (chống timing attack)
+DUMMY_PASSWORD_HASH = bcrypt.hashpw(
+    b"dummy-password-for-timing",
+    bcrypt.gensalt(rounds=settings.bcrypt_rounds),
+).decode("utf-8")
 
 
 def _hash_secret(value: str) -> str:
@@ -23,15 +33,82 @@ def _hash_secret(value: str) -> str:
 
 
 def _verify_secret(value: str, hashed_value: str) -> bool:
-    return bcrypt.checkpw(value.encode("utf-8"), hashed_value.encode("utf-8"))
+    encoded = value.encode("utf-8")
+    if len(encoded) > 72:
+        return False
+    return bcrypt.checkpw(encoded, hashed_value.encode("utf-8"))
 
 
-def _get_allowed_email_domains(pool: ConnectionPool) -> set[str]:
-    with pool.connection() as connection:
-        row = connection.execute(
-            "SELECT config_value FROM system_configs WHERE config_key = %s",
-            ("allowed_email_domains",),
+def _ensure_user_is_active(status: str) -> None:
+    """Chặn tài khoản chưa xác thực hoặc đang bị khóa theo quy tắc FR-AUTH-04."""
+    if status == "Pending Verification":
+        raise AppError(403, "ACCOUNT_NOT_VERIFIED", "Tài khoản chưa xác thực OTP.")
+    if status in {"Temporarily Suspended", "Disabled"}:
+        raise AppError(403, "ACCOUNT_LOCKED", "Tài khoản đang bị khóa.")
+    if status != "Active":
+        raise AppError(403, "ACCOUNT_INACTIVE", "Tài khoản hiện không ở trạng thái hoạt động.")
+
+
+def _fetch_user_role_and_faculty(
+    connection: Connection,
+    user_id: Any,
+) -> tuple[str, str | None]:
+    """Lấy vai trò hệ thống cao nhất và mã khoa (department_id) của người dùng."""
+    role_row = connection.execute(
+        """
+        SELECT role::text, department_id
+        FROM user_role_assignments
+        WHERE user_id = %s
+        ORDER BY CASE role
+            WHEN 'SchoolAdmin' THEN 1
+            WHEN 'DepartmentAdmin' THEN 2
+            WHEN 'Moderator' THEN 3
+            WHEN 'Student' THEN 4
+            ELSE 5
+        END, created_at ASC
+        LIMIT 1
+        """,
+        (user_id,),
+    ).fetchone()
+
+    role = role_row[0] if role_row is not None else "Student"
+    department_id = role_row[1] if role_row is not None else None
+
+    if department_id is None:
+        profile_row = connection.execute(
+            "SELECT department_id FROM student_profiles WHERE user_id = %s",
+            (user_id,),
         ).fetchone()
+        if profile_row is not None:
+            department_id = profile_row[0]
+
+    faculty_id = str(department_id) if department_id is not None else None
+    return role, faculty_id
+
+
+def _create_access_token(user_id: str, email: str, role: str) -> str:
+    """Ký JWT access token bằng khóa bí mật cấu hình trong env."""
+    now = datetime.now(timezone.utc)
+    expires_at = now + timedelta(minutes=settings.jwt_expire_minutes)
+    payload = {
+        "sub": user_id,
+        "email": email,
+        "role": role,
+        "iat": int(now.timestamp()),
+        "exp": int(expires_at.timestamp()),
+    }
+    return jwt.encode(
+        payload,
+        settings.jwt_secret_key,
+        algorithm=settings.jwt_algorithm,
+    )
+
+
+def _get_allowed_email_domains(connection: Connection) -> set[str]:
+    row = connection.execute(
+        "SELECT config_value FROM system_configs WHERE config_key = %s",
+        ("allowed_email_domains",),
+    ).fetchone()
 
     config_value = row[0] if row is not None else None
     domains = {
@@ -68,30 +145,34 @@ def _get_allowed_email_domains(pool: ConnectionPool) -> set[str]:
 def register_user(pool: ConnectionPool, payload: RegisterRequest) -> dict[str, Any]:
     email = str(payload.email)
     email_domain = email.rpartition("@")[2].lower()
-    if email_domain not in _get_allowed_email_domains(pool):
-        raise AppError(400, "EMAIL_DOMAIN_NOT_ALLOWED", "Email phải thuộc domain được trường cho phép.")
 
     with pool.connection() as connection:
+        if email_domain not in _get_allowed_email_domains(connection):
+            raise AppError(
+                400,
+                "EMAIL_DOMAIN_NOT_ALLOWED",
+                "Email phải thuộc domain được trường cho phép.",
+            )
+
         existing_user = connection.execute(
             "SELECT status FROM users WHERE email = %s",
             (email,),
         ).fetchone()
 
-    if existing_user is not None:
-        if existing_user[0] == "Pending Verification":
-            raise AppError(
-                409,
-                "EMAIL_VERIFICATION_PENDING",
-                "Email đang chờ xác thực. Hãy yêu cầu gửi lại OTP.",
-            )
-        raise AppError(409, "EMAIL_ALREADY_REGISTERED", "Email này đã được đăng ký.")
+        if existing_user is not None:
+            if existing_user[0] == "Pending Verification":
+                raise AppError(
+                    409,
+                    "EMAIL_VERIFICATION_PENDING",
+                    "Email đang chờ xác thực. Hãy yêu cầu gửi lại OTP.",
+                )
+            raise AppError(409, "EMAIL_ALREADY_REGISTERED", "Email này đã được đăng ký.")
 
-    password_hash = _hash_secret(payload.password)
-    otp_code = f"{secrets.randbelow(1_000_000):06d}"
-    otp_code_hash = _hash_secret(otp_code)
+        password_hash = _hash_secret(payload.password)
+        otp_code = f"{secrets.randbelow(1_000_000):06d}"
+        otp_code_hash = _hash_secret(otp_code)
 
-    try:
-        with pool.connection() as connection:
+        try:
             with connection.transaction():
                 user_row = connection.execute(
                     """
@@ -110,23 +191,32 @@ def register_user(pool: ConnectionPool, payload: RegisterRequest) -> dict[str, A
                     """,
                     (user_row[0], otp_code_hash, settings.otp_ttl_minutes),
                 )
+        except UniqueViolation as error:
+            raise AppError(
+                409,
+                "EMAIL_ALREADY_REGISTERED",
+                "Email này đã được đăng ký.",
+            ) from error
 
-                try:
-                    send_verification_otp(
-                        email,
-                        payload.full_name,
-                        otp_code,
-                        settings.otp_ttl_minutes,
-                    )
-                except EmailDeliveryError as error:
-                    logger.exception("Failed to deliver registration OTP")
-                    raise AppError(
-                        503,
-                        "OTP_DELIVERY_FAILED",
-                        "Không thể gửi mã xác thực. Vui lòng thử lại sau.",
-                    ) from error
-    except UniqueViolation as error:
-        raise AppError(409, "EMAIL_ALREADY_REGISTERED", "Email này đã được đăng ký.") from error
+    try:
+        send_verification_otp(
+            email,
+            payload.full_name,
+            otp_code,
+            settings.otp_ttl_minutes,
+        )
+    except EmailDeliveryError as error:
+        logger.exception("Failed to deliver registration OTP")
+        with pool.connection() as connection:
+            connection.execute(
+                "DELETE FROM users WHERE user_id = %s AND status = 'Pending Verification'",
+                (user_row[0],),
+            )
+        raise AppError(
+            503,
+            "OTP_DELIVERY_FAILED",
+            "Không thể gửi mã xác thực. Vui lòng thử lại sau.",
+        ) from error
 
     return {"userId": user_id, "email": email}
 
@@ -232,6 +322,28 @@ def verify_email(pool: ConnectionPool, payload: VerifyEmailRequest) -> dict[str,
                     """,
                     (user_row[0],),
                 )
+                connection.execute(
+                    """
+                    INSERT INTO student_profiles (user_id)
+                    VALUES (%s)
+                    ON CONFLICT (user_id) DO NOTHING
+                    """,
+                    (user_row[0],),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO user_role_assignments (user_id, role)
+                    SELECT %s, 'Student'
+                    WHERE NOT EXISTS (
+                        SELECT 1
+                        FROM user_role_assignments
+                        WHERE user_id = %s
+                          AND role = 'Student'
+                          AND department_id IS NULL
+                    )
+                    """,
+                    (user_row[0], user_row[0]),
+                )
                 verified_user = {"userId": str(user_row[0]), "email": email}
 
     if verification_error is not None:
@@ -244,6 +356,8 @@ def verify_email(pool: ConnectionPool, payload: VerifyEmailRequest) -> dict[str,
 def resend_otp(pool: ConnectionPool, email: str) -> dict[str, str]:
     otp_code = f"{secrets.randbelow(1_000_000):06d}"
     otp_code_hash = _hash_secret(otp_code)
+    otp_id: Any | None = None
+    resend_count = 1
 
     with pool.connection() as connection:
         with connection.transaction():
@@ -264,7 +378,7 @@ def resend_otp(pool: ConnectionPool, email: str) -> dict[str, str]:
 
             latest_otp = connection.execute(
                 """
-                SELECT otp_id, created_at
+                SELECT otp_id, created_at, resend_count
                 FROM email_otps
                 WHERE user_id = %s
                 ORDER BY created_at DESC
@@ -303,37 +417,146 @@ def resend_otp(pool: ConnectionPool, email: str) -> dict[str, str]:
                         "OTP_RESEND_COOLDOWN",
                         "Vui lòng đợi trước khi yêu cầu gửi lại OTP.",
                     )
+                resend_count = latest_otp[2] + 1
 
-                connection.execute(
-                    "UPDATE email_otps SET resend_count = resend_count + 1 WHERE otp_id = %s",
-                    (latest_otp[0],),
-                )
-
-            connection.execute(
-                "UPDATE email_otps SET is_used = TRUE WHERE user_id = %s AND is_used = FALSE",
-                (user_row[0],),
-            )
-            connection.execute(
+            otp_row = connection.execute(
                 """
-                INSERT INTO email_otps (user_id, otp_code_hash, expires_at)
-                VALUES (%s, %s, NOW() + (%s * INTERVAL '1 minute'))
-                """,
-                (user_row[0], otp_code_hash, settings.otp_ttl_minutes),
-            )
-
-            try:
-                send_verification_otp(
-                    user_row[1],
-                    user_row[2],
-                    otp_code,
-                    settings.otp_ttl_minutes,
+                INSERT INTO email_otps (
+                    user_id,
+                    otp_code_hash,
+                    expires_at,
+                    resend_count
                 )
-            except EmailDeliveryError as error:
-                logger.exception("Failed to deliver resent OTP")
-                raise AppError(
-                    503,
-                    "OTP_DELIVERY_FAILED",
-                    "Không thể gửi mã xác thực. Vui lòng thử lại sau.",
-                ) from error
+                VALUES (
+                    %s,
+                    %s,
+                    NOW() + (%s * INTERVAL '1 minute'),
+                    %s
+                )
+                RETURNING otp_id
+                """,
+                (
+                    user_row[0],
+                    otp_code_hash,
+                    settings.otp_ttl_minutes,
+                    resend_count,
+                ),
+            ).fetchone()
+            otp_id = otp_row[0]
+
+    try:
+        send_verification_otp(
+            user_row[1],
+            user_row[2],
+            otp_code,
+            settings.otp_ttl_minutes,
+        )
+    except EmailDeliveryError as error:
+        logger.exception("Failed to deliver resent OTP")
+        with pool.connection() as connection:
+            connection.execute(
+                "DELETE FROM email_otps WHERE otp_id = %s AND is_used = FALSE",
+                (otp_id,),
+            )
+        raise AppError(
+            503,
+            "OTP_DELIVERY_FAILED",
+            "Không thể gửi mã xác thực. Vui lòng thử lại sau.",
+        ) from error
+
+    with pool.connection() as connection:
+        connection.execute(
+            """
+            UPDATE email_otps
+            SET is_used = TRUE
+            WHERE user_id = %s
+              AND otp_id <> %s
+              AND is_used = FALSE
+            """,
+            (user_row[0], otp_id),
+        )
 
     return {"email": email}
+
+
+def login_user(pool: ConnectionPool, payload: LoginRequest) -> dict[str, Any]:
+    """[FR-AUTH-04, AC-02] Đăng nhập bằng email/password, kiểm tra trạng thái Active và cấp JWT."""
+    email = str(payload.email)
+
+    with pool.connection() as connection:
+        user_row = connection.execute(
+            """
+            SELECT user_id, email, password_hash, full_name, status::text
+            FROM users
+            WHERE email = %s
+            """,
+            (email,),
+        ).fetchone()
+
+        if user_row is None:
+            _verify_secret(payload.password, DUMMY_PASSWORD_HASH)
+            raise AppError(401, "INVALID_CREDENTIALS", "Email hoặc mật khẩu không đúng.")
+
+        user_id_raw, user_email, password_hash, full_name, status = user_row
+
+        # Kiểm tra mật khẩu trước khi kiểm tra trạng thái tài khoản để tránh dò trạng thái email (User Enumeration)
+        if not _verify_secret(payload.password, password_hash):
+            raise AppError(401, "INVALID_CREDENTIALS", "Email hoặc mật khẩu không đúng.")
+
+        _ensure_user_is_active(status)
+
+        role, faculty_id = _fetch_user_role_and_faculty(connection, user_id_raw)
+
+    user_id = str(user_id_raw)
+    access_token = _create_access_token(user_id, user_email, role)
+
+    return {
+        "access_token": access_token,
+        "token_type": "bearer",
+        "user": {
+            "id": user_id,
+            "email": user_email,
+            "full_name": full_name,
+            "role": role,
+            "faculty_id": faculty_id,
+            "status": status,
+        },
+    }
+
+
+def get_active_user_by_id(pool: ConnectionPool, user_id: str) -> dict[str, Any]:
+    """Truy vấn user hiện tại từ DB theo user_id trong JWT và xác minh còn Active."""
+    try:
+        parsed_user_id = uuid.UUID(user_id)
+    except ValueError as error:
+        raise AppError(401, "INVALID_TOKEN", "Token xác thực không hợp lệ.") from error
+
+    with pool.connection() as connection:
+        user_row = connection.execute(
+            """
+            SELECT user_id, email, full_name, status::text
+            FROM users
+            WHERE user_id = %s
+            """,
+            (parsed_user_id,),
+        ).fetchone()
+
+        if user_row is None:
+            raise AppError(
+                401,
+                "UNAUTHORIZED",
+                "Tài khoản không tồn tại hoặc phiên đăng nhập không hợp lệ.",
+            )
+
+        user_id_raw, user_email, full_name, status = user_row
+        _ensure_user_is_active(status)
+        role, faculty_id = _fetch_user_role_and_faculty(connection, user_id_raw)
+
+    return {
+        "id": str(user_id_raw),
+        "email": user_email,
+        "full_name": full_name,
+        "role": role,
+        "faculty_id": faculty_id,
+        "status": status,
+    }

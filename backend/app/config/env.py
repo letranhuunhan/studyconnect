@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,12 +13,14 @@ class Settings(BaseSettings):
 
     app_env: Literal["development", "test", "production"] = "development"
     port: int = Field(default=8000, ge=1, le=65535)
-    database_url: str = Field(
-        default="postgresql://postgres:postgres@localhost:5432/studyconnect",
-        min_length=1,
-    )
-    db_optional_on_startup: bool = True
+    database_url: str = Field(min_length=1)
+    db_optional_on_startup: bool = False
     allowed_email_domains_fallback: str | None = None
+    jwt_secret: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("JWT_SECRET", "JWT_SECRET_KEY"),
+    )
+    allow_dev_user_header: bool | None = None
     otp_ttl_minutes: int = Field(default=5, ge=1, le=60)
     otp_max_attempts: int = Field(default=5, ge=1, le=10)
     otp_resend_max_per_hour: int = Field(default=5, ge=1, le=20)
@@ -32,15 +34,34 @@ class Settings(BaseSettings):
     smtp_password: str | None = None
     smtp_from: str | None = None
 
+    # Cấu hình JWT (FR-AUTH-04)
+    jwt_secret_key: str = Field(min_length=32)
+    jwt_algorithm: Literal["HS256", "HS384", "HS512"] = "HS256"
+    jwt_expire_minutes: int = Field(default=60, ge=1, le=43200)
+
     # Cấu hình TV-07: CORS và Cloudinary
-    cors_origin: str = "*"
+    cors_origin: str = "http://localhost:5173,http://127.0.0.1:5173"
     cloudinary_cloud_name: str = ""
     cloudinary_api_key: str = ""
     cloudinary_api_secret: str = ""
     cloudinary_folder: str = "studyconnect/uploads"
 
     @model_validator(mode="after")
-    def validate_email_delivery(self) -> "Settings":
+    def validate_runtime_settings(self) -> "Settings":
+        if self.jwt_secret is not None:
+            self.jwt_secret = self.jwt_secret.strip() or None
+
+        # [NFR-SEC-02] Chỉ bật fallback header X-User-Id ở development/test
+        if self.allow_dev_user_header is None:
+            self.allow_dev_user_header = self.app_env in ("development", "test")
+
+        if self.app_env == "production" and self.allow_dev_user_header:
+            raise ValueError("ALLOW_DEV_USER_HEADER is not allowed in production")
+
+        if self.app_env == "production":
+            if not self.jwt_secret or len(self.jwt_secret.encode("utf-8")) < 32:
+                raise ValueError("JWT_SECRET (>= 32 bytes) is required in production")
+
         if self.otp_delivery is None:
             self.otp_delivery = "smtp" if self.app_env == "production" else "console"
 
@@ -53,7 +74,24 @@ class Settings(BaseSettings):
         if self.otp_delivery == "smtp" and bool(self.smtp_user) != bool(self.smtp_password):
             raise ValueError("SMTP_USER and SMTP_PASSWORD must either both be set or both be empty")
 
+        cors_items = [origin.strip() for origin in self.cors_origin.split(",") if origin.strip()]
+        if self.app_env == "production" and "*" in cors_items:
+            raise ValueError("CORS_ORIGIN containing '*' is not allowed in production")
+
+        cleaned_secret = self.jwt_secret_key.strip()
+        if len(cleaned_secret) < 32 or cleaned_secret.startswith("replace-with-"):
+            raise ValueError(
+                "JWT_SECRET_KEY must be at least 32 non-whitespace characters and not a placeholder"
+            )
+
         return self
+
+    def get_cors_origins(self) -> list[str]:
+        """Chuẩn hóa danh sách origin cho FastAPI CORS và Socket.IO."""
+        origins = [origin.strip() for origin in self.cors_origin.strip().split(",") if origin.strip()]
+        if "*" in origins:
+            return ["*"]
+        return origins or ["http://localhost:5173"]
 
 
 settings = Settings()

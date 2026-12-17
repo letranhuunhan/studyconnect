@@ -1,9 +1,17 @@
+from typing import Any
+
 from fastapi import APIRouter, Depends, status
 from psycopg_pool import ConnectionPool
 
 from app.config.db import get_db_pool
 from app.modules.auth import service
-from app.modules.auth.schemas import RegisterRequest, ResendOtpRequest, VerifyEmailRequest
+from app.modules.auth.dependencies import get_current_user
+from app.modules.auth.schemas import (
+    LoginRequest,
+    RegisterRequest,
+    ResendOtpRequest,
+    VerifyEmailRequest,
+)
 
 router = APIRouter()
 
@@ -45,4 +53,39 @@ def resend_otp(
         "success": True,
         "message": "Đã gửi lại mã xác thực.",
         "data": result,
+    }
+
+
+@router.post("/login", status_code=status.HTTP_200_OK)
+def login(
+    payload: LoginRequest,
+    pool: ConnectionPool = Depends(get_db_pool),
+) -> dict[str, object]:
+    result = service.login_user(pool, payload)
+    return {
+        "success": True,
+        "message": "Đăng nhập thành công.",
+        "data": result,
+    }
+
+
+@router.post("/logout", status_code=status.HTTP_200_OK)
+def logout() -> dict[str, object]:
+    """Endpoint logout nhẹ cho mô hình JWT stateless ở giai đoạn MVP."""
+    return {
+        "success": True,
+        "message": "Đăng xuất thành công.",
+        "data": None,
+    }
+
+
+@router.get("/me", status_code=status.HTTP_200_OK)
+def get_me(
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, object]:
+    """Lấy thông tin tài khoản hiện tại từ Bearer JWT."""
+    return {
+        "success": True,
+        "message": "Lấy thông tin người dùng thành công.",
+        "data": current_user,
     }
