@@ -1,20 +1,22 @@
 import {
   ArrowRight,
+  Check,
   ChevronDown,
   Clock,
+  ExternalLink,
   Globe,
-  KeyRound,
+  Link2,
   Loader2,
   Lock,
   Plus,
   RotateCcw,
   Search,
-  ShieldCheck,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import {
+  FULL_DEMO_ROOM_ID,
   ROOM_PRIVACY,
   ROOM_TYPE_FILTER_OPTIONS,
   getAvailableFilterOptions,
@@ -63,6 +65,7 @@ function getSubjectBadgeCode(subject) {
 }
 
 export default function RoomsPage() {
+  const navigate = useNavigate()
   const filterCatalog = useMemo(() => getAvailableFilterOptions(), [])
 
   const [filters, setFilters] = useState(INITIAL_FILTERS)
@@ -74,7 +77,8 @@ export default function RoomsPage() {
   })
   const [isLoading, setIsLoading] = useState(true)
   const [pendingCreatedRooms] = useState(() => getPendingCreatedRooms())
-  const [selectedRoom, setSelectedRoom] = useState(null)
+  const [copiedRoomId, setCopiedRoomId] = useState('')
+  const copyTimerRef = useRef(null)
 
   const majorOptions = useMemo(() => {
     if (filters.faculty && filterCatalog.majorsByFaculty[filters.faculty]) {
@@ -121,15 +125,42 @@ export default function RoomsPage() {
   }, [filters])
 
   useEffect(() => {
-    if (!selectedRoom) return undefined
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
-        setSelectedRoom(null)
+    return () => {
+      if (copyTimerRef.current) {
+        window.clearTimeout(copyTimerRef.current)
       }
     }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [selectedRoom])
+  }, [])
+
+  const handleCopyRoomLink = async (event, roomId) => {
+    event.stopPropagation()
+    event.preventDefault()
+    const directUrl = `${window.location.origin}/rooms/${roomId}`
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(directUrl)
+      } else {
+        const textarea = document.createElement('textarea')
+        textarea.value = directUrl
+        textarea.setAttribute('readonly', '')
+        textarea.style.position = 'fixed'
+        textarea.style.opacity = '0'
+        document.body.appendChild(textarea)
+        textarea.select()
+        document.execCommand('copy')
+        document.body.removeChild(textarea)
+      }
+      setCopiedRoomId(roomId)
+      if (copyTimerRef.current) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedRoomId('')
+      }, 2000)
+    } catch {
+      // Bỏ qua nếu trình duyệt chặn quyền clipboard
+    }
+  }
 
   const handleFilterChange = (event) => {
     const { name, value } = event.target
@@ -181,20 +212,30 @@ export default function RoomsPage() {
       {/* Banner tổng quan màu xanh HCMUS (Figma C01: #11359A Light / #102455 Dark) */}
       <section
         aria-label="Tổng quan phòng học đang hoạt động"
-        className="flex flex-col gap-[7px] rounded-ulc-card bg-ulc-primary p-[22px] text-white dark:bg-ulc-primary-dark"
+        className="flex flex-col gap-2 rounded-ulc-card bg-ulc-primary p-[22px] text-white dark:bg-ulc-primary-dark"
       >
         <span className="text-[11px] font-bold uppercase leading-[15px] tracking-wider text-ulc-on-primary-soft dark:text-ulc-dark-on-primary-soft">
           TỔNG QUAN PHÒNG HỌC
         </span>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xl font-bold leading-[28px] text-white sm:text-2xl sm:leading-[33px]">
-            {meta.totalActiveAvailable} phòng đang hoạt động &amp; còn chỗ
-          </p>
-          <p className="text-sm font-medium leading-[19px] text-ulc-on-primary-soft dark:text-ulc-dark-on-primary-soft">
-            {meta.hiddenFullCount > 0
-              ? `Đã tự động ẩn ${meta.hiddenFullCount} phòng đã đủ sĩ số (Full)`
-              : 'Chỉ hiển thị phòng đang hoạt động và còn chỗ'}
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-col gap-1">
+            <p className="text-xl font-bold leading-[28px] text-white sm:text-2xl sm:leading-[33px]">
+              {meta.totalActiveAvailable} phòng đang hoạt động &amp; còn chỗ
+            </p>
+            <p className="text-sm font-medium leading-[19px] text-ulc-on-primary-soft dark:text-ulc-dark-on-primary-soft">
+              {meta.hiddenFullCount > 0
+                ? `Đã tự động ẩn ${meta.hiddenFullCount} phòng đã đủ sĩ số (Full) khỏi danh sách tìm kiếm`
+                : 'Chỉ hiển thị phòng đang hoạt động và còn chỗ'}
+            </p>
+          </div>
+
+          <Link
+            to={`/rooms/${FULL_DEMO_ROOM_ID}`}
+            className="inline-flex items-center gap-1.5 rounded-ulc-control border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/20"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            <span>Mở thử link trực tiếp phòng đã đầy (Demo Waitlist)</span>
+          </Link>
         </div>
       </section>
 
@@ -469,7 +510,8 @@ export default function RoomsPage() {
             return (
               <article
                 key={room.id}
-                className="ulc-card group flex flex-col gap-[11px] p-[18px] transition-colors hover:border-ulc-primary dark:hover:border-ulc-dark-accent"
+                onClick={() => navigate(`/rooms/${room.id}`)}
+                className="ulc-card group flex cursor-pointer flex-col gap-[11px] p-[18px] transition-colors hover:border-ulc-primary dark:hover:border-ulc-dark-accent"
               >
                 {/* Hàng mã môn + loại phòng + trạng thái hoạt động */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -503,7 +545,13 @@ export default function RoomsPage() {
 
                 {/* Tên phòng (Heading S: 16/22 Bold) */}
                 <h3 className="line-clamp-2 text-base font-bold leading-[22px] text-ulc-text transition-colors group-hover:text-ulc-primary dark:text-ulc-dark-text dark:group-hover:text-ulc-dark-accent">
-                  {room.name}
+                  <Link
+                    to={`/rooms/${room.id}`}
+                    onClick={(event) => event.stopPropagation()}
+                    className="hover:underline"
+                  >
+                    {room.name}
+                  </Link>
                 </h3>
 
                 {/* Mô tả ngắn (Body S: 13/18 Regular) */}
@@ -531,159 +579,42 @@ export default function RoomsPage() {
                     {room.currentMembers} / {room.maxMembers} thành viên
                   </span>
 
-                  <button
-                    type="button"
-                    onClick={() => setSelectedRoom(room)}
-                    className="inline-flex items-center gap-1 text-[13px] font-semibold leading-[18px] text-ulc-primary transition-colors hover:underline dark:text-ulc-dark-accent"
-                  >
-                    <span>Xem phòng</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={(event) => handleCopyRoomLink(event, room.id)}
+                      title="Sao chép link trực tiếp phòng học"
+                      className="inline-flex items-center gap-1 rounded-ulc-sm border border-ulc-border bg-ulc-muted px-2 py-1 text-xs font-semibold text-ulc-secondary transition-colors hover:border-ulc-primary hover:text-ulc-primary dark:border-ulc-dark-border dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary dark:hover:border-ulc-dark-accent dark:hover:text-ulc-dark-accent"
+                    >
+                      {copiedRoomId === room.id ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-ulc-success dark:text-ulc-dark-success" />
+                          <span className="text-ulc-success dark:text-ulc-dark-success">
+                            Đã chép
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <Link2 className="h-3.5 w-3.5" />
+                          <span>Copy link</span>
+                        </>
+                      )}
+                    </button>
+
+                    <Link
+                      to={`/rooms/${room.id}`}
+                      onClick={(event) => event.stopPropagation()}
+                      className="inline-flex items-center gap-1 text-[13px] font-semibold leading-[18px] text-ulc-primary transition-colors hover:underline dark:text-ulc-dark-accent"
+                    >
+                      <span>Xem chi tiết</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                  </div>
                 </div>
               </article>
             )
           })}
         </section>
-      )}
-
-      {/* Modal chi tiết phòng (phong cách Figma C02) */}
-      {selectedRoom && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="room-preview-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(5,9,18,0.48)] p-4 dark:bg-[rgba(5,9,18,0.72)]"
-          onClick={() => setSelectedRoom(null)}
-        >
-          <div
-            className="ulc-card max-h-[90vh] w-full max-w-2xl overflow-y-auto p-6"
-            onClick={(event) => event.stopPropagation()}
-          >
-            {/* Header Modal */}
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex flex-col gap-1.5">
-                <span className="text-xs font-bold uppercase leading-[17px] tracking-wide text-ulc-primary dark:text-ulc-dark-accent">
-                  KHÁM PHÁ PHÒNG  /  CHI TIẾT
-                </span>
-                <h2
-                  id="room-preview-title"
-                  className="text-2xl font-bold leading-[33px] text-ulc-text dark:text-ulc-dark-text"
-                >
-                  {selectedRoom.name}
-                </h2>
-                <p className="text-sm leading-[19px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                  {selectedRoom.faculty} ·{' '}
-                  {selectedRoom.privacy === ROOM_PRIVACY.PRIVATE
-                    ? 'Phòng riêng tư'
-                    : 'Phòng công khai'}
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setSelectedRoom(null)}
-                aria-label="Đóng chi tiết phòng"
-                className="rounded-ulc-sm p-1.5 text-ulc-secondary transition-colors hover:bg-ulc-muted hover:text-ulc-text dark:text-ulc-dark-secondary dark:hover:bg-ulc-dark-muted dark:hover:text-ulc-dark-text"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            {/* Khung thông tin nhanh (Figma C02: #EAF0FF / #202E51) */}
-            <div className="mt-5 flex flex-col gap-3 rounded-ulc-card border border-ulc-border bg-ulc-accent-soft p-5 dark:border-ulc-dark-border dark:bg-ulc-dark-accent-soft">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center rounded-ulc-badge bg-ulc-success-bg px-3 py-1.5 text-xs font-semibold leading-[17px] text-ulc-success dark:bg-ulc-dark-success-bg dark:text-ulc-dark-success">
-                  Đang hoạt động
-                </span>
-
-                {selectedRoom.requireApproval ? (
-                  <span className="inline-flex items-center gap-1 rounded-ulc-badge bg-ulc-warning-bg px-3 py-1.5 text-xs font-semibold leading-[17px] text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning">
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                    <span>Cần duyệt thành viên</span>
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center rounded-ulc-badge bg-ulc-surface px-3 py-1.5 text-xs font-semibold leading-[17px] text-ulc-primary dark:bg-ulc-dark-surface dark:text-ulc-dark-accent">
-                    Vào trực tiếp
-                  </span>
-                )}
-
-                {selectedRoom.hasJoinCode && (
-                  <span className="inline-flex items-center gap-1 rounded-ulc-badge bg-ulc-surface px-3 py-1.5 text-xs font-semibold leading-[17px] text-ulc-text dark:bg-ulc-dark-surface dark:text-ulc-dark-text">
-                    <KeyRound className="h-3.5 w-3.5 text-ulc-primary dark:text-ulc-dark-accent" />
-                    <span>Yêu cầu mã tham gia</span>
-                  </span>
-                )}
-              </div>
-
-              <p className="text-base font-bold leading-[22px] text-ulc-text dark:text-ulc-dark-text">
-                {selectedRoom.subject}
-              </p>
-              <p className="text-sm leading-[21px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                {selectedRoom.description}
-              </p>
-            </div>
-
-            {/* Chi tiết các thuộc tính phòng (Figma C02 key-value rows) */}
-            <dl className="mt-5 flex flex-col gap-3 rounded-ulc-card border border-ulc-border bg-ulc-surface p-5 text-sm dark:border-ulc-dark-border dark:bg-ulc-dark-surface">
-              <div className="flex items-center justify-between gap-4">
-                <dt className="font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
-                  Khoa
-                </dt>
-                <dd className="text-right font-semibold text-ulc-text dark:text-ulc-dark-text">
-                  {selectedRoom.faculty}
-                </dd>
-              </div>
-              <div className="h-px w-full bg-ulc-border dark:bg-ulc-dark-border" />
-              <div className="flex items-center justify-between gap-4">
-                <dt className="font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
-                  Ngành
-                </dt>
-                <dd className="text-right font-semibold text-ulc-text dark:text-ulc-dark-text">
-                  {selectedRoom.major}
-                </dd>
-              </div>
-              <div className="h-px w-full bg-ulc-border dark:bg-ulc-dark-border" />
-              <div className="flex items-center justify-between gap-4">
-                <dt className="font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
-                  Thành viên
-                </dt>
-                <dd className="text-right font-semibold text-ulc-text dark:text-ulc-dark-text">
-                  {selectedRoom.currentMembers} / {selectedRoom.maxMembers} (còn{' '}
-                  {selectedRoom.maxMembers - selectedRoom.currentMembers} chỗ)
-                </dd>
-              </div>
-              <div className="h-px w-full bg-ulc-border dark:bg-ulc-dark-border" />
-              <div className="flex items-center justify-between gap-4">
-                <dt className="font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
-                  Trưởng nhóm
-                </dt>
-                <dd className="text-right font-semibold text-ulc-text dark:text-ulc-dark-text">
-                  {selectedRoom.leaderName}
-                </dd>
-              </div>
-            </dl>
-
-            {/* Ghi chú khi phòng đầy / API */}
-            <div className="mt-4 flex flex-col gap-1 rounded-ulc-card border border-ulc-border bg-ulc-muted p-4 dark:border-ulc-dark-border dark:bg-ulc-dark-muted">
-              <span className="text-sm font-semibold leading-[19px] text-ulc-primary dark:text-ulc-dark-accent">
-                Lưu ý tham gia phòng
-              </span>
-              <p className="text-[13px] leading-[18px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                Khi phòng đủ sĩ số, phòng sẽ tự động ẩn khỏi kết quả tìm kiếm. Tính năng gửi yêu cầu tham gia sẽ được kết nối khi hoàn tất API phòng học.
-              </p>
-            </div>
-
-            <div className="mt-5 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setSelectedRoom(null)}
-                className="ulc-btn-primary"
-              >
-                Đóng
-              </button>
-            </div>
-          </div>
-        </div>
       )}
     </div>
   )
