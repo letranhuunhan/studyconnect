@@ -4,6 +4,7 @@ import { ThemeProvider } from './context/ThemeContext'
 import CreateRoomPage from './pages/CreateRoomPage'
 import LoginPage from './pages/LoginPage'
 import RegisterPage from './pages/RegisterPage'
+import RoomDetailPage from './pages/RoomDetailPage'
 import RoomsPage from './pages/RoomsPage'
 import VerifyOtpPage from './pages/VerifyOtpPage'
 
@@ -16,6 +17,7 @@ export default function App() {
             <Route path="/" element={<Navigate to="/rooms" replace />} />
             <Route path="/rooms" element={<RoomsPage />} />
             <Route path="/rooms/create" element={<CreateRoomPage />} />
+            <Route path="/rooms/:roomId" element={<RoomDetailPage />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
             <Route path="/verify-otp" element={<VerifyOtpPage />} />
