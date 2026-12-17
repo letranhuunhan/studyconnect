@@ -46,6 +46,7 @@ export default function Layout() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
   const session = getAuthSession()
+  const hasToken = Boolean(session?.accessToken || session?.token)
   const displayName = session?.user?.fullName || 'Sinh viên HCMUS'
   const roleLabel = session?.user?.role || 'Sinh viên'
   const isAdmin = ADMIN_ROLES.includes(session?.user?.role)
@@ -209,7 +210,7 @@ export default function Layout() {
         <header className="sticky top-0 z-20 flex h-[72px] shrink-0 items-center justify-between gap-3 border-b border-ulc-border bg-ulc-surface px-4 dark:border-ulc-dark-border dark:bg-ulc-dark-surface sm:px-6 lg:px-10">
 
           <div className="flex min-w-0 items-center gap-3">
-            <NotificationDropdown />
+            {hasToken && <NotificationDropdown />}
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}

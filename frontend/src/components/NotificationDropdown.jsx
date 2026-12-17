@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   fetchNotifications,
+  fetchUnreadNotificationCount,
   markAllNotificationsAsRead,
   markNotificationAsRead,
 } from '../services/notificationApi'
@@ -18,35 +19,62 @@ export default function NotificationDropdown() {
   const [errorMsg, setErrorMsg] = useState('')
   const [isMarkingAll, setIsMarkingAll] = useState(false)
 
-  const unreadCount = items.filter((item) => !item.isRead).length
+  const [unreadCount, setUnreadCount] = useState(0)
 
-  const loadNotifications = useCallback(async () => {
+const loadNotifications = useCallback(() => {
     abortRef.current?.abort()
     const controller = new AbortController()
     abortRef.current = controller
 
-    setStatus('loading')
-    setErrorMsg('')
+    fetchNotifications(controller.signal)
+      .then(async ({ items: list, unreadCount: listUnread }) => {
+        if (controller.signal.aborted) return
+        const serverUnread =
+          typeof listUnread === 'number'
+            ? listUnread
+            : await fetchUnreadNotificationCount(controller.signal, list)
+        if (controller.signal.aborted) return
 
-    try {
-      const list = await fetchNotifications(controller.signal)
-      if (controller.signal.aborted) return
-      setItems(list)
-      setStatus(list.length === 0 ? 'empty' : 'ready')
-    } catch (err) {
-      if (err?.name === 'AbortError') return
-      setErrorMsg(err?.message || 'Không thể tải danh sách thông báo.')
-      setStatus('error')
-    }
+        setItems(list)
+        setUnreadCount(serverUnread)
+        setErrorMsg('')
+        setStatus(list.length === 0 ? 'empty' : 'ready')
+      })
+      .catch((err) => {
+        if (err?.name === 'AbortError' || controller.signal.aborted) return
+        setErrorMsg(err?.message || 'Không thể tải danh sách thông báo.')
+        setStatus('error')
+      })
   }, [])
 
   useEffect(() => {
-    void loadNotifications()
-    return () => {
-      abortRef.current?.abort()
-    }
-  }, [loadNotifications])
+    const controller = new AbortController()
+    abortRef.current = controller
 
+    fetchNotifications(controller.signal)
+      .then(async ({ items: list, unreadCount: listUnread }) => {
+        if (controller.signal.aborted) return
+        const serverUnread =
+          typeof listUnread === 'number'
+            ? listUnread
+            : await fetchUnreadNotificationCount(controller.signal, list)
+        if (controller.signal.aborted) return
+
+        setItems(list)
+        setUnreadCount(serverUnread)
+        setErrorMsg('')
+        setStatus(list.length === 0 ? 'empty' : 'ready')
+      })
+      .catch((err) => {
+        if (err?.name === 'AbortError' || controller.signal.aborted) return
+        setErrorMsg(err?.message || 'Không thể tải danh sách thông báo.')
+        setStatus('error')
+      })
+
+    return () => {
+      controller.abort()
+    }
+  }, [])
   // Đóng dropdown khi click ra ngoài hoặc nhấn Escape
   useEffect(() => {
     if (!isOpen) return
@@ -71,43 +99,55 @@ export default function NotificationDropdown() {
     }
   }, [isOpen])
 
+
   const handleToggleOpen = () => {
     const nextOpen = !isOpen
     setIsOpen(nextOpen)
     if (nextOpen && (status === 'error' || status === 'empty')) {
-      void loadNotifications()
+      loadNotifications()
     }
   }
-
   const handleItemClick = async (item) => {
     const previousItems = items
+    const previousUnread = unreadCount
+
     if (!item.isRead) {
       setItems((prev) =>
         prev.map((n) => (n.id === item.id ? { ...n, isRead: true } : n)),
       )
+      setUnreadCount((prev) => Math.max(0, prev - 1))
+
       try {
-        await markNotificationAsRead(item.id)
+        const res = await markNotificationAsRead(item.id)
+        if (typeof res?.unreadCount === 'number') {
+          setUnreadCount(res.unreadCount)
+        }
       } catch {
         setItems(previousItems)
+        setUnreadCount(previousUnread)
       }
     }
 
     setIsOpen(false)
-    if (item.link) {
-      navigate(item.link)
+    if (item.linkUrl) {
+      navigate(item.linkUrl)
     }
   }
-
   const handleMarkAllRead = async () => {
     if (unreadCount === 0 || isMarkingAll) return
     const previousItems = items
+    const previousUnread = unreadCount
+
     setIsMarkingAll(true)
     setItems((prev) => prev.map((n) => ({ ...n, isRead: true })))
+    setUnreadCount(0)
 
     try {
-      await markAllNotificationsAsRead()
+      const res = await markAllNotificationsAsRead()
+      setUnreadCount(res.unreadCount)
     } catch {
       setItems(previousItems)
+      setUnreadCount(previousUnread)
     } finally {
       setIsMarkingAll(false)
     }
@@ -135,7 +175,7 @@ export default function NotificationDropdown() {
         <div
           role="menu"
           aria-label="Danh sách thông báo"
-          className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-ulc-md border border-ulc-border bg-ulc-surface shadow-lg dark:border-ulc-dark-border dark:bg-ulc-dark-surface sm:w-96"
+          className="absolute left-0 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-ulc-md border border-ulc-border bg-ulc-surface shadow-lg dark:border-ulc-dark-border dark:bg-ulc-dark-surface sm:w-96"
         >
           <div className="flex items-center justify-between border-b border-ulc-border px-4 py-3 dark:border-ulc-dark-border">
             <span className="text-sm font-semibold text-ulc-text dark:text-ulc-dark-text">
@@ -166,9 +206,10 @@ export default function NotificationDropdown() {
                 <p className="text-xs text-red-600 dark:text-red-400">
                   {errorMsg}
                 </p>
+                
                 <button
                   type="button"
-                  onClick={() => void loadNotifications()}
+                  onClick={loadNotifications}
                   className="rounded-ulc-sm bg-ulc-primary px-3 py-1.5 text-xs font-semibold text-white"
                 >
                   Thử lại
@@ -204,9 +245,9 @@ export default function NotificationDropdown() {
                       <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-ulc-primary dark:bg-ulc-dark-accent" />
                     )}
                   </div>
-                  {item.message && (
+                  {item.body && (
                     <p className="line-clamp-2 text-xs text-ulc-secondary dark:text-ulc-dark-secondary">
-                      {item.message}
+                      {item.body}
                     </p>
                   )}
                 </button>
