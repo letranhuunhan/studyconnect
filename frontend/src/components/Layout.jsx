@@ -1,5 +1,6 @@
 import {
   BookOpen,
+  ClipboardCheck,
   KeyRound,
   LogIn,
   Menu,
@@ -12,6 +13,7 @@ import { useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useTheme } from '../context/ThemeContext'
 import { getAuthSession } from '../services/authApi'
+import NotificationDropdown from './NotificationDropdown'
 
 const workspaceNavItems = [
   { to: '/rooms', label: 'Khám phá phòng', icon: Search, end: true },
@@ -23,6 +25,11 @@ const authNavItems = [
   { to: '/register', label: 'Đăng ký', icon: UserPlus },
   { to: '/verify-otp', label: 'Xác thực OTP', icon: KeyRound },
 ]
+const ADMIN_ROLES = ['SchoolAdmin', 'DepartmentAdmin']
+
+const adminNavItems = [
+  { to: '/admin/rooms/approval', label: 'Duyệt phòng', icon: ClipboardCheck },
+]
 
 const ROUTE_BREADCRUMBS = {
   '/rooms': 'Cộng đồng  /  Phòng học',
@@ -30,6 +37,7 @@ const ROUTE_BREADCRUMBS = {
   '/login': 'Tài khoản  /  Đăng nhập',
   '/register': 'Tài khoản  /  Đăng ký',
   '/verify-otp': 'Tài khoản  /  Xác thực OTP',
+  '/admin/rooms/approval': 'Quản trị  /  Duyệt phòng',
 }
 
 export default function Layout() {
@@ -38,8 +46,10 @@ export default function Layout() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
   const session = getAuthSession()
+  const hasToken = Boolean(session?.accessToken || session?.token)
   const displayName = session?.user?.fullName || 'Sinh viên HCMUS'
   const roleLabel = session?.user?.role || 'Sinh viên'
+  const isAdmin = ADMIN_ROLES.includes(session?.user?.role)
   const breadcrumb =
     ROUTE_BREADCRUMBS[location.pathname] || 'Cộng đồng  /  Phòng học'
 
@@ -100,9 +110,31 @@ export default function Layout() {
             )
           })}
         </div>
+        {isAdmin && (
+          <div className="flex flex-col gap-1.5">
+            <span className="px-1 text-[11px] font-bold uppercase leading-[15px] tracking-wider text-ulc-secondary dark:text-ulc-dark-secondary">
+              Quản trị
+            </span>
+            {adminNavItems.map((item) => {
+              const Icon = item.icon
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={getSidebarLinkClass}
+                >
+                  <Icon className="h-[18px] w-[18px] shrink-0" />
+                  <span>{item.label}</span>
+                </NavLink>
+              )
+            })}
+          </div>
+        )}
 
         <div className="flex flex-col gap-1.5">
           <span className="px-1 text-[11px] font-bold uppercase leading-[15px] tracking-wider text-ulc-secondary dark:text-ulc-dark-secondary">
+
             Tài khoản
           </span>
           {authNavItems.map((item) => {
@@ -176,7 +208,9 @@ export default function Layout() {
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Thanh tiêu đề (Header 72px theo Figma ULC) */}
         <header className="sticky top-0 z-20 flex h-[72px] shrink-0 items-center justify-between gap-3 border-b border-ulc-border bg-ulc-surface px-4 dark:border-ulc-dark-border dark:bg-ulc-dark-surface sm:px-6 lg:px-10">
+
           <div className="flex min-w-0 items-center gap-3">
+            {hasToken && <NotificationDropdown />}
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
