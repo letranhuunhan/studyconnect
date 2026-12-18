@@ -20,6 +20,8 @@ MAX_FILE_URL_LENGTH = 2048
 MAX_TIMESTAMP_LENGTH = 64
 
 _room_messages: OrderedDict[str, list[dict[str, object]]] = OrderedDict()
+_room_user_sids: dict[tuple[str, str], set[str]] = {}
+_sid_room_users: dict[str, set[tuple[str, str]]] = {}
 
 _cors_origins = settings.get_cors_origins()
 sio = socketio.AsyncServer(
@@ -135,6 +137,78 @@ def _validate_message_payload(payload: object) -> tuple[dict[str, object] | None
     }, None
 
 
+def _track_room_member(room_id: str, sender_id: str, sid: str) -> None:
+    if not room_id or not sender_id:
+        return
+    key = (room_id, sender_id)
+    _room_user_sids.setdefault(key, set()).add(sid)
+    _sid_room_users.setdefault(sid, set()).add(key)
+
+
+def _untrack_sid_from_room(sid: str, room_id: str) -> None:
+    keys = _sid_room_users.get(sid)
+    if not keys:
+        return
+    for key in [item for item in keys if item[0] == room_id]:
+        keys.discard(key)
+        sids = _room_user_sids.get(key)
+        if sids is not None:
+            sids.discard(sid)
+            if not sids:
+                _room_user_sids.pop(key, None)
+    if not keys:
+        _sid_room_users.pop(sid, None)
+
+
+def _untrack_sid_all(sid: str) -> None:
+    keys = _sid_room_users.pop(sid, None)
+    if not keys:
+        return
+    for key in keys:
+        sids = _room_user_sids.get(key)
+        if sids is not None:
+            sids.discard(sid)
+            if not sids:
+                _room_user_sids.pop(key, None)
+
+
+async def evict_user_from_room(room_id: str, user_id: str) -> int:
+    """[OPEN-05] Ngắt các socket của người vừa rời nhóm khỏi phòng chat ngay lập tức."""
+    cleaned_room_id = _clean_str(room_id, MAX_ROOM_ID_LENGTH)
+    cleaned_user_id = _clean_sender_id(user_id)
+    if not cleaned_room_id or not cleaned_user_id:
+        return 0
+
+    key = (cleaned_room_id, cleaned_user_id)
+    sids = list(_room_user_sids.pop(key, set()))
+    if not sids:
+        return 0
+
+    room_key = _room_key(cleaned_room_id)
+    evicted = 0
+    for sid in sids:
+        keys = _sid_room_users.get(sid)
+        if keys is not None:
+            keys.discard(key)
+            if not keys:
+                _sid_room_users.pop(sid, None)
+        try:
+            await sio.leave_room(sid, room_key)
+            await sio.emit(
+                "room_access_revoked",
+                {
+                    "roomId": cleaned_room_id,
+                    "userId": cleaned_user_id,
+                    "reason": "LEFT_GROUP",
+                },
+                to=sid,
+            )
+            evicted += 1
+        except Exception:
+            logger.exception("Không thể ngắt socket %s khỏi phòng %s", sid, cleaned_room_id)
+    return evicted
+
+
 @sio.event
 async def connect(sid: str, environ: dict[str, object]) -> None:
     logger.info("[Socket.IO] Thiết bị kết nối: %s", sid)
@@ -142,6 +216,7 @@ async def connect(sid: str, environ: dict[str, object]) -> None:
 
 @sio.event
 async def disconnect(sid: str) -> None:
+    _untrack_sid_all(sid)
     logger.info("[Socket.IO] Thiết bị ngắt kết nối: %s", sid)
 
 
@@ -176,6 +251,7 @@ async def handle_join_room(sid: str, payload: object) -> None:
 
     room_key = _room_key(room_id)
     await sio.enter_room(sid, room_key)
+    _track_room_member(room_id, sender_id, sid)
     logger.info("[Socket.IO] %s đã vào phòng: %s", sid, room_id)
 
     # Dùng .get() để không cấp phát key rỗng trong bộ nhớ khi chỉ mới join_room
@@ -277,4 +353,5 @@ async def handle_leave_room(sid: str, payload: object) -> None:
         room_id = ""
 
     if room_id:
+        _untrack_sid_from_room(sid, room_id)
         await sio.leave_room(sid, _room_key(room_id))
