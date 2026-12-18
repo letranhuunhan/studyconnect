@@ -80,3 +80,24 @@ class StudyGroupSearchParams(BaseModel):
             cleaned = value.strip()
             return cleaned or None
         return value
+
+
+class JoinStudyGroupRequest(BaseModel):
+    # Chỉ cần khi tham gia phòng Private; phòng Public có thể gửi body rỗng
+    invite_code: Annotated[str | None, Field(default=None, max_length=50)] = None
+
+    @field_validator("invite_code", mode="before")
+    @classmethod
+    def strip_invite_code(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        cleaned = value.strip()
+        return cleaned if cleaned else None
+
+    @field_validator("invite_code")
+    @classmethod
+    def validate_invite_code_bytes(cls, value: str | None) -> str | None:
+        # bcrypt chỉ nhận tối đa 72 byte UTF-8
+        if value is not None and len(value.encode("utf-8")) > 72:
+            raise ValueError("Mã mời không được vượt quá 72 byte UTF-8.")
+        return value

@@ -10,6 +10,7 @@ from app.modules.auth.dependencies import get_current_user
 from app.modules.study_groups import service
 from app.modules.study_groups.schemas import (
     CreateStudyGroupRequest,
+    JoinStudyGroupRequest,
     StudyGroupSearchParams,
 )
 
@@ -101,4 +102,29 @@ def get_study_group_detail(
         "success": True,
         "message": "Lấy thông tin phòng học thành công.",
         "data": detail,
+    }
+
+
+@router.post("/{group_id}/join", status_code=status.HTTP_201_CREATED)
+def join_study_group(
+    group_id: UUID,
+    payload: JoinStudyGroupRequest | None = None,
+    user_id: UUID = Depends(get_current_user_id),
+    pool: ConnectionPool = Depends(get_db_pool),
+) -> dict[str, object]:
+    result = service.join_study_group(
+        pool,
+        user_id,
+        group_id,
+        payload or JoinStudyGroupRequest(),
+    )
+    messages = {
+        "Joined": "Tham gia phòng học thành công.",
+        "Pending": "Đã gửi yêu cầu tham gia. Vui lòng chờ Trưởng nhóm duyệt.",
+        "Waitlisted": f"Phòng đã đầy. Bạn đã được thêm vào danh sách chờ (vị trí {result['waitlistPosition']}).",
+    }
+    return {
+        "success": True,
+        "message": messages[str(result["result"])],
+        "data": result,
     }
