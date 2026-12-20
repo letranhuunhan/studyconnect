@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { MessageSquare, FileText, CalendarClock, Star, ShieldCheck } from 'lucide-react'
+import ReportButton from '../components/ReportModal'
 import { getAuthSession } from '../services/authApi'
 import {
   CONTRIBUTION_LABEL_TONE,
@@ -372,6 +373,7 @@ function MembersSection({ groupId, currentUserId, reloadKey, onReview }) {
                   <button type="button" className={SMALL_BUTTON_CLASS} onClick={() => onReview(member)}>
                     Đánh giá
                   </button>
+                  <ReportButton targetType="User" targetId={member.userId} targetLabel={member.fullName} />
                 </div>
               </li>
             ))}
