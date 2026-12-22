@@ -9,6 +9,8 @@ import RoomsPage from './pages/RoomsPage'
 import VerifyOtpPage from './pages/VerifyOtpPage'
 import RoomApprovalPage from './pages/admin/RoomApprovalPage'
 import AccountManagementPage from './pages/admin/AccountManagementPage'
+import GroupSchedulePage from './pages/GroupSchedulePage'
+import VideoCallPage from './pages/VideoCallPage'
 
 export default function App() {
   return (
@@ -26,6 +28,8 @@ export default function App() {
             <Route path="/rooms/create" element={<CreateRoomPage />} />
             <Route path="/admin/rooms/approval" element={<RoomApprovalPage />} />
             <Route path="/admin/accounts" element={<AccountManagementPage />} />
+            <Route path="/rooms/:roomId/schedule" element={<GroupSchedulePage />} />
+            <Route path="/rooms/:roomId/call" element={<VideoCallPage />} />
             <Route path="*" element={<Navigate to="/rooms" replace />} />
           </Route>
         </Routes>

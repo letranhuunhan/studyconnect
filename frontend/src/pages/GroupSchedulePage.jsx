@@ -1,0 +1,313 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { getAuthSession } from '../services/authApi'
+import {
+  SCHEDULE_DAYS,
+  SCHEDULE_HOURS,
+  buildSlotKey,
+  fetchGroupAvailability,
+  findBestSlots,
+  formatHourRange,
+  getDayLabel,
+  saveMyAvailability,
+  summarizeAvailability,
+} from '../services/scheduleApi'
+
+const MUTED_TEXT_CLASS = 'text-ulc-secondary dark:text-ulc-dark-secondary'
+const STRONG_TEXT_CLASS = 'text-ulc-text dark:text-ulc-dark-text'
+const SLOT_BASE_CLASS =
+  'flex h-9 w-full items-center justify-center rounded-ulc-sm text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-ulc-primary/40 dark:focus:ring-ulc-dark-accent/40'
+const SLOT_SELECTED_CLASS = 'ring-2 ring-inset ring-amber-500'
+
+// Càng nhiều thành viên rảnh thì ô càng đậm
+const HEAT_TIERS = [
+  { maxRatio: 0, className: 'bg-ulc-muted text-ulc-secondary hover:bg-ulc-accent-soft dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary dark:hover:bg-ulc-dark-accent-soft' },
+  { maxRatio: 0.25, className: 'bg-ulc-primary/15 text-ulc-text dark:bg-ulc-dark-accent/20 dark:text-ulc-dark-text' },
+  { maxRatio: 0.5, className: 'bg-ulc-primary/30 text-ulc-text dark:bg-ulc-dark-accent/35 dark:text-ulc-dark-text' },
+  { maxRatio: 0.75, className: 'bg-ulc-primary/60 text-white dark:bg-ulc-dark-accent/55 dark:text-ulc-dark-text' },
+  { maxRatio: 1, className: 'bg-ulc-primary text-white dark:bg-ulc-dark-accent dark:text-ulc-dark-bg' },
+]
+
+function getHeatClass(count, memberCount) {
+  const ratio = memberCount > 0 ? count / memberCount : 0
+  const tier = HEAT_TIERS.find((item) => ratio <= item.maxRatio)
+  return (tier ?? HEAT_TIERS[HEAT_TIERS.length - 1]).className
+}
+
+function SlotButton({ slotKey, dayLabel, hour, entry, memberCount, isSelected, onToggle }) {
+  const count = entry?.count ?? 0
+  const names = entry?.names ?? []
+  const label = `${dayLabel}, ${formatHourRange(hour)}: ${count} thành viên rảnh${isSelected ? ', bạn đã chọn' : ''}`
+  const title = names.length > 0 ? `${label} (${names.join(', ')})` : label
+
+  return (
+    <button
+      type="button"
+      aria-pressed={isSelected}
+      aria-label={label}
+      title={title}
+      onClick={() => onToggle(slotKey)}
+      className={`${SLOT_BASE_CLASS} ${getHeatClass(count, memberCount)} ${isSelected ? SLOT_SELECTED_CLASS : ''}`}
+    >
+      {count > 0 ? count : ''}
+    </button>
+  )
+}
+
+function AvailabilityGrid({ summary, selectedSet, memberCount, onToggle }) {
+  return (
+    <div className="ulc-card overflow-x-auto p-4">
+      <table className="w-full min-w-[640px] border-separate border-spacing-1 text-center">
+        <caption className="sr-only">Bảng chọn khung giờ rảnh theo ngày trong tuần</caption>
+        <thead>
+          <tr>
+            <th scope="col" className="w-28">
+              <span className="sr-only">Khung giờ</span>
+            </th>
+            {SCHEDULE_DAYS.map((day) => (
+              <th key={day.dayOfWeek} scope="col" className={`pb-1 text-xs font-semibold ${MUTED_TEXT_CLASS}`}>
+                {day.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {SCHEDULE_HOURS.map((hour) => (
+            <tr key={hour}>
+              <th scope="row" className={`pr-2 text-right text-xs font-medium ${MUTED_TEXT_CLASS}`}>
+                {formatHourRange(hour)}
+              </th>
+              {SCHEDULE_DAYS.map((day) => {
+                const slotKey = buildSlotKey(day.dayOfWeek, hour)
+                return (
+                  <td key={slotKey}>
+                    <SlotButton
+                      slotKey={slotKey}
+                      dayLabel={day.label}
+                      hour={hour}
+                      entry={summary.get(slotKey)}
+                      memberCount={memberCount}
+                      isSelected={selectedSet.has(slotKey)}
+                      onToggle={onToggle}
+                    />
+                  </td>
+                )
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function BestSlotsCard({ bestSlots, memberCount }) {
+  return (
+    <section className="ulc-card flex flex-col gap-3 p-5" aria-label="Khung giờ nhiều thành viên rảnh nhất">
+      <h2 className={`text-base font-semibold ${STRONG_TEXT_CLASS}`}>Khung giờ nhiều người rảnh nhất</h2>
+      {bestSlots.length === 0 ? (
+        <p className={`text-sm ${MUTED_TEXT_CLASS}`}>
+          Chưa có thành viên nào chọn giờ rảnh. Hãy chọn các ô trong bảng để bắt đầu.
+        </p>
+      ) : (
+        <ol className="flex flex-col gap-3">
+          {bestSlots.map((slot) => (
+            <li key={slot.slotKey} className="flex flex-col gap-0.5 text-sm">
+              <span className={`font-semibold ${STRONG_TEXT_CLASS}`}>
+                {getDayLabel(slot.dayOfWeek)} · {formatHourRange(slot.hour)}
+              </span>
+              <span className="font-medium text-ulc-primary dark:text-ulc-dark-accent">
+                {slot.count}/{memberCount} thành viên rảnh
+              </span>
+              <span className={`break-words text-xs ${MUTED_TEXT_CLASS}`}>{slot.names.join(', ')}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  )
+}
+
+function ScheduleSkeleton() {
+  return (
+    <div className="flex flex-col gap-4" aria-busy="true" aria-label="Đang tải lịch rảnh">
+      <div className="ulc-card h-96 animate-pulse bg-ulc-muted dark:bg-ulc-dark-muted" />
+    </div>
+  )
+}
+
+export default function GroupSchedulePage() {
+  const { roomId } = useParams()
+  const [authSession] = useState(getAuthSession)
+  const [loadState, setLoadState] = useState('loading')
+  const [loadError, setLoadError] = useState(null)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [data, setData] = useState(null)
+  const [savedKeys, setSavedKeys] = useState([])
+  const [selectedKeys, setSelectedKeys] = useState([])
+  const [isSaving, setIsSaving] = useState(false)
+  const [message, setMessage] = useState({ type: '', text: '' })
+
+  useEffect(() => {
+    if (!authSession) return undefined
+    let isCancelled = false
+
+    fetchGroupAvailability(roomId)
+      .then((result) => {
+        if (isCancelled) return
+        const mine =
+          result.members.find((member) => member.userId === result.currentUserId)?.slots ?? []
+        setData(result)
+        setSavedKeys(mine)
+        setSelectedKeys(mine)
+        setLoadState('ready')
+      })
+      .catch((error) => {
+        if (isCancelled) return
+        setLoadError(error)
+        setLoadState('error')
+      })
+
+    return () => {
+      isCancelled = true
+    }
+  }, [authSession, roomId, reloadKey])
+
+  const selectedSet = useMemo(() => new Set(selectedKeys), [selectedKeys])
+  const summary = useMemo(
+    () =>
+      data
+        ? summarizeAvailability({
+            members: data.members,
+            currentUserId: data.currentUserId,
+            mySlotKeys: selectedKeys,
+          })
+        : new Map(),
+    [data, selectedKeys],
+  )
+  const bestSlots = useMemo(() => findBestSlots(summary), [summary])
+  const memberCount = data?.members.length ?? 0
+  const isDirty =
+    selectedKeys.length !== savedKeys.length ||
+    selectedKeys.some((key) => !savedKeys.includes(key))
+
+  function reload() {
+    setLoadState('loading')
+    setReloadKey((key) => key + 1)
+  }
+
+  function handleToggle(slotKey) {
+    setMessage({ type: '', text: '' })
+    setSelectedKeys((current) =>
+      current.includes(slotKey)
+        ? current.filter((key) => key !== slotKey)
+        : [...current, slotKey],
+    )
+  }
+
+  function handleReset() {
+    setMessage({ type: '', text: '' })
+    setSelectedKeys(savedKeys)
+  }
+
+  async function handleSave() {
+    setIsSaving(true)
+    setMessage({ type: '', text: '' })
+    try {
+      await saveMyAvailability({ roomId, slotKeys: selectedKeys })
+      setSavedKeys(selectedKeys)
+      setMessage({ type: 'success', text: 'Đã lưu lịch rảnh của bạn.' })
+    } catch (error) {
+      setMessage({ type: 'error', text: error?.message || 'Không thể lưu lịch rảnh.' })
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  // Chưa đăng nhập thì không dùng được chức năng yêu cầu đăng nhập [AC-02]
+  if (!authSession) {
+    return (
+      <div className="ulc-card mx-auto flex w-full max-w-xl flex-col items-start gap-3 p-6">
+        <h1 className={`text-xl font-bold ${STRONG_TEXT_CLASS}`}>Lịch rảnh nhóm</h1>
+        <p className={`text-sm ${MUTED_TEXT_CLASS}`}>Bạn cần đăng nhập để xem và chọn lịch rảnh.</p>
+        <Link to="/login" className="ulc-btn-primary">Đăng nhập</Link>
+      </div>
+    )
+  }
+
+  function renderContent() {
+    if (loadState === 'loading') return <ScheduleSkeleton />
+
+    if (loadState === 'error') {
+      return (
+        <div role="alert" className="ulc-card flex flex-col items-start gap-3 p-6">
+          <p className="text-sm text-red-600 dark:text-red-400">
+            {loadError?.message || 'Không thể tải lịch rảnh.'}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {loadError?.status !== 404 && (
+              <button type="button" className="ulc-btn-primary" onClick={reload}>Thử lại</button>
+            )}
+            <Link to="/rooms" className="ulc-btn-secondary">Về danh sách phòng</Link>
+          </div>
+        </div>
+      )
+    }
+
+    return (
+      <div className="flex flex-col gap-6">
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
+          <AvailabilityGrid
+            summary={summary}
+            selectedSet={selectedSet}
+            memberCount={memberCount}
+            onToggle={handleToggle}
+          />
+          <BestSlotsCard bestSlots={bestSlots} memberCount={memberCount} />
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className={`text-xs ${MUTED_TEXT_CLASS}`}>
+            Ô viền vàng là giờ bạn rảnh. Màu càng đậm càng nhiều thành viên rảnh; số trong ô là số người rảnh.
+          </p>
+          <div className="flex gap-2">
+            <button type="button" className="ulc-btn-secondary" onClick={handleReset} disabled={!isDirty || isSaving}>
+              Hoàn tác
+            </button>
+            <button type="button" className="ulc-btn-primary" onClick={handleSave} disabled={!isDirty || isSaving}>
+              {isSaving ? 'Đang lưu...' : 'Lưu lịch rảnh'}
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+      <header className="flex flex-col gap-1">
+        <p className="text-xs font-bold uppercase tracking-wider text-ulc-primary dark:text-ulc-dark-accent">
+          Phòng học / Lịch rảnh nhóm
+        </p>
+        <h1 className={`text-3xl font-bold leading-tight ${STRONG_TEXT_CLASS}`}>Lịch rảnh nhóm</h1>
+        <p className={`text-sm ${MUTED_TEXT_CLASS}`}>
+          {data ? `${data.roomName} · ${memberCount} thành viên` : 'Chọn khung giờ bạn rảnh để cả nhóm tìm giờ học chung.'}
+        </p>
+      </header>
+
+      {message.text && (
+        <div
+          role={message.type === 'error' ? 'alert' : 'status'}
+          className={`ulc-card px-4 py-3 text-sm ${
+            message.type === 'error'
+              ? 'border-red-500 text-red-600 dark:border-red-400 dark:text-red-400'
+              : `border-emerald-500 dark:border-emerald-400 ${STRONG_TEXT_CLASS}`
+          }`}
+        >
+          {message.text}
+        </div>
+      )}
+
+      {renderContent()}
+    </div>
+  )
+}
