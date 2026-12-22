@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import io
 import os
 import socket
@@ -11,11 +11,13 @@ import zipfile
 
 os.environ.setdefault("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/studyconnect")
 os.environ.setdefault("DB_OPTIONAL_ON_STARTUP", "true")
+os.environ.setdefault("JWT_SECRET_KEY", "test-jwt-secret-key-at-least-32-chars-for-tv07")
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.testclient import TestClient
 import httpx
+import jwt
 import psycopg
 from psycopg import errors as pg_errors
 from pydantic import ValidationError
@@ -23,7 +25,7 @@ import socketio
 import uvicorn
 
 from app.config.db import get_db_pool
-from app.config.env import Settings
+from app.config.env import Settings, settings
 from app.main import app, fastapi_app
 from app.middlewares.upload_security import has_valid_magic_bytes
 from app.modules.chat import socket_service
@@ -465,9 +467,25 @@ class TestStudentProfilesPostgreSQL(unittest.TestCase):
             )
 
 
+def _sign_smoke_jwt(user_id: UUID, email: str) -> str:
+    now = datetime.now(timezone.utc)
+    return jwt.encode(
+        {
+            "sub": str(user_id),
+            "email": email,
+            "role": "Student",
+            "iat": int(now.timestamp()),
+            "exp": int((now + timedelta(minutes=30)).timestamp()),
+        },
+        settings.jwt_secret_key,
+        algorithm=settings.jwt_algorithm,
+    )
+
+
 class TestSocketIOAndASGIApp(unittest.IsolatedAsyncioTestCase):
-    async def test_realtime_security_and_chat_flow(self) -> None:
+    async def test_health_when_db_down_and_socket_fails_closed(self) -> None:
         socket_service._room_messages.clear()
+        fastapi_app.dependency_overrides.clear()
         port = _find_free_port()
         with (
             patch("app.main.psycopg.connect", side_effect=psycopg.OperationalError("db down")),
@@ -485,8 +503,87 @@ class TestSocketIOAndASGIApp(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(server.started)
 
             base_url = f"http://127.0.0.1:{port}"
+            client = socketio.AsyncClient()
+            try:
+                async with httpx.AsyncClient() as http_client:
+                    health_res = await http_client.get(f"{base_url}/health")
+                    self.assertEqual(health_res.status_code, 200)
+
+                token = _sign_smoke_jwt(uuid4(), "sv1@student.hcmus.edu.vn")
+                with self.assertRaises(socketio.exceptions.ConnectionError):
+                    await client.connect(
+                        base_url,
+                        transports=["websocket"],
+                        auth={"token": token},
+                    )
+            finally:
+                if client.connected:
+                    await client.disconnect()
+                server.should_exit = True
+                thread.join(timeout=5)
+
+    async def test_realtime_security_and_chat_flow(self) -> None:
+        socket_service._room_messages.clear()
+        socket_service._room_user_sids.clear()
+        socket_service._sid_room_users.clear()
+
+        user_a = uuid4()
+        user_b = uuid4()
+        user_poll = uuid4()
+        outsider = uuid4()
+        room_math = uuid4()
+        room_poll = uuid4()
+        room_other = uuid4()
+
+        users = {
+            user_a: (user_a, "sv1@student.hcmus.edu.vn", "Minh Tuấn", "Active"),
+            user_b: (user_b, "sv2@student.hcmus.edu.vn", "Thảo Vy", "Active"),
+            user_poll: (user_poll, "sv3@student.hcmus.edu.vn", "Polling User", "Active"),
+            outsider: (outsider, "outsider@student.hcmus.edu.vn", "Người Ngoài", "Active"),
+        }
+        memberships = {
+            (room_math, user_a),
+            (room_math, user_b),
+            (room_poll, user_poll),
+        }
+
+        def _handler(query: str, params: object) -> tuple[object, ...] | None:
+            sql = " ".join(query.split())
+            args = tuple(params) if isinstance(params, (tuple, list)) else ()
+            if "FROM users WHERE user_id = %s" in sql:
+                return users.get(args[0])
+            if "FROM user_role_assignments" in sql:
+                return ("Student", None)
+            if "FROM student_profiles WHERE user_id = %s" in sql:
+                return (None,)
+            if "FROM group_memberships gm JOIN users u" in sql:
+                return (1,) if (args[0], args[1]) in memberships else None
+            return None
+
+        fake_pool = _FakePool(_handler)
+        fastapi_app.dependency_overrides[get_db_pool] = lambda: fake_pool
+        port = _find_free_port()
+
+        with (
+            patch("app.main.psycopg.connect", side_effect=psycopg.OperationalError("db down")),
+            patch("app.main.create_pool"),
+        ):
+            config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+            server = uvicorn.Server(config)
+            thread = threading.Thread(target=server.run, daemon=True)
+            thread.start()
+
+            for _ in range(50):
+                if server.started:
+                    break
+                await asyncio.sleep(0.1)
+            self.assertTrue(server.started)
+
+            base_url = f"http://127.0.0.1:{port}"
+            client_unauth = socketio.AsyncClient()
             client_a = socketio.AsyncClient()
             client_b = socketio.AsyncClient()
+            client_outsider = socketio.AsyncClient()
             client_poll = socketio.AsyncClient()
 
             joined_a = asyncio.Event()
@@ -494,8 +591,8 @@ class TestSocketIOAndASGIApp(unittest.IsolatedAsyncioTestCase):
             joined_poll = asyncio.Event()
             error_events_a: list[dict[str, object]] = []
             error_event_a = asyncio.Event()
-            error_events_b: list[dict[str, object]] = []
-            error_event_b = asyncio.Event()
+            error_events_outsider: list[dict[str, object]] = []
+            error_event_outsider = asyncio.Event()
             typing_events_b: list[dict[str, object]] = []
             typing_event_b = asyncio.Event()
             received_a: dict[str, object] = {}
@@ -522,10 +619,10 @@ class TestSocketIOAndASGIApp(unittest.IsolatedAsyncioTestCase):
                 error_events_a.append(data)
                 error_event_a.set()
 
-            @client_b.on("chat_error")
-            async def _on_err_b(data: dict[str, object]) -> None:
-                error_events_b.append(data)
-                error_event_b.set()
+            @client_outsider.on("chat_error")
+            async def _on_err_outsider(data: dict[str, object]) -> None:
+                error_events_outsider.append(data)
+                error_event_outsider.set()
 
             @client_b.on("typing")
             async def _on_typing_b(data: dict[str, object]) -> None:
@@ -548,51 +645,56 @@ class TestSocketIOAndASGIApp(unittest.IsolatedAsyncioTestCase):
                 msg_event_poll.set()
 
             try:
-                async with httpx.AsyncClient() as http_client:
-                    health_res = await http_client.get(f"{base_url}/health")
-                    self.assertEqual(health_res.status_code, 200)
+                # 0. Chặn kết nối thiếu JWT hoặc JWT sai chữ ký (Fail-Closed)
+                with self.assertRaises(socketio.exceptions.ConnectionError):
+                    await client_unauth.connect(base_url, transports=["websocket"])
+                with self.assertRaises(socketio.exceptions.ConnectionError):
+                    await client_unauth.connect(
+                        base_url,
+                        transports=["websocket"],
+                        auth={"token": "invalid.jwt.token"},
+                    )
 
-                await client_a.connect(base_url, transports=["websocket"])
-                await client_b.connect(base_url, transports=["websocket"])
+                token_a = _sign_smoke_jwt(user_a, "sv1@student.hcmus.edu.vn")
+                token_b = _sign_smoke_jwt(user_b, "sv2@student.hcmus.edu.vn")
+                token_outsider = _sign_smoke_jwt(outsider, "outsider@student.hcmus.edu.vn")
+                token_poll = _sign_smoke_jwt(user_poll, "sv3@student.hcmus.edu.vn")
+
+                await client_a.connect(base_url, transports=["websocket"], auth={"token": token_a})
+                await client_b.connect(
+                    base_url,
+                    transports=["websocket"],
+                    headers={"Authorization": f"Bearer {token_b}"},
+                )
+                await client_outsider.connect(
+                    base_url,
+                    transports=["websocket"],
+                    auth={"token": token_outsider},
+                )
 
                 # 1. Chưa join_room thì không thể gửi tin nhắn vào phòng
                 await client_a.emit(
                     "send_message",
-                    {"roomId": "room-math-101", "senderId": "sv1", "content": "Inject!"},
+                    {"roomId": str(room_math), "content": "Inject!"},
                 )
                 await asyncio.wait_for(error_event_a.wait(), timeout=5)
                 self.assertIn("chưa tham gia", str(error_events_a[-1]["message"]))
                 error_event_a.clear()
 
-                # 2. roomId trùng sid của victim không làm crash hay mất kênh to=sid
-                victim_sid = client_b.sid
-                await client_a.emit("join_room", {"roomId": victim_sid, "senderId": "sv1"})
-                await asyncio.wait_for(joined_a.wait(), timeout=5)
-                joined_a.clear()
-                await client_b.emit("leave_room", {"roomId": victim_sid})
-                await client_b.emit("send_message", {"roomId": "room-other", "senderId": "sv2", "content": "hi"})
-                await asyncio.wait_for(error_event_b.wait(), timeout=5)
-                self.assertTrue(len(error_events_b) >= 1)
+                # 2. Người không phải thành viên bị chặn join_room
+                await client_outsider.emit("join_room", str(room_math))
+                await asyncio.wait_for(error_event_outsider.wait(), timeout=5)
+                self.assertIn("không có quyền", str(error_events_outsider[-1]["message"]))
 
-                # 3. Join phòng hợp lệ
-                await client_a.emit(
-                    "join_room",
-                    {"roomId": "room-math-101", "senderId": "sv1", "senderName": "Minh Tuấn"},
-                )
-                await client_b.emit(
-                    "join_room",
-                    {"roomId": "room-math-101", "senderId": "sv2", "senderName": "Thảo Vy"},
-                )
+                # 3. Join phòng hợp lệ (hỗ trợ cả chuỗi str UUID viết hoa)
+                await client_a.emit("join_room", str(room_math).upper())
+                await client_b.emit("join_room", {"roomId": str(room_math)})
                 await asyncio.wait_for(asyncio.gather(joined_a.wait(), joined_b.wait()), timeout=5)
 
-                # 4. Chặn XSS javascript: URL trong fileUrl và timestamp quá dài
+                # 4. Chặn XSS javascript: URL và timestamp quá dài
                 await client_a.emit(
                     "send_message",
-                    {
-                        "roomId": "room-math-101",
-                        "senderId": "sv1",
-                        "fileUrl": "javascript:alert(1)",
-                    },
+                    {"roomId": str(room_math), "fileUrl": "javascript:alert(1)"},
                 )
                 await asyncio.wait_for(error_event_a.wait(), timeout=5)
                 self.assertIn("http/https", str(error_events_a[-1]["message"]))
@@ -600,92 +702,90 @@ class TestSocketIOAndASGIApp(unittest.IsolatedAsyncioTestCase):
 
                 await client_a.emit(
                     "send_message",
-                    {
-                        "roomId": "room-math-101",
-                        "senderId": "sv1",
-                        "content": "Valid text",
-                        "timestamp": "2" * 65,
-                    },
+                    {"roomId": str(room_math), "content": "Valid text", "timestamp": "2" * 65},
                 )
                 await asyncio.wait_for(error_event_a.wait(), timeout=5)
                 self.assertIn("timestamp", str(error_events_a[-1]["message"]))
                 error_event_a.clear()
 
-                # 5. Bỏ qua isTyping="false" (không phải bool) và phát đúng isTyping=True
+                # 5. Bỏ qua isTyping="false", phát isTyping=True với danh tính từ JWT session (chống spoof)
                 await client_a.emit(
                     "typing",
-                    {"roomId": "room-math-101", "senderId": "sv1", "isTyping": "false"},
+                    {"roomId": str(room_math), "isTyping": "false"},
                 )
                 await client_a.emit(
                     "typing",
                     {
-                        "roomId": "room-math-101",
-                        "senderId": "sv1",
-                        "senderName": "Minh Tuấn",
+                        "roomId": str(room_math),
+                        "senderId": str(user_b),
+                        "senderName": "Kẻ Giả Mạo",
                         "isTyping": True,
                     },
                 )
                 await asyncio.wait_for(typing_event_b.wait(), timeout=5)
                 self.assertEqual(len(typing_events_b), 1)
-                self.assertTrue(typing_events_b[0]["isTyping"])
+                self.assertEqual(typing_events_b[0]["senderId"], str(user_a))
+                self.assertEqual(typing_events_b[0]["senderName"], "Minh Tuấn")
 
-                # 6. Chuẩn hóa fileUrl="   " -> None và gửi fileUrl https hợp lệ
+                # 6. Chuẩn hóa fileUrl="   " -> None & chống mạo danh senderId/senderName trong send_message
                 await client_a.emit(
                     "send_message",
                     {
-                        "senderId": "sv1",
-                        "senderName": "Minh Tuấn",
-                        "roomId": "room-math-101",
+                        "senderId": str(user_b),
+                        "senderName": "Kẻ Giả Mạo",
+                        "roomId": str(room_math).upper(),
                         "content": "Tin nhắn không đính kèm file",
                         "fileUrl": "   ",
                     },
                 )
                 await asyncio.wait_for(asyncio.gather(msg_event_a.wait(), msg_event_b.wait()), timeout=5)
                 self.assertIsNone(received_b["fileUrl"])
+                self.assertEqual(received_b["senderId"], str(user_a))
+                self.assertEqual(received_b["senderName"], "Minh Tuấn")
                 msg_event_a.clear()
                 msg_event_b.clear()
 
                 await client_a.emit(
                     "send_message",
                     {
-                        "senderId": "sv1",
-                        "senderName": "Minh Tuấn",
-                        "roomId": "room-math-101",
+                        "roomId": str(room_math),
                         "content": "Chào mọi người!",
                         "fileUrl": "https://res.cloudinary.com/demo/raw/upload/test.pdf",
                     },
                 )
                 await asyncio.wait_for(asyncio.gather(msg_event_a.wait(), msg_event_b.wait()), timeout=5)
                 self.assertEqual(received_a["content"], "Chào mọi người!")
-                self.assertEqual(received_b["senderName"], "Minh Tuấn")
                 self.assertEqual(
                     received_b["fileUrl"],
                     "https://res.cloudinary.com/demo/raw/upload/test.pdf",
                 )
 
-                # 7. Kiểm tra fallback transport polling
-                await client_poll.connect(base_url, transports=["polling"])
-                await client_poll.emit(
-                    "join_room",
-                    {"roomId": "room-polling", "senderId": "sv3", "senderName": "Polling User"},
+                # 7. leave_room không ảnh hưởng room nội bộ của phòng khác
+                await client_a.emit("leave_room", {"roomId": str(room_other)})
+
+                # 8. Kiểm tra fallback transport polling với JWT hợp lệ
+                await client_poll.connect(
+                    base_url,
+                    transports=["polling"],
+                    auth={"token": token_poll},
                 )
+                await client_poll.emit("join_room", {"roomId": str(room_poll)})
                 await asyncio.wait_for(joined_poll.wait(), timeout=5)
                 await client_poll.emit(
                     "send_message",
-                    {
-                        "senderId": "sv3",
-                        "senderName": "Polling User",
-                        "roomId": "room-polling",
-                        "content": "Hello via polling!",
-                    },
+                    {"roomId": str(room_poll), "content": "Hello via polling!"},
                 )
                 await asyncio.wait_for(msg_event_poll.wait(), timeout=5)
                 self.assertEqual(received_poll["content"], "Hello via polling!")
+                self.assertEqual(received_poll["senderId"], str(user_poll))
             finally:
-                await client_poll.disconnect()
-                await client_a.disconnect()
-                await client_b.disconnect()
+                fastapi_app.dependency_overrides.clear()
+                for cli in (client_unauth, client_poll, client_outsider, client_a, client_b):
+                    if cli.connected:
+                        await cli.disconnect()
                 socket_service._room_messages.clear()
+                socket_service._room_user_sids.clear()
+                socket_service._sid_room_users.clear()
                 server.should_exit = True
                 thread.join(timeout=5)
 

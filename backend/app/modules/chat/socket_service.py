@@ -1,25 +1,34 @@
 from collections import OrderedDict
 from datetime import datetime, timezone
 import logging
+from typing import Any
 from urllib.parse import urlparse
 import uuid
 
+from fastapi.concurrency import run_in_threadpool
+import jwt
+from psycopg_pool import ConnectionPool
 import socketio
+from socketio.exceptions import ConnectionRefusedError
 
+from app.config.db import get_db_pool
 from app.config.env import settings
+from app.exceptions import AppError
+from app.modules.auth import service as auth_service
 
 logger = logging.getLogger(__name__)
 
 # [SRS/FR-CHAT] Giới hạn bộ nhớ tạm trong RAM theo cơ chế LRU để tránh rò rỉ/OOM
 MAX_ROOMS_IN_MEMORY = 200
 MAX_HISTORY_PER_ROOM = 50
-MAX_ROOM_ID_LENGTH = 100
 MAX_SENDER_LENGTH = 100
 MAX_CONTENT_LENGTH = 2000
 MAX_FILE_URL_LENGTH = 2048
 MAX_TIMESTAMP_LENGTH = 64
 
 _room_messages: OrderedDict[str, list[dict[str, object]]] = OrderedDict()
+_room_user_sids: dict[tuple[str, str], set[str]] = {}
+_sid_room_users: dict[str, set[tuple[str, str]]] = {}
 
 _cors_origins = settings.get_cors_origins()
 sio = socketio.AsyncServer(
@@ -30,25 +39,30 @@ sio = socketio.AsyncServer(
 
 
 def _room_key(room_id: str) -> str:
-    """
-    Thêm tiền tố nội bộ để roomId từ client không bao giờ đụng với sid của socket
-    (trong python-socketio mỗi socket tự nằm trong room trùng tên với sid).
-    """
+    """Thêm tiền tố nội bộ để roomId không bao giờ đụng với sid của socket."""
     return f"chat:{room_id}"
 
 
-def _clean_str(value: object, max_len: int) -> str:
-    if isinstance(value, str):
-        cleaned = value.strip()
-        return cleaned if len(cleaned) <= max_len else ""
-    return ""
+def _normalize_uuid(value: object) -> str:
+    """Chuẩn hóa UUID về dạng chuỗi chữ thường chuẩn RFC 4122; trả rỗng nếu không hợp lệ."""
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if not isinstance(value, str):
+        return ""
+    cleaned = value.strip()
+    if not cleaned:
+        return ""
+    try:
+        return str(uuid.UUID(cleaned))
+    except ValueError:
+        return ""
 
 
-def _clean_sender_id(value: object) -> str:
-    if isinstance(value, (str, int)) and not isinstance(value, bool):
-        cleaned = str(value).strip()
-        if 0 < len(cleaned) <= MAX_SENDER_LENGTH:
-            return cleaned
+def _extract_room_id(payload: object) -> str:
+    if isinstance(payload, str):
+        return _normalize_uuid(payload)
+    if isinstance(payload, dict):
+        return _normalize_uuid(payload.get("roomId"))
     return ""
 
 
@@ -58,6 +72,101 @@ def _is_safe_http_url(url: str) -> bool:
         return False
     parsed = urlparse(url)
     return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+
+
+def _resolve_db_pool() -> ConnectionPool | None:
+    """Lấy DB pool hiện hành (ưu tiên dependency_overrides khi test, tránh circular import)."""
+    from app.main import fastapi_app
+
+    override = fastapi_app.dependency_overrides.get(get_db_pool)
+    if callable(override):
+        try:
+            return override()
+        except TypeError:
+            return override(None)
+    return getattr(fastapi_app.state, "db_pool", None)
+
+
+def _extract_bearer_token(environ: dict[str, object], auth: object) -> str:
+    raw_token: object = None
+    if isinstance(auth, dict):
+        raw_token = (
+            auth.get("token")
+            or auth.get("accessToken")
+            or auth.get("authorization")
+        )
+    if not raw_token and isinstance(environ, dict):
+        raw_token = environ.get("HTTP_AUTHORIZATION")
+    if not isinstance(raw_token, str):
+        return ""
+    cleaned = raw_token.strip()
+    if cleaned.lower().startswith("bearer "):
+        return cleaned[7:].strip()
+    return cleaned
+
+
+def _verify_socket_user(token: str) -> dict[str, Any]:
+    """[NFR-SEC-02] Fail-closed: giải mã JWT và xác minh tài khoản đang Active trong DB."""
+    if not token:
+        raise AppError(401, "UNAUTHORIZED", "Thiếu hoặc sai định dạng token xác thực.")
+    pool = _resolve_db_pool()
+    if pool is None:
+        raise AppError(503, "DATABASE_UNAVAILABLE", "Cơ sở dữ liệu hiện không khả dụng.")
+    try:
+        decoded = jwt.decode(
+            token,
+            settings.jwt_secret_key,
+            algorithms=[settings.jwt_algorithm],
+            options={"require": ["exp", "sub"]},
+        )
+    except jwt.ExpiredSignatureError as error:
+        raise AppError(401, "TOKEN_EXPIRED", "Phiên đăng nhập đã hết hạn.") from error
+    except jwt.PyJWTError as error:
+        raise AppError(401, "INVALID_TOKEN", "Token xác thực không hợp lệ.") from error
+
+    user_id = _normalize_uuid(decoded.get("sub"))
+    if not user_id:
+        raise AppError(401, "INVALID_TOKEN", "Token xác thực không hợp lệ.")
+    return auth_service.get_active_user_by_id(pool, user_id)
+
+
+def _check_active_group_access(room_id: str, user_id: str) -> bool:
+    """[OPEN-05] Fail-closed: xác minh user Active, là thành viên Active & phòng Active/Full."""
+    pool = _resolve_db_pool()
+    if pool is None:
+        return False
+    group_uuid = uuid.UUID(room_id)
+    user_uuid = uuid.UUID(user_id)
+    with pool.connection() as connection:
+        row = connection.execute(
+            """
+            SELECT 1
+            FROM group_memberships gm
+            JOIN users u ON u.user_id = gm.user_id
+            JOIN study_groups sg ON sg.group_id = gm.group_id
+            WHERE gm.group_id = %s
+              AND gm.user_id = %s
+              AND gm.is_active = TRUE
+              AND u.status = 'Active'::account_status
+              AND sg.status IN ('Active'::group_status, 'Full'::group_status)
+            """,
+            (group_uuid, user_uuid),
+        ).fetchone()
+    return row is not None
+
+
+async def _get_session_identity(sid: str) -> tuple[str, str | None]:
+    session = await sio.get_session(sid)
+    if not isinstance(session, dict):
+        return "", None
+    user_id = _normalize_uuid(session.get("user_id"))
+    raw_name = session.get("full_name")
+    full_name = (
+        raw_name.strip()[:MAX_SENDER_LENGTH]
+        if isinstance(raw_name, str) and raw_name.strip()
+        else None
+    )
+    return user_id, full_name
 
 
 def _save_message_to_memory(room_id: str, message: dict[str, object]) -> None:
@@ -76,15 +185,12 @@ def _save_message_to_memory(room_id: str, message: dict[str, object]) -> None:
         history.pop(0)
 
 
-def _validate_message_payload(payload: object) -> tuple[dict[str, object] | None, str | None]:
-    """Kiểm tra và chuẩn hóa dữ liệu tin nhắn trước khi phát cho phòng."""
-    if not isinstance(payload, dict):
-        return None, "Dữ liệu tin nhắn không hợp lệ."
-
-    room_id = _clean_str(payload.get("roomId"), MAX_ROOM_ID_LENGTH)
-    sender_id = _clean_sender_id(payload.get("senderId"))
-    if not room_id or not sender_id:
-        return None, "Tin nhắn cần có đủ roomId và senderId hợp lệ."
+def _validate_message_fields(
+    payload: dict[str, object],
+) -> tuple[tuple[str, str, str | None, str] | None, str | None]:
+    room_id = _extract_room_id(payload)
+    if not room_id:
+        return None, "roomId không hợp lệ (cần định dạng UUID)."
 
     raw_content = payload.get("content")
     if raw_content is not None and not isinstance(raw_content, str):
@@ -107,12 +213,6 @@ def _validate_message_payload(payload: object) -> tuple[dict[str, object] | None
     if not content and not file_url:
         return None, "Tin nhắn phải có nội dung văn bản (content) hoặc fileUrl."
 
-    raw_sender_name = payload.get("senderName")
-    sender_name = (
-        raw_sender_name.strip()[:MAX_SENDER_LENGTH]
-        if isinstance(raw_sender_name, str) and raw_sender_name.strip()
-        else None
-    )
     raw_ts = payload.get("timestamp")
     if raw_ts is not None and not isinstance(raw_ts, str):
         return None, "Thời gian tin nhắn (timestamp) phải là chuỗi."
@@ -123,7 +223,23 @@ def _validate_message_payload(payload: object) -> tuple[dict[str, object] | None
         if isinstance(raw_ts, str) and raw_ts.strip()
         else datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     )
+    return (room_id, content, file_url, timestamp), None
 
+
+def _build_message_payload(
+    payload: object,
+    sender_identity: tuple[str, str | None],
+) -> tuple[dict[str, object] | None, str | None]:
+    """Kiểm tra tin nhắn và ép senderId/senderName từ JWT session (chống mạo danh)."""
+    if not isinstance(payload, dict):
+        return None, "Dữ liệu tin nhắn không hợp lệ."
+
+    fields, error_message = _validate_message_fields(payload)
+    if error_message or fields is None:
+        return None, error_message
+
+    room_id, content, file_url, timestamp = fields
+    sender_id, sender_name = sender_identity
     return {
         "messageId": str(uuid.uuid4()),
         "senderId": sender_id,
@@ -135,86 +251,190 @@ def _validate_message_payload(payload: object) -> tuple[dict[str, object] | None
     }, None
 
 
+def _track_room_member(room_id: str, sender_id: str, sid: str) -> None:
+    norm_room = _normalize_uuid(room_id)
+    norm_user = _normalize_uuid(sender_id)
+    if not norm_room or not norm_user:
+        return
+    key = (norm_room, norm_user)
+    _room_user_sids.setdefault(key, set()).add(sid)
+    _sid_room_users.setdefault(sid, set()).add(key)
+
+
+def _untrack_sid_from_room(sid: str, room_id: str) -> None:
+    norm_room = _normalize_uuid(room_id)
+    keys = _sid_room_users.get(sid)
+    if not keys or not norm_room:
+        return
+    for key in [item for item in keys if item[0] == norm_room]:
+        keys.discard(key)
+        sids = _room_user_sids.get(key)
+        if sids is not None:
+            sids.discard(sid)
+            if not sids:
+                _room_user_sids.pop(key, None)
+    if not keys:
+        _sid_room_users.pop(sid, None)
+
+
+def _untrack_sid_all(sid: str) -> None:
+    keys = _sid_room_users.pop(sid, None)
+    if not keys:
+        return
+    for key in keys:
+        sids = _room_user_sids.get(key)
+        if sids is not None:
+            sids.discard(sid)
+            if not sids:
+                _room_user_sids.pop(key, None)
+
+
+async def evict_user_from_room(room_id: str, user_id: str) -> int:
+    """[OPEN-05] Ngắt các socket của người vừa rời nhóm khỏi phòng chat ngay lập tức."""
+    cleaned_room_id = _normalize_uuid(room_id)
+    cleaned_user_id = _normalize_uuid(user_id)
+    if not cleaned_room_id or not cleaned_user_id:
+        return 0
+
+    key = (cleaned_room_id, cleaned_user_id)
+    sids = list(_room_user_sids.pop(key, set()))
+    if not sids:
+        return 0
+
+    room_key = _room_key(cleaned_room_id)
+    evicted = 0
+    for sid in sids:
+        keys = _sid_room_users.get(sid)
+        if keys is not None:
+            keys.discard(key)
+            if not keys:
+                _sid_room_users.pop(sid, None)
+        try:
+            await sio.leave_room(sid, room_key)
+            await sio.emit(
+                "room_access_revoked",
+                {
+                    "roomId": cleaned_room_id,
+                    "userId": cleaned_user_id,
+                    "reason": "LEFT_GROUP",
+                },
+                to=sid,
+            )
+            evicted += 1
+        except Exception:
+            logger.exception("Không thể ngắt socket %s khỏi phòng %s", sid, cleaned_room_id)
+    return evicted
+
+
 @sio.event
-async def connect(sid: str, environ: dict[str, object]) -> None:
-    logger.info("[Socket.IO] Thiết bị kết nối: %s", sid)
+async def connect(
+    sid: str,
+    environ: dict[str, object],
+    auth: object = None,
+) -> None:
+    """[NFR-SEC-02] Bắt buộc JWT hợp lệ + tài khoản Active (Fail-Closed khi thiếu DB)."""
+    token = _extract_bearer_token(environ, auth)
+    try:
+        user = await run_in_threadpool(_verify_socket_user, token)
+    except AppError as error:
+        logger.warning("[Socket.IO] Từ chối kết nối %s: %s", sid, error.error_code)
+        raise ConnectionRefusedError(error.message) from error
+    except Exception as error:
+        logger.exception("[Socket.IO] Lỗi xác thực kết nối %s", sid)
+        raise ConnectionRefusedError("Không thể xác thực phiên kết nối.") from error
+
+    user_id = _normalize_uuid(user["id"])
+    raw_name = user.get("full_name")
+    full_name = (
+        raw_name.strip()[:MAX_SENDER_LENGTH]
+        if isinstance(raw_name, str) and raw_name.strip()
+        else None
+    )
+    await sio.save_session(sid, {"user_id": user_id, "full_name": full_name})
+    logger.info("[Socket.IO] Thiết bị kết nối: %s (user=%s)", sid, user_id)
 
 
 @sio.event
 async def disconnect(sid: str) -> None:
+    _untrack_sid_all(sid)
     logger.info("[Socket.IO] Thiết bị ngắt kết nối: %s", sid)
 
 
 @sio.on("join_room")
 async def handle_join_room(sid: str, payload: object) -> None:
-    """[SRS/FR-CHAT] Sự kiện vào phòng học nhóm theo roomId."""
-    if isinstance(payload, str):
-        room_id = _clean_str(payload, MAX_ROOM_ID_LENGTH)
-        sender_id = ""
-        sender_name = None
-    elif isinstance(payload, dict):
-        room_id = _clean_str(payload.get("roomId"), MAX_ROOM_ID_LENGTH)
-        sender_id = _clean_sender_id(payload.get("senderId"))
-        raw_name = payload.get("senderName")
-        sender_name = (
-            raw_name.strip()[:MAX_SENDER_LENGTH]
-            if isinstance(raw_name, str) and raw_name.strip()
-            else None
-        )
-    else:
-        room_id = ""
-        sender_id = ""
-        sender_name = None
+    """[SRS/FR-CHAT, OPEN-05] Kiểm tra tư cách thành viên Active trong DB trước khi vào phòng."""
+    user_id, full_name = await _get_session_identity(sid)
+    if not user_id:
+        await sio.emit("chat_error", {"message": "Phiên đăng nhập không hợp lệ."}, to=sid)
+        return
 
+    room_id = _extract_room_id(payload)
     if not room_id:
         await sio.emit(
             "chat_error",
-            {"message": f"roomId không hợp lệ hoặc vượt quá {MAX_ROOM_ID_LENGTH} ký tự."},
+            {"message": "roomId không hợp lệ (cần định dạng UUID)."},
+            to=sid,
+        )
+        return
+
+    has_access = await run_in_threadpool(_check_active_group_access, room_id, user_id)
+    if not has_access:
+        await sio.emit(
+            "chat_error",
+            {"message": "Bạn không có quyền truy cập phòng học này."},
             to=sid,
         )
         return
 
     room_key = _room_key(room_id)
     await sio.enter_room(sid, room_key)
-    logger.info("[Socket.IO] %s đã vào phòng: %s", sid, room_id)
+    _track_room_member(room_id, user_id, sid)
+    logger.info("[Socket.IO] %s (user=%s) đã vào phòng: %s", sid, user_id, room_id)
 
-    # Dùng .get() để không cấp phát key rỗng trong bộ nhớ khi chỉ mới join_room
     await sio.emit(
         "joined_room",
         {"roomId": room_id, "history": list(_room_messages.get(room_id, []))},
         to=sid,
     )
-
-    if sender_id:
-        await sio.emit(
-            "user_joined",
-            {
-                "roomId": room_id,
-                "senderId": sender_id,
-                "senderName": sender_name,
-                "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-            },
-            room=room_key,
-            skip_sid=sid,
-        )
+    await sio.emit(
+        "user_joined",
+        {
+            "roomId": room_id,
+            "senderId": user_id,
+            "senderName": full_name,
+            "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        },
+        room=room_key,
+        skip_sid=sid,
+    )
 
 
 @sio.on("send_message")
 async def handle_send_message(sid: str, payload: object) -> None:
-    """[SRS/FR-CHAT] Kiểm tra tư cách trong phòng rồi phát receive_message."""
-    message_data, error_message = _validate_message_payload(payload)
+    """[SRS/FR-CHAT, OPEN-05] Kiểm tra tư cách phòng & phát receive_message với danh tính session."""
+    user_id, full_name = await _get_session_identity(sid)
+    if not user_id:
+        await sio.emit("chat_error", {"message": "Phiên đăng nhập không hợp lệ."}, to=sid)
+        return
+
+    message_data, error_message = _build_message_payload(payload, (user_id, full_name))
     if error_message or message_data is None:
         await sio.emit("chat_error", {"message": error_message}, to=sid)
         return
 
     room_id = str(message_data["roomId"])
     room_key = _room_key(room_id)
-
-    # Bắt buộc socket phải join_room trước mới được gửi tin nhắn vào phòng
     if room_key not in sio.rooms(sid):
+        await sio.emit("chat_error", {"message": "Bạn chưa tham gia phòng học này."}, to=sid)
+        return
+
+    has_access = await run_in_threadpool(_check_active_group_access, room_id, user_id)
+    if not has_access:
+        _untrack_sid_from_room(sid, room_id)
+        await sio.leave_room(sid, room_key)
         await sio.emit(
             "chat_error",
-            {"message": "Bạn chưa tham gia phòng học này."},
+            {"message": "Quyền truy cập phòng học của bạn đã bị thu hồi."},
             to=sid,
         )
         return
@@ -225,17 +445,12 @@ async def handle_send_message(sid: str, payload: object) -> None:
 
 @sio.on("typing")
 async def handle_typing(sid: str, payload: object) -> None:
-    """Phát trạng thái đang gõ cho các thành viên khác đã vào cùng phòng."""
+    """Phát trạng thái đang gõ với danh tính xác thực từ session."""
     if not isinstance(payload, dict):
         return
-
-    room_id = _clean_str(payload.get("roomId"), MAX_ROOM_ID_LENGTH)
-    sender_id = _clean_sender_id(payload.get("senderId"))
-    if not room_id or not sender_id:
-        return
-
-    room_key = _room_key(room_id)
-    if room_key not in sio.rooms(sid):
+    user_id, full_name = await _get_session_identity(sid)
+    room_id = _extract_room_id(payload)
+    if not user_id or not room_id or _room_key(room_id) not in sio.rooms(sid):
         return
 
     is_typing = payload.get("isTyping")
@@ -246,22 +461,15 @@ async def handle_typing(sid: str, payload: object) -> None:
     else:
         return
 
-    raw_name = payload.get("senderName")
-    sender_name = (
-        raw_name.strip()[:MAX_SENDER_LENGTH]
-        if isinstance(raw_name, str) and raw_name.strip()
-        else None
-    )
-
     await sio.emit(
         "typing",
         {
             "roomId": room_id,
-            "senderId": sender_id,
-            "senderName": sender_name,
+            "senderId": user_id,
+            "senderName": full_name,
             "isTyping": typing_state,
         },
-        room=room_key,
+        room=_room_key(room_id),
         skip_sid=sid,
     )
 
@@ -269,12 +477,7 @@ async def handle_typing(sid: str, payload: object) -> None:
 @sio.on("leave_room")
 async def handle_leave_room(sid: str, payload: object) -> None:
     """Cho phép người dùng rời phòng học nhóm mà không ảnh hưởng room sid nội bộ."""
-    if isinstance(payload, str):
-        room_id = _clean_str(payload, MAX_ROOM_ID_LENGTH)
-    elif isinstance(payload, dict):
-        room_id = _clean_str(payload.get("roomId"), MAX_ROOM_ID_LENGTH)
-    else:
-        room_id = ""
-
+    room_id = _extract_room_id(payload)
     if room_id:
+        _untrack_sid_from_room(sid, room_id)
         await sio.leave_room(sid, _room_key(room_id))

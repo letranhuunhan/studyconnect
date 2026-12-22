@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
 
 
 class CreateStudyGroupRequest(BaseModel):
@@ -37,7 +37,6 @@ class CreateStudyGroupRequest(BaseModel):
     @field_validator("invite_code")
     @classmethod
     def validate_invite_code_bytes(cls, value: str | None) -> str | None:
-        # bcrypt chỉ nhận tối đa 72 byte UTF-8 (tiếng Việt chiếm 2-3 byte/ký tự)
         if value is not None and len(value.encode("utf-8")) > 72:
             raise ValueError("invite_code không được vượt quá 72 byte UTF-8.")
         return value
@@ -45,10 +44,8 @@ class CreateStudyGroupRequest(BaseModel):
     @model_validator(mode="after")
     def validate_business_inputs(self) -> "CreateStudyGroupRequest":
         if self.privacy == "Public":
-            # Phòng Public không dùng mã mời: bỏ đi để service không hash/lưu thừa
             self.invite_code = None
         elif not self.invite_code:
-            # [FR-GROUP-08] Phòng riêng tư cần mã mời để kiểm tra khi tự động/xin tham gia
             raise ValueError("Phòng Private bắt buộc phải có invite_code (tối thiểu 4 ký tự).")
 
         if self.expires_at is not None:
@@ -75,8 +72,88 @@ class StudyGroupSearchParams(BaseModel):
     @field_validator("q", "subject_name", "major", "group_type", mode="before")
     @classmethod
     def strip_search_strings(cls, value: object) -> object:
-        # Chuỗi rỗng / toàn khoảng trắng -> None để không tạo điều kiện lọc sai
         if isinstance(value, str):
             cleaned = value.strip()
             return cleaned or None
         return value
+
+
+class JoinStudyGroupRequest(BaseModel):
+    # [P1-5] Nhận cả snake_case (invite_code) lẫn camelCase (inviteCode) theo Contract PR #23
+    invite_code: Annotated[
+        str | None,
+        Field(
+            default=None,
+            max_length=50,
+            validation_alias=AliasChoices("invite_code", "inviteCode"),
+        ),
+    ] = None
+
+    @field_validator("invite_code", mode="before")
+    @classmethod
+    def strip_invite_code(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        cleaned = value.strip()
+        return cleaned if cleaned else None
+
+    @field_validator("invite_code")
+    @classmethod
+    def validate_invite_code_bytes(cls, value: str | None) -> str | None:
+        if value is not None and len(value.encode("utf-8")) > 72:
+            raise ValueError("Mã mời không được vượt quá 72 byte UTF-8.")
+        return value
+
+
+class UpdateStudyGroupRequest(BaseModel):
+    description: Annotated[str | None, Field(default=None, max_length=2000)] = None
+    purpose: Annotated[str | None, Field(default=None, min_length=10, max_length=1000)] = None
+    require_approval: Annotated[
+        bool | None,
+        Field(default=None, validation_alias=AliasChoices("require_approval", "requireApproval")),
+    ] = None
+    invite_code: Annotated[
+        str | None,
+        Field(default=None, min_length=4, max_length=50, validation_alias=AliasChoices("invite_code", "inviteCode")),
+    ] = None
+    expires_at: Annotated[
+        datetime | None,
+        Field(default=None, validation_alias=AliasChoices("expires_at", "expiresAt")),
+    ] = None
+
+    @field_validator("description", "purpose", "invite_code", mode="before")
+    @classmethod
+    def strip_optional_text(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        cleaned = value.strip()
+        return cleaned if cleaned else None
+
+    @field_validator("invite_code")
+    @classmethod
+    def validate_invite_code_bytes(cls, value: str | None) -> str | None:
+        if value is not None and len(value.encode("utf-8")) > 72:
+            raise ValueError("Mã mời không được vượt quá 72 byte UTF-8.")
+        return value
+
+    @field_validator("expires_at")
+    @classmethod
+    def validate_future_expiry(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        exp = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+        if exp <= datetime.now(timezone.utc):
+            raise ValueError("Thời hạn phòng (expires_at) phải ở tương lai.")
+        return exp
+
+
+class RejectJoinRequestPayload(BaseModel):
+    reason: Annotated[str | None, Field(default=None, max_length=500)] = None
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def strip_reason(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        cleaned = value.strip()
+        return cleaned if cleaned else None

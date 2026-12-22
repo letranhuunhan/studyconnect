@@ -19,13 +19,13 @@ export const ALLOWED_EMAIL_DOMAINS = (
   .filter(Boolean)
 
 // Khớp cấu hình mặc định trong backend/.env.example
-export const OTP_TTL_SECONDS = 5 * 60
+export const OTP_TTL_SECONDS = 2 * 60
 export const OTP_RESEND_COOLDOWN_SECONDS = 60
 export const OTP_MAX_ATTEMPTS = 5
+export const OTP_LOCKOUT_SECONDS = 5 * 60 // OTP_LOCKOUT_MINUTES=5
 
 const AUTH_TOKEN_KEY = 'studyconnect_access_token'
 const AUTH_USER_KEY = 'studyconnect_user'
-const DRAFT_PROFILE_KEY = 'studyconnect_draft_profiles'
 const PENDING_OTP_EMAIL_KEY = 'studyconnect_pending_otp_email'
 
 export class ApiError extends Error {
@@ -80,48 +80,6 @@ async function requestJson(path, { method = 'GET', body, headers = {} } = {}) {
   return payload
 }
 
-/**
- * Lưu tạm thông tin MSSV và Khoa (OPEN-10) ở trình duyệt cho đến khi Backend mở rộng API /register.
- */
-function saveDraftStudentProfile(email, { fullName, studentId, faculty }) {
-  if (typeof window === 'undefined' || !email) return
-  try {
-    const raw = window.localStorage.getItem(DRAFT_PROFILE_KEY)
-    const profiles = raw ? JSON.parse(raw) : {}
-    profiles[email.toLowerCase()] = {
-      fullName: fullName || '',
-      studentId: studentId || '',
-      faculty: faculty || '',
-    }
-    window.localStorage.setItem(DRAFT_PROFILE_KEY, JSON.stringify(profiles))
-  } catch {
-    // Bỏ qua nếu localStorage bị giới hạn
-  }
-}
-
-function getDraftStudentProfile(identifier) {
-  if (typeof window === 'undefined' || !identifier) return null
-  try {
-    const raw = window.localStorage.getItem(DRAFT_PROFILE_KEY)
-    if (!raw) return null
-    const profiles = JSON.parse(raw)
-    const normalized = identifier.trim().toLowerCase()
-    if (profiles[normalized]) {
-      return { email: normalized, ...profiles[normalized] }
-    }
-    const matchedEntry = Object.entries(profiles).find(
-      ([, profile]) =>
-        profile?.studentId?.trim().toLowerCase() === normalized,
-    )
-    if (matchedEntry) {
-      return { email: matchedEntry[0], ...matchedEntry[1] }
-    }
-    return null
-  } catch {
-    return null
-  }
-}
-
 export function savePendingOtpEmail(email) {
   if (typeof window === 'undefined') return
   if (email) {
@@ -137,22 +95,12 @@ export function getPendingOtpEmail() {
 }
 
 /**
- * POST /api/auth/register
- * Khớp RegisterRequest trong backend/app/modules/auth/schemas.py:
- * { email, full_name, password }
+ * POST /api/auth/register (API contract mục A1)
+ * { email, full_name, password } — student_code / department_id là tùy chọn, form Figma A02 không có.
  */
-export async function registerUser({
-  email,
-  fullName,
-  password,
-  studentId,
-  faculty,
-}) {
+export async function registerUser({ email, fullName, password }) {
   const normalizedEmail = email.trim().toLowerCase()
-  const trimmedName = fullName.trim()
 
-  // TODO: Khi Backend bổ sung student_id và faculty vào RegisterRequest (OPEN-10),
-  // thêm 2 trường đó trực tiếp vào payload gửi lên API.
   const result = USE_MOCK_API
     ? await mockDelay().then(() => ({
         success: true,
@@ -163,18 +111,12 @@ export async function registerUser({
         method: 'POST',
         body: {
           email: normalizedEmail,
-          full_name: trimmedName,
+          full_name: fullName.trim(),
           password,
         },
       })
 
-  saveDraftStudentProfile(normalizedEmail, {
-    fullName: trimmedName,
-    studentId: studentId?.trim(),
-    faculty: faculty?.trim(),
-  })
   savePendingOtpEmail(normalizedEmail)
-
   return result
 }
 
@@ -234,55 +176,48 @@ export async function resendOtp({ email }) {
   })
 }
 
-/**
- * TODO: Thay bằng API thật (ví dụ POST /api/auth/login) khi Backend triển khai endpoint đăng nhập.
- * Hiện tại backend/app/modules/auth/controller.py mới có /register, /verify-otp và /resend-otp.
- */
-export async function mockLoginUser({ identifier, password }) {
-  await new Promise((resolve) => setTimeout(resolve, 450))
-
-  const normalized = identifier.trim()
-  if (!normalized || password.length < 8) {
-    throw new ApiError('Thông tin đăng nhập hoặc mật khẩu không chính xác.', {
-      status: 401,
-      errorCode: 'INVALID_CREDENTIALS',
-    })
-  }
-
-  const draft = getDraftStudentProfile(normalized)
-  const isEmail = normalized.includes('@')
-  const resolvedEmail =
-    draft?.email ||
-    (isEmail
-      ? normalized.toLowerCase()
-      : `${normalized.toLowerCase()}@${ALLOWED_EMAIL_DOMAINS[0] || 'student.hcmus.edu.vn'}`)
-
+function normalizeLoginUser(user = {}) {
+  const id = user.id || user.userId || null
   return {
-    success: true,
-    message: 'Đăng nhập thành công (dữ liệu mô phỏng — đang chờ API Backend).',
-    data: {
-      accessToken: `mock-jwt-token-${Date.now()}`,
-      tokenType: 'Bearer',
-      user: {
-        userId: 'mock-user-001',
-        email: resolvedEmail,
-        fullName: draft?.fullName || 'Sinh viên StudyConnect',
-        studentId: draft?.studentId || (!isEmail ? normalized.toUpperCase() : 'Chưa cập nhật'),
-        faculty: draft?.faculty || 'Công nghệ Thông tin',
-        role: 'Student',
-        status: 'Active',
-      },
-    },
+    id,
+    userId: id,
+    email: user.email || '',
+    fullName: user.full_name || user.fullName || '',
+    role: user.role || 'Student',
+    facultyId: user.faculty_id || user.facultyId || null,
+    status: user.status || 'Active',
   }
 }
 
-export async function loginUser({ identifier, password }) {
-  // TODO: Thay bằng API thật khi Backend bổ sung POST /api/auth/login:
-  // return requestJson('/api/auth/login', {
-  //   method: 'POST',
-  //   body: { email: identifier.trim().toLowerCase(), password },
-  // })
-  return mockLoginUser({ identifier, password })
+/**
+ * POST /api/auth/login (API contract mục A4) — chỉ nhận email trường + mật khẩu.
+ * Trả { accessToken, user } đã chuẩn hóa; lỗi: INVALID_CREDENTIALS, ACCOUNT_NOT_VERIFIED, ACCOUNT_LOCKED, ACCOUNT_INACTIVE.
+ */
+export async function loginUser({ email, password }) {
+  const normalizedEmail = email.trim().toLowerCase()
+
+  if (USE_MOCK_API) {
+    await mockDelay()
+    if (password.length < 8) {
+      throw new ApiError('Email hoặc mật khẩu không đúng.', { status: 401, errorCode: 'INVALID_CREDENTIALS' })
+    }
+    return {
+      message: 'Đăng nhập thành công (giả lập).',
+      accessToken: `mock-jwt-token-${Date.now()}`,
+      user: normalizeLoginUser({ id: 'mock-user-001', email: normalizedEmail, full_name: 'Sinh viên StudyConnect' }),
+    }
+  }
+
+  const payload = await requestJson('/api/auth/login', {
+    method: 'POST',
+    body: { email: normalizedEmail, password },
+  })
+  const data = payload?.data || {}
+  return {
+    message: payload?.message || 'Đăng nhập thành công.',
+    accessToken: data.access_token || data.accessToken,
+    user: normalizeLoginUser(data.user),
+  }
 }
 
 export function saveAuthSession({ accessToken, user }) {

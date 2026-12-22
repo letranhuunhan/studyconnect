@@ -135,9 +135,12 @@ CREATE TABLE IF NOT EXISTS users (
     full_name       VARCHAR(150) NOT NULL,
     avatar_url      TEXT,
     status          account_status NOT NULL DEFAULT 'Pending Verification',
+    otp_locked_until TIMESTAMPTZ,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS otp_locked_until TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS email_otps (
     otp_id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),

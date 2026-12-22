@@ -1,10 +1,12 @@
 import {
   BookOpen,
+  ClipboardCheck,
   KeyRound,
   LogIn,
   Menu,
   Plus,
   Search,
+  UserCog,
   UserPlus,
   X,
 } from 'lucide-react'
@@ -12,16 +14,33 @@ import { useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useTheme } from '../context/ThemeContext'
 import { getAuthSession } from '../services/authApi'
+import NotificationDropdown from './NotificationDropdown'
 
 const workspaceNavItems = [
   { to: '/rooms', label: 'Khám phá phòng', icon: Search, end: true },
   { to: '/rooms/create', label: 'Tạo phòng', icon: Plus, end: false },
 ]
-
 const authNavItems = [
   { to: '/login', label: 'Đăng nhập', icon: LogIn },
   { to: '/register', label: 'Đăng ký', icon: UserPlus },
   { to: '/verify-otp', label: 'Xác thực OTP', icon: KeyRound },
+]
+
+
+// Mục quản trị: chỉ hiện với vai trò quản trị tương ứng (server vẫn kiểm tra quyền)
+const adminNavItems = [
+  {
+    to: '/admin/rooms/approval',
+    label: 'Duyệt phòng',
+    icon: ClipboardCheck,
+    roles: ['SchoolAdmin', 'DepartmentAdmin'],
+  },
+  {
+    to: '/admin/accounts',
+    label: 'Quản lý tài khoản',
+    icon: UserCog,
+    roles: ['SchoolAdmin'],
+  },
 ]
 
 const ROUTE_BREADCRUMBS = {
@@ -30,6 +49,8 @@ const ROUTE_BREADCRUMBS = {
   '/login': 'Tài khoản  /  Đăng nhập',
   '/register': 'Tài khoản  /  Đăng ký',
   '/verify-otp': 'Tài khoản  /  Xác thực OTP',
+  '/admin/rooms/approval': 'Quản trị  /  Duyệt phòng',
+  '/admin/accounts': 'Quản trị  /  Tài khoản',
 }
 
 export default function Layout() {
@@ -38,8 +59,12 @@ export default function Layout() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
   const session = getAuthSession()
+  const hasToken = Boolean(session?.accessToken || session?.token)
   const displayName = session?.user?.fullName || 'Sinh viên HCMUS'
   const roleLabel = session?.user?.role || 'Sinh viên'
+  const visibleAdminNavItems = adminNavItems.filter((item) =>
+    item.roles.includes(session?.user?.role),
+  )
   const breadcrumb =
     ROUTE_BREADCRUMBS[location.pathname] || 'Cộng đồng  /  Phòng học'
 
@@ -100,6 +125,28 @@ export default function Layout() {
             )
           })}
         </div>
+
+        {visibleAdminNavItems.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            <span className="px-1 text-[11px] font-bold uppercase leading-[15px] tracking-wider text-ulc-secondary dark:text-ulc-dark-secondary">
+              Quản trị
+            </span>
+            {visibleAdminNavItems.map((item) => {
+              const Icon = item.icon
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={getSidebarLinkClass}
+                >
+                  <Icon className="h-[18px] w-[18px] shrink-0" />
+                  <span>{item.label}</span>
+                </NavLink>
+              )
+            })}
+          </div>
+        )}
 
         <div className="flex flex-col gap-1.5">
           <span className="px-1 text-[11px] font-bold uppercase leading-[15px] tracking-wider text-ulc-secondary dark:text-ulc-dark-secondary">
@@ -177,6 +224,7 @@ export default function Layout() {
         {/* Thanh tiêu đề (Header 72px theo Figma ULC) */}
         <header className="sticky top-0 z-20 flex h-[72px] shrink-0 items-center justify-between gap-3 border-b border-ulc-border bg-ulc-surface px-4 dark:border-ulc-dark-border dark:bg-ulc-dark-surface sm:px-6 lg:px-10">
           <div className="flex min-w-0 items-center gap-3">
+             {hasToken && <NotificationDropdown />}
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}

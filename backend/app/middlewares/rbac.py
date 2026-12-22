@@ -133,7 +133,11 @@ def _extract_bearer_user_id(auth_header: str) -> str:
     scheme, _, token = auth_header.partition(" ")
     if scheme.lower() != "bearer" or not token.strip():
         raise AppError(401, "INVALID_TOKEN", "Định dạng Authorization Bearer không hợp lệ.")
-    secret = (settings.jwt_secret or "").strip()
+    secret = (
+        settings.jwt_secret
+        if settings.jwt_secret is not None
+        else settings.jwt_secret_key
+    ).strip()
     if not secret:
         raise AppError(401, "INVALID_TOKEN", "Hệ thống chưa cấu hình khóa xác thực JWT.")
 

@@ -229,7 +229,15 @@ def verify_email(pool: ConnectionPool, payload: VerifyEmailRequest) -> dict[str,
     with pool.connection() as connection:
         with connection.transaction():
             user_row = connection.execute(
-                "SELECT user_id, status FROM users WHERE email = %s FOR UPDATE",
+                """
+                SELECT
+                    user_id,
+                    status,
+                    (otp_locked_until IS NOT NULL AND otp_locked_until > NOW()) AS is_otp_locked
+                FROM users
+                WHERE email = %s
+                FOR UPDATE
+                """,
                 (email,),
             ).fetchone()
 
@@ -240,6 +248,12 @@ def verify_email(pool: ConnectionPool, payload: VerifyEmailRequest) -> dict[str,
                     409,
                     "EMAIL_ALREADY_VERIFIED",
                     "Email đã được xác thực hoặc tài khoản không thể kích hoạt.",
+                )
+            if user_row[2]:
+                raise AppError(
+                    429,
+                    "OTP_LOCKED",
+                    f"Chức năng xác thực OTP đang bị khóa trong {settings.otp_lockout_minutes} phút do nhập sai nhiều lần.",
                 )
 
             otp_row = connection.execute(
@@ -275,10 +289,18 @@ def verify_email(pool: ConnectionPool, payload: VerifyEmailRequest) -> dict[str,
                     "UPDATE email_otps SET is_used = TRUE WHERE otp_id = %s",
                     (otp_row[0],),
                 )
+                connection.execute(
+                    """
+                    UPDATE users
+                    SET otp_locked_until = NOW() + (%s * INTERVAL '1 minute'), updated_at = NOW()
+                    WHERE user_id = %s
+                    """,
+                    (settings.otp_lockout_minutes, user_row[0]),
+                )
                 verification_error = AppError(
                     429,
                     "OTP_ATTEMPTS_EXCEEDED",
-                    "Bạn đã vượt quá số lần thử OTP. Vui lòng yêu cầu mã mới.",
+                    f"Bạn đã xác thực OTP thất bại quá số lần quy định. Chức năng xác thực bị khóa trong {settings.otp_lockout_minutes} phút.",
                 )
 
             if verification_error is None:
@@ -288,6 +310,7 @@ def verify_email(pool: ConnectionPool, payload: VerifyEmailRequest) -> dict[str,
 
             if verification_error is None and not is_code_valid:
                 next_attempt_count = otp_row[2] + 1
+                reached_limit = next_attempt_count >= settings.otp_max_attempts
                 connection.execute(
                     """
                     UPDATE email_otps
@@ -296,17 +319,26 @@ def verify_email(pool: ConnectionPool, payload: VerifyEmailRequest) -> dict[str,
                     """,
                     (
                         next_attempt_count,
-                        next_attempt_count >= settings.otp_max_attempts,
+                        reached_limit,
                         otp_row[0],
                     ),
                 )
+                if reached_limit:
+                    connection.execute(
+                        """
+                        UPDATE users
+                        SET otp_locked_until = NOW() + (%s * INTERVAL '1 minute'), updated_at = NOW()
+                        WHERE user_id = %s
+                        """,
+                        (settings.otp_lockout_minutes, user_row[0]),
+                    )
                 verification_error = (
                     AppError(
                         429,
                         "OTP_ATTEMPTS_EXCEEDED",
-                        "Bạn đã vượt quá số lần thử OTP. Vui lòng yêu cầu mã mới.",
+                        f"Bạn đã xác thực OTP thất bại quá số lần quy định. Chức năng xác thực bị khóa trong {settings.otp_lockout_minutes} phút.",
                     )
-                    if next_attempt_count >= settings.otp_max_attempts
+                    if reached_limit
                     else AppError(400, "OTP_INVALID", "Mã OTP không chính xác.")
                 )
             elif verification_error is None:
@@ -317,7 +349,7 @@ def verify_email(pool: ConnectionPool, payload: VerifyEmailRequest) -> dict[str,
                 connection.execute(
                     """
                     UPDATE users
-                    SET status = 'Active', updated_at = NOW()
+                    SET status = 'Active', otp_locked_until = NULL, updated_at = NOW()
                     WHERE user_id = %s
                     """,
                     (user_row[0],),
@@ -363,7 +395,12 @@ def resend_otp(pool: ConnectionPool, email: str) -> dict[str, str]:
         with connection.transaction():
             user_row = connection.execute(
                 """
-                SELECT user_id, email, full_name, status
+                SELECT
+                    user_id,
+                    email,
+                    full_name,
+                    status,
+                    (otp_locked_until IS NOT NULL AND otp_locked_until > NOW()) AS is_otp_locked
                 FROM users
                 WHERE email = %s
                 FOR UPDATE
@@ -375,6 +412,17 @@ def resend_otp(pool: ConnectionPool, email: str) -> dict[str, str]:
                 raise AppError(404, "USER_NOT_FOUND", "Không tìm thấy tài khoản.")
             if user_row[3] != "Pending Verification":
                 raise AppError(409, "EMAIL_ALREADY_VERIFIED", "Tài khoản đã được xác thực.")
+            if user_row[4]:
+                raise AppError(
+                    429,
+                    "OTP_LOCKED",
+                    f"Chức năng xác thực OTP đang bị khóa trong {settings.otp_lockout_minutes} phút do nhập sai nhiều lần.",
+                )
+
+            connection.execute(
+                "UPDATE users SET otp_locked_until = NULL WHERE user_id = %s AND otp_locked_until IS NOT NULL",
+                (user_row[0],),
+            )
 
             latest_otp = connection.execute(
                 """

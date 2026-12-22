@@ -1,0 +1,2772 @@
+openapi: 3.0.3
+info:
+  title: StudyConnect — University Learning Community API
+  version: 0.3.0
+  description: |
+    Đặc tả API Contract chuẩn OpenAPI 3.0.3 (Task **T-11** — Sprint 2) đồng bộ 100% giữa Backend (FastAPI + PostgreSQL + Socket.IO) và Frontend (React 19 + Vite) theo **SRS v0.3** (đã chốt toàn bộ `OPEN-01` → `OPEN-12`).
+
+    ### Quy ước Đồng bộ BE ↔ FE
+    - **Envelope Thành công (`200`, `201`):** `{ "success": true, "message": "...", "data": ... }`
+    - **Envelope Lỗi (`4xx`, `5xx`):** `{ "success": false, "errorCode": "...", "message": "...", "details": [...] }`
+    - **Xác thực:** Header `Authorization: Bearer <access_token>` (lưu ở `localStorage["studyconnect_access_token"]`).
+    - **Kênh Chat Realtime:** Socket.IO chạy chung cổng tại `/socket.io` (xem chi tiết các sự kiện trong `API_Contract_4_Squads.md`).
+  contact:
+    name: Squad 1 — BA / PM (TV-01 Trần Nguyễn Thanh Quý)
+servers:
+  - url: http://localhost:8000
+    description: Local Development Server (FastAPI + Socket.IO)
+
+tags:
+  - name: System
+    description: Kiểm tra trạng thái sống của máy chủ
+  - name: Squad 2 - Auth & Account Admin
+    description: TV-03 (BE) & TV-04 (FE) — Đăng ký OTP email trường, Đăng nhập JWT, Khóa tài khoản & Phân công quyền
+  - name: Squad 2 - Contributions & User Reports
+    description: TV-03 (BE) & TV-04 (FE) — Đánh giá đóng góp 50/50 ẩn danh & Người dùng gửi báo cáo vi phạm
+  - name: Squad 3 - Study Groups & Waitlist
+    description: TV-05 (BE) & TV-06 (FE) — Tạo/Tìm phòng, Xin tham gia (trần 10 nhóm, tự động duyệt có điều kiện) & Waitlist 5 người / giữ chỗ 24h
+  - name: Squad 3 - Group Files
+    description: TV-05 (BE) & TV-06 (FE) — Tài liệu học tập (Preview bảo mật, yêu cầu duyệt tải tệp gốc, xóa mềm 24h)
+  - name: Squad 4 - Profiles & Group Memberships
+    description: TV-07 (BE) & TV-08 (FE) — Hồ sơ cá nhân & quyền riêng tư, Bổ nhiệm Phó nhóm, Chuyển Trưởng nhóm & Kế nhiệm khi rời phòng (BR-10)
+  - name: Squad 4 - Chat, Notifications & Analytics
+    description: TV-07 (BE) & TV-08 (FE) — Chat nhóm (xóa mềm 15 phút), Thông báo, Dashboard thống kê & Tra cứu AuditLog
+  - name: Squad 5 - Admin Groups & System Configs
+    description: TV-09 (BE) & TV-10 (FE/QA) — Phê duyệt/Từ chối/Khóa/Lưu trữ phòng theo Khoa & Khôi phục 90 ngày (SchoolAdmin)
+  - name: Squad 5 - Moderation, Schedule, Meetings & Cron
+    description: TV-09 (BE) & TV-10 (FE/QA) — Hàng đợi kiểm duyệt & chuyển cấp Escalated, Lịch rảnh nhóm, Video Call Demo & Cron Jobs
+
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Liveness check máy chủ API
+      responses:
+        '200':
+          description: Máy chủ hoạt động bình thường
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+
+  # ============================================================================
+  # SQUAD 2: AUTH, ACCOUNT ADMIN, CONTRIBUTIONS 50/50 & USER REPORTS
+  # ============================================================================
+  /api/auth/register:
+    post:
+      tags: [Squad 2 - Auth & Account Admin]
+      summary: Đăng ký tài khoản bằng email domain trường & gửi mã OTP (BR-01, OPEN-10)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Tạo tài khoản Pending Verification và gửi OTP thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthVerificationEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailableError'
+
+  /api/auth/verify-otp:
+    post:
+      tags: [Squad 2 - Auth & Account Admin]
+      summary: Xác thực mã OTP 6 chữ số kích hoạt tài khoản Active (BR-02)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyOtpRequest'
+      responses:
+        '200':
+          description: Kích hoạt tài khoản thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthVerificationEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '429':
+          $ref: '#/components/responses/TooManyRequestsError'
+
+  /api/auth/resend-otp:
+    post:
+      tags: [Squad 2 - Auth & Account Admin]
+      summary: Gửi lại mã OTP (cooldown 60s, tối đa 5 mã/giờ — FR-AUTH-03)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: 24120001@student.hcmus.edu.vn
+      responses:
+        '200':
+          description: Đã gửi lại mã OTP
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '429':
+          $ref: '#/components/responses/TooManyRequestsError'
+
+  /api/auth/login:
+    post:
+      tags: [Squad 2 - Auth & Account Admin]
+      summary: Đăng nhập tài khoản Active & cấp Bearer JWT (FR-AUTH-04, AC-02)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Đăng nhập thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponseEnvelope'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /api/auth/logout:
+    post:
+      tags: [Squad 2 - Auth & Account Admin]
+      summary: Đăng xuất phiên JWT stateless (FE bắt buộc xóa localStorage token)
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Xác nhận đăng xuất
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/auth/me:
+    get:
+      tags: [Squad 2 - Auth & Account Admin]
+      summary: Lấy thông tin tài khoản và vai trò hệ thống hiện tại từ JWT
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Thông tin tài khoản hiện tại
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelopeBase'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AuthUserSummary'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /api/admin/users:
+    get:
+      tags: [Squad 2 - Auth & Account Admin]
+      summary: Danh sách tài khoản người dùng & phạm vi phân quyền (SchoolAdmin)
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+          description: Tìm theo họ tên, email hoặc MSSV
+        - name: role
+          in: query
+          schema:
+            $ref: '#/components/schemas/SystemRoleType'
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/AccountStatus'
+        - name: department_id
+          in: query
+          description: Lọc theo Khoa (chấp nhận cả `department_id` và `departmentId`; nếu truyền cả hai thì phải trùng nhau, nếu không trả 400 INVALID_REQUEST)
+          schema:
+            type: string
+            format: uuid
+        - name: departmentId
+          in: query
+          description: Bí danh camelCase của `department_id`
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Danh sách người dùng phân trang
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /api/admin/users/staff:
+    post:
+      tags: [Squad 2 - Auth & Account Admin]
+      summary: Tạo tài khoản Admin khoa / Moderator và gán phạm vi (SchoolAdmin — FR-ADMIN-01)
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, full_name, password, role]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  description: Phải thuộc domain email được trường cho phép
+                full_name:
+                  type: string
+                  minLength: 1
+                  maxLength: 150
+                  description: Chấp nhận cả `full_name` và `fullName`
+                password:
+                  type: string
+                  minLength: 8
+                  maxLength: 72
+                  description: Tối đa 72 byte UTF-8
+                role:
+                  $ref: '#/components/schemas/AssignableStaffRole'
+                department_ids:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+                  description: Chấp nhận cả `department_ids` và `departmentIds`. Bắt buộc ít nhất 1 khoa khi role = DepartmentAdmin
+                assigned_category:
+                  type: string
+                  maxLength: 100
+                  nullable: true
+                  description: Chấp nhận cả `assigned_category` và `assignedCategory`. Chỉ áp dụng cho Moderator
+      responses:
+        '201':
+          description: Tạo tài khoản quản trị thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /api/admin/users/{user_id}:
+    get:
+      tags: [Squad 2 - Auth & Account Admin]
+      summary: Chi tiết tài khoản kèm các bản ghi phân quyền (SchoolAdmin)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserIdParam'
+      responses:
+        '200':
+          description: Thông tin chi tiết tài khoản
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /api/admin/users/{user_id}/status:
+    patch:
+      tags: [Squad 2 - Auth & Account Admin]
+      summary: Khóa tạm thời, vô hiệu hóa hoặc mở khóa tài khoản (FR-AUTH-06, AuditLog)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [Active, Temporarily Suspended, Disabled]
+                  description: Không nhận `Pending Verification`
+                reason:
+                  type: string
+                  maxLength: 1000
+                  nullable: true
+                  description: Bắt buộc khi khóa hoặc vô hiệu hóa (thiếu → 400 LOCK_REASON_REQUIRED); tùy chọn khi mở khóa. Chấp nhận bí danh `note`
+                  example: Vi phạm quy chế chia sẻ tài liệu không phù hợp.
+      responses:
+        '200':
+          description: Cập nhật trạng thái tài khoản thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /api/admin/users/{user_id}/roles:
+    put:
+      tags: [Squad 2 - Auth & Account Admin]
+      summary: Gán / cập nhật vai trò & phạm vi Khoa/Hàng đợi cho Admin khoa hoặc Moderator (FR-ADMIN-01)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role:
+                  $ref: '#/components/schemas/AssignableStaffRole'
+                department_ids:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+                  description: Chấp nhận cả `department_ids` và `departmentIds`. Bắt buộc ít nhất 1 khoa khi role = DepartmentAdmin (thiếu → 400 DEPARTMENT_REQUIRED; khoa không tồn tại → 400 DEPARTMENT_NOT_FOUND)
+                assigned_category:
+                  type: string
+                  maxLength: 100
+                  nullable: true
+                  description: Chấp nhận cả `assigned_category` và `assignedCategory`. Chỉ áp dụng cho Moderator
+                reason:
+                  type: string
+                  maxLength: 1000
+                  nullable: true
+                  description: Chấp nhận bí danh `note`
+      responses:
+        '200':
+          description: Cập nhật phân công vai trò thành công (trả về tài khoản đã cập nhật)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /api/admin/users/{user_id}/roles/{assignment_id}:
+    delete:
+      tags: [Squad 2 - Auth & Account Admin]
+      summary: Thu hồi bản ghi phân quyền quản trị (SchoolAdmin)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserIdParam'
+        - name: assignment_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Đã thu hồi quyền quản trị
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/study-groups/{group_id}/contributions/me:
+    get:
+      tags: [Squad 2 - Contributions & User Reports]
+      summary: Xem điểm đóng góp 50/50 & nhận xét ẩn danh của bản thân (OPEN-06, OPEN-07)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      responses:
+        '200':
+          description: Điểm đóng góp cá nhân (đã ẩn danh hoàn toàn người chấm)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelopeBase'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/ContributionSummaryDto'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /api/study-groups/{group_id}/contributions:
+    get:
+      tags: [Squad 2 - Contributions & User Reports]
+      summary: Xem bảng tổng quan mức đóng góp cả nhóm (Chỉ Leader hoặc Admin — OPEN-07)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      responses:
+        '200':
+          description: Bảng tổng quan đóng góp các thành viên trong nhóm
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /api/study-groups/{group_id}/reviews:
+    post:
+      tags: [Squad 2 - Contributions & User Reports]
+      summary: Gửi đánh giá đóng góp (1..5 sao) cho thành viên cùng nhóm (FR-RATE-02..04)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMemberReviewRequest'
+      responses:
+        '201':
+          description: Ghi nhận đánh giá ẩn danh và cập nhật điểm 50/50 thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '429':
+          $ref: '#/components/responses/TooManyRequestsError'
+
+  /api/reports:
+    post:
+      tags: [Squad 2 - Contributions & User Reports]
+      summary: Gửi báo cáo vi phạm hoặc khiếu nại điểm đánh giá (FR-REPORT-01..02)
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateReportRequest'
+      responses:
+        '201':
+          description: Đã tạo báo cáo và tự động gắn tag Khoa
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/reports/me:
+    get:
+      tags: [Squad 2 - Contributions & User Reports]
+      summary: Xem lịch sử & trạng thái các báo cáo do bản thân đã gửi
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Danh sách báo cáo của người dùng hiện tại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  # ============================================================================
+  # SQUAD 3: STUDY GROUPS, JOIN REQUESTS, WAITLIST 24H & GROUP FILES
+  # ============================================================================
+  /api/study-groups/departments:
+    get:
+      tags: [Squad 3 - Study Groups & Waitlist]
+      summary: Lấy danh sách Khoa phục vụ form tạo phòng & bộ lọc tìm kiếm
+      responses:
+        '200':
+          description: Danh sách Khoa
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelopeBase'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/DepartmentDto'
+
+  /api/study-groups:
+    get:
+      tags: [Squad 3 - Study Groups & Waitlist]
+      summary: Tìm kiếm & lọc danh sách phòng đang Active (ẩn phòng Full & Pending — BR-07)
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: subject_name
+          in: query
+          schema:
+            type: string
+        - name: department_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: major
+          in: query
+          schema:
+            type: string
+        - name: group_type
+          in: query
+          schema:
+            type: string
+        - name: privacy
+          in: query
+          schema:
+            $ref: '#/components/schemas/GroupPrivacyType'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Kết quả tìm kiếm phòng học
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelopeBase'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/StudyGroupDto'
+                          pagination:
+                            $ref: '#/components/schemas/PaginationMeta'
+    post:
+      tags: [Squad 3 - Study Groups & Waitlist]
+      summary: Sinh viên gửi yêu cầu tạo phòng mới (mặc định Pending Approval — BR-03..06)
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateStudyGroupRequest'
+      responses:
+        '201':
+          description: Tạo yêu cầu mở phòng thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /api/study-groups/me:
+    get:
+      tags: [Squad 3 - Study Groups & Waitlist]
+      summary: Danh sách nhóm đang tham gia (đếm trần 10 nhóm) & phòng đã tạo của tôi
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Danh sách nhóm của người dùng hiện tại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/study-groups/{group_id}:
+    get:
+      tags: [Squad 3 - Study Groups & Waitlist]
+      summary: Xem chi tiết phòng qua link trực tiếp (hỗ trợ cả phòng Active và Full — OPEN-03)
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      responses:
+        '200':
+          description: Thông tin chi tiết phòng học
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelopeBase'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/StudyGroupDto'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+    patch:
+      tags: [Squad 3 - Study Groups & Waitlist]
+      summary: Trưởng nhóm cập nhật mô tả, mục tiêu, bật/tắt duyệt thành viên & mã mời (FR-GROUP-06)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateStudyGroupRequest'
+      responses:
+        '200':
+          description: Cập nhật cấu hình phòng thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /api/study-groups/{group_id}/join:
+    post:
+      tags: [Squad 3 - Study Groups & Waitlist]
+      summary: Xin gia nhập phòng — endpoint tương đương `/join-requests`, trả thêm trường `result` (FR-JOIN-03..08)
+      description: |
+        Dùng chung nghiệp vụ với `POST /join-requests` (kiểm tra < 10 nhóm, sĩ số, mã mời). Khác biệt ở response `data`:
+        `result` (`Joined` | `Pending` | `Waitlisted`), `joinOutcome` (`JOINED_IMMEDIATELY` | `PENDING_APPROVAL` | `WAITLISTED`)
+        và `waitlistPosition` (số thứ tự khi vào hàng chờ, ngược lại `null`). Luôn trả HTTP `201`.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                inviteCode:
+                  type: string
+                  maxLength: 50
+                  nullable: true
+                  description: Chấp nhận cả `inviteCode` và `invite_code`
+      responses:
+        '201':
+          description: Đã xử lý yêu cầu (Joined / Pending / Waitlisted)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /api/study-groups/{group_id}/join-requests:
+    get:
+      tags: [Squad 3 - Study Groups & Waitlist]
+      summary: Xem danh sách yêu cầu xin vào phòng đang chờ duyệt (Leader / ViceLeader)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      responses:
+        '200':
+          description: Danh sách yêu cầu tham gia
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+    post:
+      tags: [Squad 3 - Study Groups & Waitlist]
+      summary: Xin gia nhập phòng (kiểm tra < 10 nhóm; tự động duyệt có điều kiện khi tắt duyệt — OPEN-04)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                inviteCode:
+                  type: string
+                  nullable: true
+                  example: CTDL2026
+      responses:
+        '200':
+          description: Gia nhập ngay lập tức (khi requireApproval = false và thỏa đủ 4 điều kiện)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '201':
+          description: Đã gửi yêu cầu chờ Leader / ViceLeader phê duyệt
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /api/study-groups/{group_id}/join-requests/me:
+    delete:
+      tags: [Squad 3 - Study Groups & Waitlist]
+      summary: Hủy yêu cầu xin vào phòng hoặc rút khỏi danh sách chờ của bản thân
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      responses:
+        '200':
+          description: Đã hủy yêu cầu thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/study-groups/{group_id}/join-requests/{request_id}/approve:
+    post:
+      tags: [Squad 3 - Study Groups & Waitlist]
+      summary: Duyệt thành viên vào phòng & reset mốc tương tác 14 ngày (Leader / ViceLeader — AC-06, OPEN-11)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+        - $ref: '#/components/parameters/JoinRequestIdParam'
+      responses:
+        '200':
+          description: Phê duyệt thành viên thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /api/study-groups/{group_id}/join-requests/{request_id}/reject:
+    post:
+      tags: [Squad 3 - Study Groups & Waitlist]
+      summary: Từ chối yêu cầu xin vào phòng (Leader / ViceLeader)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+        - $ref: '#/components/parameters/JoinRequestIdParam'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: Đã từ chối yêu cầu tham gia
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/study-groups/{group_id}/waitlist:
+    get:
+      tags: [Squad 3 - Study Groups & Waitlist]
+      summary: Xem thứ tự hàng đợi Waitlist hiện tại của phòng
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      responses:
+        '200':
+          description: Danh sách chờ FIFO (tối đa 5 người)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+    post:
+      tags: [Squad 3 - Study Groups & Waitlist]
+      summary: Đăng ký vào Danh sách chờ khi phòng Full (tối đa 5 người, kiểm tra < 10 nhóm — OPEN-02, OPEN-03)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                inviteCode:
+                  type: string
+                  nullable: true
+      responses:
+        '201':
+          description: Đã xếp vào danh sách chờ FIFO (1..5)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /api/study-groups/{group_id}/waitlist/accept:
+    post:
+      tags: [Squad 3 - Study Groups & Waitlist]
+      summary: Xác nhận nhận chỗ trống trong thời gian giữ chỗ 24 giờ (OPEN-02, AC-05)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      responses:
+        '200':
+          description: Chính thức gia nhập phòng từ danh sách chờ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /api/study-groups/{group_id}/waitlist/decline:
+    post:
+      tags: [Squad 3 - Study Groups & Waitlist]
+      summary: Từ chối lời mời giữ chỗ 24h & nhường lượt ngay cho người tiếp theo
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      responses:
+        '200':
+          description: Đã từ chối lời mời giữ chỗ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/study-groups/{group_id}/files:
+    get:
+      tags: [Squad 3 - Group Files]
+      summary: Danh sách tài liệu học tập trong phòng (Chỉ thành viên ACTIVE — OPEN-05)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      responses:
+        '200':
+          description: Danh sách tài liệu chưa xóa mềm
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelopeBase'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/GroupFileDto'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+    post:
+      tags: [Squad 3 - Group Files]
+      summary: Tải tài liệu học tập lên phòng & reset mốc tương tác 14 ngày (FR-FILE-01, OPEN-11)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Đăng tài liệu thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '413':
+          $ref: '#/components/responses/PayloadTooLargeError'
+
+  /api/study-groups/{group_id}/files/{file_id}:
+    delete:
+      tags: [Squad 3 - Group Files]
+      summary: Chủ sở hữu xóa mềm tài liệu (chỉ trong 24h & chưa duyệt cấp quyền tải cho ai — OPEN-01)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+        - $ref: '#/components/parameters/FileIdParam'
+      responses:
+        '200':
+          description: Xóa mềm tài liệu thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /api/study-groups/{group_id}/files/{file_id}/preview:
+    get:
+      tags: [Squad 3 - Group Files]
+      summary: Xem trước (Preview) tài liệu qua luồng bảo mật kiểm tra phiên thành viên ACTIVE (BR-14)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+        - $ref: '#/components/parameters/FileIdParam'
+      responses:
+        '200':
+          description: Stream inline nội dung xem trước hoặc trả signed preview token ngắn hạn
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /api/study-groups/{group_id}/files/{file_id}/download-requests:
+    post:
+      tags: [Squad 3 - Group Files]
+      summary: Gửi yêu cầu xin tải tệp gốc tới chủ sở hữu tệp (FR-FILE-04)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+        - $ref: '#/components/parameters/FileIdParam'
+      responses:
+        '201':
+          description: Đã gửi yêu cầu tải tài liệu
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/study-groups/{group_id}/download-requests:
+    get:
+      tags: [Squad 3 - Group Files]
+      summary: Xem danh sách yêu cầu xin tải tệp (theo tệp mình sở hữu hoặc mình yêu cầu)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+        - name: scope
+          in: query
+          schema:
+            type: string
+            enum: [owned, requested]
+            default: owned
+      responses:
+        '200':
+          description: Danh sách yêu cầu tải tài liệu
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/study-groups/{group_id}/download-requests/{download_req_id}:
+    patch:
+      tags: [Squad 3 - Group Files]
+      summary: Chủ sở hữu tệp chấp thuận, từ chối hoặc thu hồi quyền tải (FR-FILE-05)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+        - name: download_req_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [Approved, Rejected, Revoked]
+      responses:
+        '200':
+          description: Đã cập nhật quyết định quyền tải
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/study-groups/{group_id}/files/{file_id}/download:
+    get:
+      tags: [Squad 3 - Group Files]
+      summary: Tải tệp gốc về máy (yêu cầu thành viên còn ACTIVE trong nhóm & đã được Approved — AC-08, OPEN-05)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+        - $ref: '#/components/parameters/FileIdParam'
+      responses:
+        '200':
+          description: Stream tệp gốc (Content-Disposition attachment)
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  # ============================================================================
+  # SQUAD 4: PROFILES, MEMBERSHIPS & SUCCESSION, CHAT 15M, NOTIFICATIONS, AUDIT
+  # ============================================================================
+  /api/upload:
+    post:
+      tags: [Squad 4 - Profiles & Group Memberships]
+      summary: Upload ảnh đại diện / tệp đã kiểm tra magic bytes lên Cloudinary (TV-07)
+      security:
+        - BearerAuth: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Upload thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '413':
+          $ref: '#/components/responses/PayloadTooLargeError'
+        '502':
+          $ref: '#/components/responses/ServiceUnavailableError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailableError'
+
+  /api/users/me:
+    get:
+      tags: [Squad 4 - Profiles & Group Memberships]
+      summary: Lấy hồ sơ cá nhân hiện tại (đồng bộ trực tiếp frontend/src/services/profileService.ts)
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Thông tin hồ sơ cá nhân đầy đủ
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelopeBase'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/StudentProfileDto'
+    put:
+      tags: [Squad 4 - Profiles & Group Memberships]
+      summary: Cập nhật thông tin hồ sơ cá nhân (MSSV, Khoa, Ngành, Khóa, Bio, Avatar — OPEN-10)
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProfileRequest'
+      responses:
+        '200':
+          description: Cập nhật hồ sơ thành công
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelopeBase'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/StudentProfileDto'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /api/users/me/privacy:
+    patch:
+      tags: [Squad 4 - Profiles & Group Memberships]
+      summary: Cập nhật cài đặt quyền riêng tư (ẩn/hiện MSSV và Bio — FR-PROFILE-03)
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [privacy_settings]
+              properties:
+                privacy_settings:
+                  $ref: '#/components/schemas/PrivacySettingsDto'
+      responses:
+        '200':
+          description: Đã lưu cài đặt quyền riêng tư
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/users/{user_id}:
+    get:
+      tags: [Squad 4 - Profiles & Group Memberships]
+      summary: Xem hồ sơ thành viên khác (đã lọc trường ẩn theo privacy_settings trên Server — FR-PROFILE-03..04)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UserIdParam'
+      responses:
+        '200':
+          description: Hồ sơ công khai/tóm tắt của thành viên
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /api/students/profile/{student_id}:
+    get:
+      tags: [Squad 4 - Profiles & Group Memberships]
+      summary: Alias tương thích ngược Sprint 1 xem hồ sơ sinh viên theo UUID (TV-07)
+      parameters:
+        - name: student_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Thông tin hồ sơ sinh viên
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+    put:
+      tags: [Squad 4 - Profiles & Group Memberships]
+      summary: Alias tương thích ngược Sprint 1 cập nhật hồ sơ sinh viên (TV-07)
+      parameters:
+        - name: student_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProfileRequest'
+      responses:
+        '200':
+          description: Cập nhật hồ sơ thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/study-groups/{group_id}/members:
+    get:
+      tags: [Squad 4 - Profiles & Group Memberships]
+      summary: Danh sách thành viên đang ACTIVE & chức vụ trong phòng
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      responses:
+        '200':
+          description: Danh sách thành viên nhóm
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/study-groups/{group_id}/members/{user_id}/role:
+    patch:
+      tags: [Squad 4 - Profiles & Group Memberships]
+      summary: Trưởng nhóm bổ nhiệm hoặc bãi nhiệm Phó nhóm (ViceLeader / Member — FR-MEMBER-01)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+        - $ref: '#/components/parameters/UserIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [groupRole]
+              properties:
+                groupRole:
+                  type: string
+                  enum: [ViceLeader, Member]
+      responses:
+        '200':
+          description: Cập nhật chức vụ nội bộ thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/study-groups/{group_id}/transfer-leadership:
+    post:
+      tags: [Squad 4 - Profiles & Group Memberships]
+      summary: Chủ động chuyển giao quyền Trưởng nhóm cho thành viên khác (FR-MEMBER-02)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [newLeaderId]
+              properties:
+                newLeaderId:
+                  type: string
+                  format: uuid
+      responses:
+        '200':
+          description: Chuyển giao quyền Trưởng nhóm thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/study-groups/{group_id}/leave:
+    post:
+      tags: [Squad 4 - Profiles & Group Memberships]
+      summary: Rời nhóm, thực thi kế nhiệm BR-10, thu hồi quyền tức thì OPEN-05 & mời Waitlist 24h
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                successorId:
+                  type: string
+                  format: uuid
+                  nullable: true
+                  description: Tùy chọn khi Leader rời phòng; bỏ trống hệ thống tự chọn ViceLeader hoặc thành viên lâu nhất
+      responses:
+        '200':
+          description: Đã rời nhóm và thu hồi quyền truy cập phòng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/study-groups/{group_id}/messages:
+    get:
+      tags: [Squad 4 - Chat, Notifications & Analytics]
+      summary: Lấy lịch sử tin nhắn chat của phòng (Chỉ thành viên ACTIVE — OPEN-05)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+        - name: before
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Lịch sử tin nhắn (tin đã xóa mềm trả content = null)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+    post:
+      tags: [Squad 4 - Chat, Notifications & Analytics]
+      summary: Gửi tin nhắn chat lưu DB, phát Socket.IO & reset mốc 14 ngày (FR-CHAT-01, OPEN-11)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content:
+                  type: string
+                  minLength: 1
+                  maxLength: 2000
+      responses:
+        '201':
+          description: Đã gửi tin nhắn thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/study-groups/{group_id}/messages/{message_id}:
+    delete:
+      tags: [Squad 4 - Chat, Notifications & Analytics]
+      summary: Xóa mềm (thu hồi) tin nhắn của chính mình trong vòng 15 phút đầu (OPEN-01, BR-11)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+        - name: message_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Đã thu hồi tin nhắn trên UI (vẫn lưu bản gốc trong DB cho kiểm duyệt)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /api/notifications:
+    get:
+      tags: [Squad 4 - Chat, Notifications & Analytics]
+      summary: Danh sách thông báo của người dùng hiện tại kèm số lượng chưa đọc
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: is_read
+          in: query
+          description: Lọc theo trạng thái đọc (`false` = chỉ chưa đọc, `true` = chỉ đã đọc, bỏ trống = tất cả). Chấp nhận cả `is_read` và `isRead`; nếu truyền cả hai mà khác nhau → 400 INVALID_REQUEST
+          schema:
+            type: boolean
+        - name: isRead
+          in: query
+          description: Bí danh camelCase của `is_read`
+          schema:
+            type: boolean
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: 'Danh sách thông báo — data: { items: [{ notificationId, userId, title, body, linkUrl, isRead, createdAt }], unreadCount, pagination: { page, limit, total } }'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/notifications/{notification_id}/read:
+    patch:
+      tags: [Squad 4 - Chat, Notifications & Analytics]
+      summary: Đánh dấu đã đọc 1 thông báo
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: notification_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Đã đánh dấu đã đọc
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/notifications/unread-count:
+    get:
+      tags: [Squad 4 - Chat, Notifications & Analytics]
+      summary: Số lượng thông báo chưa đọc của người dùng hiện tại (huy hiệu chuông)
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: 'data: { unreadCount }'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/notifications/read-all:
+    patch:
+      tags: [Squad 4 - Chat, Notifications & Analytics]
+      summary: Đánh dấu đã đọc tất cả thông báo
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: 'Đã đọc toàn bộ thông báo — data: { updatedCount, unreadCount: 0 }'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/admin/dashboard/summary:
+    get:
+      tags: [Squad 4 - Chat, Notifications & Analytics]
+      summary: Số liệu KPI & biểu đồ Dashboard thống kê cấp Khoa / Toàn trường (FR-ADMIN-08)
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: departmentId
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Dữ liệu tổng hợp Dashboard
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/admin/audit-logs:
+    get:
+      tags: [Squad 4 - Chat, Notifications & Analytics]
+      summary: Tra cứu nhật ký kiểm toán hệ thống AuditLog (FR-ADMIN-09, NFR-AUD-01)
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: actorId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: action
+          in: query
+          schema:
+            type: string
+        - name: entityType
+          in: query
+          schema:
+            type: string
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Danh sách bản ghi AuditLog
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  # ============================================================================
+  # SQUAD 5: ADMIN GROUPS, MODERATION ESCALATION, SCHEDULE, VIDEO CALL & CRON
+  # ============================================================================
+  /api/admin/study-groups:
+    get:
+      tags: [Squad 5 - Admin Groups & System Configs]
+      summary: Tra cứu danh sách phòng quản trị theo trạng thái & phạm vi Khoa (OPEN-08, AC-10)
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/GroupStatus'
+        - name: department_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Danh sách phòng học quản trị
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+    post:
+      tags: [Squad 5 - Admin Groups & System Configs]
+      summary: Admin trường tạo phòng trực tiếp ở trạng thái Active không cần chờ duyệt (FR-GROUP-05)
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateStudyGroupRequest'
+      responses:
+        '201':
+          description: Đã tạo phòng Active trực tiếp
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/admin/study-groups/{group_id}/approve:
+    post:
+      tags: [Squad 5 - Admin Groups & System Configs]
+      summary: Phê duyệt phòng mới (SchoolAdmin hoặc DepartmentAdmin đúng Khoa — OPEN-08, AC-04)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+                  maxLength: 500
+      responses:
+        '200':
+          description: Phê duyệt phòng học thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /api/admin/study-groups/{group_id}/reject:
+    post:
+      tags: [Squad 5 - Admin Groups & System Configs]
+      summary: Từ chối yêu cầu mở phòng (bắt buộc nhập lý do — OPEN-08, FR-GROUP-04)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rejection_reason]
+              properties:
+                rejection_reason:
+                  type: string
+                  minLength: 3
+                  maxLength: 1000
+      responses:
+        '200':
+          description: Từ chối phòng học thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /api/admin/study-groups/{group_id}/lock:
+    post:
+      tags: [Squad 5 - Admin Groups & System Configs]
+      summary: Tạm khóa phòng học kèm lý do & ghi AuditLog (FR-GROUP-07)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReasonRequiredRequest'
+      responses:
+        '200':
+          description: Đã khóa phòng học
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/admin/study-groups/{group_id}/unlock:
+    post:
+      tags: [Squad 5 - Admin Groups & System Configs]
+      summary: Mở khóa phòng học về trạng thái Active/Full
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      responses:
+        '200':
+          description: Đã mở khóa phòng học
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/admin/study-groups/{group_id}/archive:
+    post:
+      tags: [Squad 5 - Admin Groups & System Configs]
+      summary: Giải tán / Lưu trữ phòng học (bảo toàn dữ liệu tối thiểu 90 ngày — BR-13)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReasonRequiredRequest'
+      responses:
+        '200':
+          description: Đã chuyển phòng sang trạng thái Archived
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/admin/study-groups/{group_id}/restore:
+    post:
+      tags: [Squad 5 - Admin Groups & System Configs]
+      summary: Khôi phục phòng Archived về Active trong thời hạn 90 ngày (Chỉ SchoolAdmin — OPEN-12, AC-09)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReasonRequiredRequest'
+      responses:
+        '200':
+          description: Đã khôi phục phòng học thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /api/admin/configs:
+    get:
+      tags: [Squad 5 - Admin Groups & System Configs]
+      summary: Xem danh sách 9 tham số cấu hình động của hệ thống (SchoolAdmin)
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Danh sách system_configs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/admin/configs/{config_key}:
+    patch:
+      tags: [Squad 5 - Admin Groups & System Configs]
+      summary: Cập nhật giá trị tham số cấu hình hệ thống & ghi AuditLog (SchoolAdmin)
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: config_key
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [configValue]
+              properties:
+                configValue:
+                  type: string
+      responses:
+        '200':
+          description: Đã cập nhật tham số hệ thống
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/moderation/reports:
+    get:
+      tags: [Squad 5 - Moderation, Schedule, Meetings & Cron]
+      summary: Hàng đợi kiểm duyệt báo cáo lọc theo trạng thái, tag Khoa & loại đối tượng (OPEN-09, AC-11)
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/ReportStatus'
+        - name: departmentId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: targetType
+          in: query
+          schema:
+            $ref: '#/components/schemas/ReportTargetType'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Danh sách báo cáo trong hàng đợi thẩm quyền
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/moderation/reports/{report_id}:
+    get:
+      tags: [Squad 5 - Moderation, Schedule, Meetings & Cron]
+      summary: Chi tiết báo cáo kèm bằng chứng gốc (bao gồm cả nội dung đã soft-delete — FR-CHAT-05)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ReportIdParam'
+      responses:
+        '200':
+          description: Chi tiết báo cáo & lịch sử moderation_actions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/moderation/reports/{report_id}/claim:
+    post:
+      tags: [Squad 5 - Moderation, Schedule, Meetings & Cron]
+      summary: Người kiểm duyệt tiếp nhận xử lý báo cáo (New -> In Review)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ReportIdParam'
+      responses:
+        '200':
+          description: Đã nhận xử lý báo cáo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/moderation/reports/{report_id}/escalate:
+    post:
+      tags: [Squad 5 - Moderation, Schedule, Meetings & Cron]
+      summary: Chuyển cấp báo cáo (Escalated) lên Admin khoa hoặc Admin trường (OPEN-09, AC-11)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ReportIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [escalateTo, note]
+              properties:
+                escalateTo:
+                  type: string
+                  enum: [DepartmentAdmin, SchoolAdmin]
+                note:
+                  type: string
+                  minLength: 5
+      responses:
+        '200':
+          description: Chuyển cấp báo cáo thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/moderation/reports/{report_id}/resolve:
+    post:
+      tags: [Squad 5 - Moderation, Schedule, Meetings & Cron]
+      summary: Kết luận báo cáo có vi phạm & áp dụng biện pháp xử lý (Resolved)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ReportIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resolutionNote]
+              properties:
+                resolutionNote:
+                  type: string
+                hideTargetContent:
+                  type: boolean
+                  default: false
+      responses:
+        '200':
+          description: Đã giải quyết báo cáo vi phạm
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/moderation/reports/{report_id}/reject:
+    post:
+      tags: [Squad 5 - Moderation, Schedule, Meetings & Cron]
+      summary: Bác bỏ báo cáo không có vi phạm (Rejected / No Violation)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ReportIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resolutionNote]
+              properties:
+                resolutionNote:
+                  type: string
+      responses:
+        '200':
+          description: Đã đóng báo cáo (không vi phạm)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/study-groups/{group_id}/availability:
+    get:
+      tags: [Squad 5 - Moderation, Schedule, Meetings & Cron]
+      summary: Lấy bảng tổng hợp lịch rảnh nhóm & khung giờ tối ưu chung (FR-TIME-01..03)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      responses:
+        '200':
+          description: Lịch rảnh của các thành viên và recommendedSlots
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/study-groups/{group_id}/availability/me:
+    put:
+      tags: [Squad 5 - Moderation, Schedule, Meetings & Cron]
+      summary: Cập nhật khung giờ rảnh trong tuần của bản thân (có đổi dữ liệu sẽ reset mốc 14 ngày — OPEN-11)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slots]
+              properties:
+                slots:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/AvailabilitySlotInput'
+      responses:
+        '200':
+          description: Đã cập nhật lịch rảnh cá nhân trong nhóm
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/study-groups/{group_id}/meetings/active:
+    get:
+      tags: [Squad 5 - Moderation, Schedule, Meetings & Cron]
+      summary: Lấy thông tin phiên Video Call mô phỏng đang diễn ra của phòng (FR-CALL-01..03)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      responses:
+        '200':
+          description: Phiên họp mô phỏng hiện tại hoặc null
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/study-groups/{group_id}/meetings:
+    post:
+      tags: [Squad 5 - Moderation, Schedule, Meetings & Cron]
+      summary: Mở phiên phòng họp Video Call Demo mới (chỉ mô phỏng UI/trạng thái — BR-16, AC-12)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title:
+                  type: string
+                  example: Ôn tập Đồ thị & Quy hoạch động trước thi
+      responses:
+        '201':
+          description: Đã khởi tạo phiên họp mô phỏng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/study-groups/{group_id}/meetings/{meeting_id}/end:
+    post:
+      tags: [Squad 5 - Moderation, Schedule, Meetings & Cron]
+      summary: Kết thúc phiên họp Video Call mô phỏng
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/GroupIdParam'
+        - name: meeting_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Phiên họp đã chuyển sang trạng thái Ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+  /api/internal/cron/expire-waitlist-invites:
+    post:
+      tags: [Squad 5 - Moderation, Schedule, Meetings & Cron]
+      summary: "[Cron / QA Trigger] Quét hết hạn giữ chỗ Waitlist 24h & tự động mời người kế tiếp (OPEN-02)"
+      description: |
+        Chỉ `SchoolAdmin` (Bearer JWT). Dùng chung advisory lock với tiến trình quét nền (mặc định 60 giây).
+        Nếu một worker khác đang chạy, trả `200` với `data.skippedLock = 1` và không quét lượt này.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Thống kê lượt quét Waitlist
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, message, data]
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [expiredCount, newlyInvitedCount, reopenedGroupsCount, failedGroupCount]
+                    properties:
+                      expiredCount:
+                        type: integer
+                        description: Số lời mời giữ chỗ quá 24h đã chuyển sang Expired
+                      newlyInvitedCount:
+                        type: integer
+                        description: Số người kế tiếp được mời giữ chỗ 24h
+                      reopenedGroupsCount:
+                        type: integer
+                        description: Số phòng được mở lại (Full → Active) vì hết người chờ
+                      failedGroupCount:
+                        type: integer
+                        description: Số phòng xử lý lỗi (không chặn các phòng còn lại)
+                      skippedLock:
+                        type: integer
+                        description: Chỉ xuất hiện (=1) khi worker khác đang giữ khóa quét
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /api/internal/cron/check-inactive-groups:
+    post:
+      tags: [Squad 5 - Moderation, Schedule, Meetings & Cron]
+      summary: "[Cron / QA Trigger] Quét cảnh báo 14 ngày & tự động lưu trữ Archived sau 21 ngày không tương tác (BR-12)"
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Thống kê số phòng đã cảnh báo và số phòng đã chuyển sang Archived
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleSuccessEnvelope'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Truyền JWT nhận từ `POST /api/auth/login`
+
+  parameters:
+    GroupIdParam:
+      name: group_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    UserIdParam:
+      name: user_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    JoinRequestIdParam:
+      name: request_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    FileIdParam:
+      name: file_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ReportIdParam:
+      name: report_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    PageParam:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    LimitParam:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 12
+
+  responses:
+    BadRequestError:
+      description: Dữ liệu đầu vào không hợp lệ (400)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    UnauthorizedError:
+      description: Chưa đăng nhập hoặc JWT không hợp lệ / đã hết hạn (401)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ForbiddenError:
+      description: Không đủ quyền hạn hệ thống, sai phạm vi Khoa, hoặc không phải thành viên ACTIVE (403)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    NotFoundError:
+      description: Không tìm thấy tài nguyên yêu cầu (404)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ConflictError:
+      description: Xung đột trạng thái hoặc chạm giới hạn nghiệp vụ như trần 10 nhóm / waitlist đầy 5 người (409)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    TooManyRequestsError:
+      description: Vượt quá giới hạn tần suất gửi OTP / nhập sai OTP / cooldown đánh giá (429)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    PayloadTooLargeError:
+      description: Tệp tải lên vượt quá dung lượng tối đa cho phép 5MB (413 FILE_TOO_LARGE)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ServiceUnavailableError:
+      description: Dịch vụ lưu trữ tệp, SMTP OTP hoặc PostgreSQL tạm thời không khả dụng (502/503)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+
+  schemas:
+    AccountStatus:
+      type: string
+      enum: [Pending Verification, Active, Temporarily Suspended, Disabled]
+    SystemRoleType:
+      type: string
+      enum: [Student, Moderator, DepartmentAdmin, SchoolAdmin]
+    AssignableStaffRole:
+      type: string
+      enum: [DepartmentAdmin, Moderator]
+    GroupPrivacyType:
+      type: string
+      enum: [Public, Private]
+    GroupStatus:
+      type: string
+      enum: [Pending Approval, Active, Full, Locked, Archived, Rejected]
+    MemberGroupRole:
+      type: string
+      enum: [Member, ViceLeader, Leader]
+    ReportTargetType:
+      type: string
+      enum: [User, Message, File, Group, Review]
+    ReportStatus:
+      type: string
+      enum: [New, In Review, Escalated, Resolved, Rejected]
+
+    SuccessEnvelopeBase:
+      type: object
+      required: [success, message]
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+          example: Thao tác thành công.
+
+    SimpleSuccessEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelopeBase'
+        - type: object
+          properties:
+            data:
+              type: object
+              additionalProperties: true
+              nullable: true
+
+    ErrorEnvelope:
+      type: object
+      required: [success, errorCode, message]
+      properties:
+        success:
+          type: boolean
+          example: false
+        errorCode:
+          type: string
+          example: MAX_GROUPS_REACHED
+        message:
+          type: string
+          example: Bạn đã đạt giới hạn tối đa 10 nhóm đang hoạt động.
+        details:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+              type:
+                type: string
+
+    PaginationMeta:
+      type: object
+      required: [page, limit, total]
+      properties:
+        page:
+          type: integer
+          example: 1
+        limit:
+          type: integer
+          example: 12
+        total:
+          type: integer
+          example: 24
+
+    RegisterRequest:
+      type: object
+      required: [email, full_name, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: 24120001@student.hcmus.edu.vn
+        full_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+          example: Nguyễn Văn An
+        password:
+          type: string
+          minLength: 8
+          maxLength: 72
+          example: Password@123
+        student_code:
+          type: string
+          maxLength: 30
+          nullable: true
+          example: "24120001"
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+
+    VerifyOtpRequest:
+      type: object
+      required: [email, otp]
+      properties:
+        email:
+          type: string
+          format: email
+          example: 24120001@student.hcmus.edu.vn
+        otp:
+          type: string
+          pattern: '^[0-9]{6}$'
+          example: "123456"
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: 24120001@student.hcmus.edu.vn
+        password:
+          type: string
+          example: Password@123
+
+    AuthUserSummary:
+      type: object
+      required: [id, email, full_name, role, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        full_name:
+          type: string
+        role:
+          $ref: '#/components/schemas/SystemRoleType'
+        faculty_id:
+          type: string
+          format: uuid
+          nullable: true
+        status:
+          $ref: '#/components/schemas/AccountStatus'
+
+    AuthVerificationEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelopeBase'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                userId:
+                  type: string
+                  format: uuid
+                email:
+                  type: string
+                  format: email
+                status:
+                  $ref: '#/components/schemas/AccountStatus'
+
+    LoginResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelopeBase'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [access_token, token_type, user]
+              properties:
+                access_token:
+                  type: string
+                token_type:
+                  type: string
+                  example: bearer
+                user:
+                  $ref: '#/components/schemas/AuthUserSummary'
+
+    DepartmentDto:
+      type: object
+      required: [departmentId, code, name]
+      properties:
+        departmentId:
+          type: string
+          format: uuid
+        code:
+          type: string
+          example: CNTT
+        name:
+          type: string
+          example: Công nghệ thông tin
+
+    CreateStudyGroupRequest:
+      type: object
+      required: [name, subject_name, group_type, purpose, purpose_committed]
+      properties:
+        name:
+          type: string
+          minLength: 3
+          maxLength: 200
+        description:
+          type: string
+          maxLength: 2000
+          nullable: true
+        subject_name:
+          type: string
+          minLength: 2
+          maxLength: 150
+        group_type:
+          type: string
+          example: Ôn thi
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+        major:
+          type: string
+          nullable: true
+        purpose:
+          type: string
+          minLength: 10
+          maxLength: 1000
+        purpose_committed:
+          type: boolean
+          example: true
+        privacy:
+          $ref: '#/components/schemas/GroupPrivacyType'
+        invite_code:
+          type: string
+          minLength: 4
+          maxLength: 50
+          nullable: true
+        max_members:
+          type: integer
+          minimum: 5
+          maximum: 30
+          default: 10
+        waitlist_limit:
+          type: integer
+          minimum: 2
+          maximum: 5
+          default: 5
+        require_approval:
+          type: boolean
+          default: true
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    UpdateStudyGroupRequest:
+      type: object
+      properties:
+        description:
+          type: string
+          maxLength: 2000
+          nullable: true
+        purpose:
+          type: string
+          minLength: 10
+          maxLength: 1000
+        requireApproval:
+          type: boolean
+        inviteCode:
+          type: string
+          minLength: 4
+          maxLength: 50
+          nullable: true
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    StudyGroupDto:
+      type: object
+      properties:
+        groupId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        subjectName:
+          type: string
+        groupType:
+          type: string
+        departmentId:
+          type: string
+          format: uuid
+          nullable: true
+        departmentName:
+          type: string
+          nullable: true
+        major:
+          type: string
+          nullable: true
+        purpose:
+          type: string
+        purposeCommitted:
+          type: boolean
+        privacy:
+          $ref: '#/components/schemas/GroupPrivacyType'
+        maxMembers:
+          type: integer
+        waitlistLimit:
+          type: integer
+        requireApproval:
+          type: boolean
+        status:
+          $ref: '#/components/schemas/GroupStatus'
+        currentMembers:
+          type: integer
+        availableSlots:
+          type: integer
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdBy:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+
+    GroupFileDto:
+      type: object
+      properties:
+        fileId:
+          type: string
+          format: uuid
+        fileName:
+          type: string
+        mimeType:
+          type: string
+        fileSizeBytes:
+          type: integer
+        ownerId:
+          type: string
+          format: uuid
+        ownerName:
+          type: string
+        canDelete:
+          type: boolean
+        myDownloadStatus:
+          type: string
+          enum: [Owner, None, Pending, Approved, Rejected, Revoked]
+        createdAt:
+          type: string
+          format: date-time
+
+    PrivacySettingsDto:
+      type: object
+      properties:
+        show_student_code:
+          type: boolean
+          default: false
+        show_bio:
+          type: boolean
+          default: true
+
+    StudentProfileDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        full_name:
+          type: string
+        fullName:
+          type: string
+        email:
+          type: string
+          format: email
+        avatarUrl:
+          type: string
+          nullable: true
+        student_code:
+          type: string
+          nullable: true
+        studentCode:
+          type: string
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+        departmentId:
+          type: string
+          format: uuid
+          nullable: true
+        department_name:
+          type: string
+          nullable: true
+        major:
+          type: string
+          nullable: true
+        cohort_year:
+          type: integer
+          nullable: true
+        bio:
+          type: string
+          nullable: true
+        privacy_settings:
+          $ref: '#/components/schemas/PrivacySettingsDto'
+
+    UpdateProfileRequest:
+      type: object
+      required: [full_name]
+      properties:
+        full_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        student_code:
+          type: string
+          maxLength: 30
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+        major:
+          type: string
+          maxLength: 150
+          nullable: true
+        cohort_year:
+          type: integer
+          minimum: 1990
+          maximum: 2100
+          nullable: true
+        bio:
+          type: string
+          maxLength: 2000
+          nullable: true
+        avatar_url:
+          type: string
+          format: uri
+          nullable: true
+
+    CreateMemberReviewRequest:
+      type: object
+      required: [revieweeId, score]
+      properties:
+        revieweeId:
+          type: string
+          format: uuid
+        score:
+          type: integer
+          minimum: 1
+          maximum: 5
+        criteriaDetail:
+          type: object
+          additionalProperties:
+            type: integer
+        comment:
+          type: string
+          maxLength: 1000
+          nullable: true
+
+    ContributionSummaryDto:
+      type: object
+      properties:
+        groupId:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        validMessagesCnt:
+          type: integer
+        filesUploadedCnt:
+          type: integer
+        scheduleUpdatesCnt:
+          type: integer
+        systemScore:
+          type: number
+          format: float
+        peerScore:
+          type: number
+          format: float
+        finalScore:
+          type: number
+          format: float
+        contributionLabel:
+          type: string
+          example: Tích cực
+
+    CreateReportRequest:
+      type: object
+      required: [targetType, targetId, reason]
+      properties:
+        targetType:
+          $ref: '#/components/schemas/ReportTargetType'
+        targetId:
+          type: string
+          format: uuid
+        reason:
+          type: string
+          maxLength: 150
+        description:
+          type: string
+          maxLength: 2000
+          nullable: true
+
+    AvailabilitySlotInput:
+      type: object
+      required: [dayOfWeek, startTime, endTime]
+      properties:
+        dayOfWeek:
+          type: integer
+          minimum: 0
+          maximum: 6
+        startTime:
+          type: string
+          example: "19:00"
+        endTime:
+          type: string
+          example: "21:00"
+
+    ReasonRequiredRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 1000

@@ -1,353 +1,236 @@
-import {
-  AlertCircle,
-  CheckCircle2,
-  Eye,
-  EyeOff,
-  Info,
-  Loader2,
-  Lock,
-  LogIn,
-  LogOut,
-  Mail,
-  UserCheck,
-} from 'lucide-react'
+import { ArrowRight } from 'lucide-react'
 import { useState } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { AuthAlert, AuthBadge, AuthField, AuthHeader, ThemeSegment } from '../components/AuthUi'
+import { AUTH_LINK, AUTH_PRIMARY_BUTTON } from '../components/authStyles'
 import {
   ApiError,
   clearAuthSession,
   getAuthSession,
   loginUser,
+  resendOtp,
   saveAuthSession,
+  savePendingOtpEmail,
 } from '../services/authApi'
 
+// [T-04] Màn Đăng nhập theo Figma A01, trạng thái tài khoản A09 (chưa xác thực) và A10 (bị khóa)
+
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-const STUDENT_ID_REGEX = /^[A-Za-z0-9]{5,20}$/
 
-function validateLoginForm(values) {
+function validate({ email, password }) {
   const errors = {}
-  const identifier = values.identifier.trim()
-
-  if (!identifier) {
-    errors.identifier = 'Vui lòng nhập email trường hoặc MSSV.'
-  } else if (identifier.includes('@')) {
-    if (!EMAIL_REGEX.test(identifier)) {
-      errors.identifier = 'Định dạng email không hợp lệ.'
-    }
-  } else if (!STUDENT_ID_REGEX.test(identifier)) {
-    errors.identifier = 'MSSV chỉ gồm chữ hoặc số (từ 5 đến 20 ký tự).'
-  }
-
-  if (!values.password) {
-    errors.password = 'Vui lòng nhập mật khẩu.'
-  } else if (values.password.length < 8) {
-    errors.password = 'Mật khẩu phải có ít nhất 8 ký tự.'
-  }
-
+  const normalized = email.trim()
+  if (!normalized) errors.email = 'Vui lòng nhập email trường.'
+  else if (!EMAIL_REGEX.test(normalized)) errors.email = 'Email không đúng định dạng.'
+  if (!password) errors.password = 'Vui lòng nhập mật khẩu.'
   return errors
+}
+
+function PendingVerificationView({ email, onBack }) {
+  const navigate = useNavigate()
+  const [isSending, setIsSending] = useState(false)
+  const [errorMessage, setErrorMessage] = useState('')
+
+  async function handleContinue() {
+    setIsSending(true)
+    setErrorMessage('')
+    savePendingOtpEmail(email)
+    try {
+      const response = await resendOtp({ email })
+      navigate('/verify-otp', { state: { email, message: response?.message } })
+    } catch (error) {
+      // Mã cũ có thể vẫn còn hiệu lực (đang trong thời gian chờ gửi lại) → vẫn cho sang màn nhập mã
+      if (error instanceof ApiError && error.errorCode === 'OTP_RESEND_COOLDOWN') {
+        navigate('/verify-otp', { state: { email } })
+        return
+      }
+      if (error instanceof ApiError && error.errorCode === 'OTP_RESEND_LIMIT_REACHED') {
+        navigate('/verify-otp', { state: { email, resendLimited: true } })
+        return
+      }
+      setErrorMessage(error?.message || 'Không thể gửi mã xác thực. Vui lòng thử lại.')
+      setIsSending(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-6">
+      <AuthHeader eyebrow="Trạng thái tài khoản" title="Email chưa được xác thực" />
+      <div>
+        <AuthBadge tone="warning">Chờ xác thực</AuthBadge>
+      </div>
+      <p className="text-sm leading-6 text-ulc-secondary dark:text-ulc-dark-secondary">
+        Xác thực email trường để hoàn tất đăng ký và đăng nhập.
+      </p>
+      {errorMessage && <AuthAlert title="Không thể tiếp tục">{errorMessage}</AuthAlert>}
+      <button type="button" className={AUTH_PRIMARY_BUTTON} onClick={handleContinue} disabled={isSending}>
+        {isSending ? 'Đang gửi mã...' : 'Tiếp tục xác thực'}
+      </button>
+      <div>
+        <button type="button" className={AUTH_LINK} onClick={onBack}>
+          Về đăng nhập
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function LockedAccountView({ onBack }) {
+  return (
+    <div className="flex flex-col gap-6">
+      <AuthHeader eyebrow="Trạng thái tài khoản" title="Tài khoản bị khóa tạm thời" />
+      <div>
+        <AuthBadge tone="danger">Tạm khóa</AuthBadge>
+      </div>
+      <p className="text-sm leading-6 text-ulc-secondary dark:text-ulc-dark-secondary">
+        Tài khoản hiện không thể đăng nhập. Liên hệ quản trị viên nếu bạn cần hỗ trợ.
+      </p>
+      <button type="button" className={AUTH_PRIMARY_BUTTON} onClick={onBack}>
+        Về đăng nhập
+      </button>
+    </div>
+  )
+}
+
+function SignedInView({ session, onLogout }) {
+  return (
+    <div className="flex flex-col gap-6">
+      <AuthHeader
+        eyebrow="Tài khoản sinh viên"
+        title="Bạn đã đăng nhập"
+        description={`Đang đăng nhập với ${session.user?.email || session.user?.fullName || 'tài khoản của bạn'}.`}
+      />
+      <Link to="/rooms" className={AUTH_PRIMARY_BUTTON}>
+        Vào khám phá phòng
+      </Link>
+      <div>
+        <button type="button" className={AUTH_LINK} onClick={onLogout}>
+          Đăng xuất
+        </button>
+      </div>
+    </div>
+  )
 }
 
 export default function LoginPage() {
   const location = useLocation()
-  const verifiedMessage = location.state?.verifiedMessage || ''
-  const prefilledEmail = location.state?.email || ''
-
-  const [session, setSession] = useState(() => getAuthSession())
-  const [formValues, setFormValues] = useState({
-    identifier: prefilledEmail,
-    password: '',
-  })
+  const navigate = useNavigate()
+  const [session, setSession] = useState(getAuthSession)
+  const [values, setValues] = useState({ email: location.state?.email || '', password: '' })
   const [fieldErrors, setFieldErrors] = useState({})
-  const [apiError, setApiError] = useState('')
-  const [loginNotice, setLoginNotice] = useState('')
-  const [showPassword, setShowPassword] = useState(false)
+  const [formError, setFormError] = useState('')
+  const [notice, setNotice] = useState(location.state?.verifiedMessage || '')
+  const [accountState, setAccountState] = useState(null) // null | 'pending' | 'locked'
   const [isSubmitting, setIsSubmitting] = useState(false)
 
-  const handleChange = (event) => {
+  function handleChange(event) {
     const { name, value } = event.target
-    setFormValues((prev) => ({ ...prev, [name]: value }))
-    setFieldErrors((prev) => {
-      if (!prev[name]) return prev
-      const next = { ...prev }
-      delete next[name]
-      return next
-    })
-    if (apiError) setApiError('')
+    setValues((current) => ({ ...current, [name]: value }))
+    setFieldErrors((current) => ({ ...current, [name]: undefined }))
+    setFormError('')
   }
 
-  const handleSubmit = async (event) => {
+  async function handleSubmit(event) {
     event.preventDefault()
-    setApiError('')
-    setLoginNotice('')
-
-    const errors = validateLoginForm(formValues)
+    const errors = validate(values)
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors)
       return
     }
-
     setIsSubmitting(true)
+    setFormError('')
+    setNotice('')
     try {
-      const rawIdentifier = formValues.identifier.trim()
-      const response = await loginUser({
-        identifier: rawIdentifier.includes('@')
-          ? rawIdentifier.toLowerCase()
-          : rawIdentifier,
-        password: formValues.password,
-      })
-
-      const nextSession = {
-        accessToken: response?.data?.accessToken,
-        user: response?.data?.user,
-      }
-      saveAuthSession(nextSession)
-      setSession(nextSession)
-      setLoginNotice(response?.message || 'Đăng nhập thành công.')
-      setFormValues((prev) => ({ ...prev, password: '' }))
+      const result = await loginUser({ email: values.email, password: values.password })
+      saveAuthSession({ accessToken: result.accessToken, user: result.user })
+      navigate('/rooms', { replace: true })
     } catch (error) {
-      if (error instanceof ApiError) {
-        setApiError(error.message)
-      } else {
-        setApiError('Đăng nhập thất bại. Vui lòng thử lại.')
-      }
-    } finally {
+      const code = error instanceof ApiError ? error.errorCode : ''
+      if (code === 'ACCOUNT_NOT_VERIFIED') setAccountState('pending')
+      else if (code === 'ACCOUNT_LOCKED' || code === 'ACCOUNT_INACTIVE') setAccountState('locked')
+      else setFormError(error?.message || 'Đăng nhập thất bại. Vui lòng thử lại.')
       setIsSubmitting(false)
     }
   }
 
-  const handleLogout = () => {
-    clearAuthSession()
-    setSession(null)
-    setLoginNotice('')
+  function backToForm() {
+    setAccountState(null)
+    setValues((current) => ({ ...current, password: '' }))
   }
 
-  if (session?.user) {
+  if (accountState === 'pending') {
+    return <PendingVerificationView email={values.email.trim().toLowerCase()} onBack={backToForm} />
+  }
+  if (accountState === 'locked') {
+    return <LockedAccountView onBack={backToForm} />
+  }
+  if (session?.accessToken) {
     return (
-      <section className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-6 flex items-center gap-3.5">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400">
-            <UserCheck className="h-6 w-6" />
-          </div>
-          <div>
-            <h1 className="text-xl font-semibold text-slate-900 dark:text-white">
-              Bạn đã đăng nhập
-            </h1>
-            <p className="text-sm text-slate-500 dark:text-slate-400">
-              Phiên đăng nhập đã được lưu trong localStorage
-            </p>
-          </div>
-        </div>
-
-        {loginNotice && (
-          <div
-            role="status"
-            className="mb-5 flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300"
-          >
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{loginNotice}</span>
-          </div>
-        )}
-
-        <dl className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm dark:border-slate-800 dark:bg-slate-800/50">
-          <div className="flex justify-between gap-4">
-            <dt className="text-slate-500 dark:text-slate-400">Họ và tên</dt>
-            <dd className="font-medium text-slate-900 dark:text-white">
-              {session.user.fullName}
-            </dd>
-          </div>
-          <div className="flex justify-between gap-4">
-            <dt className="text-slate-500 dark:text-slate-400">Email</dt>
-            <dd className="truncate font-medium text-slate-900 dark:text-white">
-              {session.user.email}
-            </dd>
-          </div>
-          <div className="flex justify-between gap-4">
-            <dt className="text-slate-500 dark:text-slate-400">MSSV</dt>
-            <dd className="font-medium text-slate-900 dark:text-white">
-              {session.user.studentId}
-            </dd>
-          </div>
-          <div className="flex justify-between gap-4">
-            <dt className="text-slate-500 dark:text-slate-400">Khoa</dt>
-            <dd className="font-medium text-slate-900 dark:text-white">
-              {session.user.faculty}
-            </dd>
-          </div>
-          <div className="flex justify-between gap-4 border-t border-slate-200 pt-3 dark:border-slate-700">
-            <dt className="text-slate-500 dark:text-slate-400">Token</dt>
-            <dd className="max-w-[200px] truncate font-mono text-xs text-slate-700 dark:text-slate-300">
-              {session.accessToken}
-            </dd>
-          </div>
-        </dl>
-
-        <button
-          type="button"
-          onClick={handleLogout}
-          className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-        >
-          <LogOut className="h-4 w-4" />
-          <span>Đăng xuất</span>
-        </button>
-      </section>
+      <SignedInView
+        session={session}
+        onLogout={() => {
+          clearAuthSession()
+          setSession(null)
+        }}
+      />
     )
   }
 
-  const inputBaseClass =
-    'w-full rounded-xl border bg-white py-2.5 pl-10 pr-3.5 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:outline-none focus:ring-2 dark:bg-slate-800/80 dark:text-slate-100 dark:placeholder:text-slate-500'
-
-  const getInputClass = (fieldName, extraPaddingRight = '') =>
-    [
-      inputBaseClass,
-      extraPaddingRight,
-      fieldErrors[fieldName]
-        ? 'border-red-400 focus:border-red-500 focus:ring-red-500/20 dark:border-red-500/80'
-        : 'border-slate-300 focus:border-indigo-500 focus:ring-indigo-500/20 dark:border-slate-700 dark:focus:border-indigo-400',
-    ].join(' ')
-
   return (
-    <section className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-      <div className="mb-6 flex items-center gap-3.5">
-        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-400">
-          <LogIn className="h-6 w-6" />
-        </div>
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">
-            Đăng nhập
-          </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Truy cập cộng đồng học tập StudyConnect
-          </p>
-        </div>
-      </div>
+    <form noValidate onSubmit={handleSubmit} className="mx-auto flex max-w-[400px] flex-col">
+      <AuthHeader eyebrow="Tài khoản sinh viên" title="Đăng nhập" description="Dùng tài khoản đã xác thực bằng email trường." />
 
-      {verifiedMessage && (
-        <div
-          role="status"
-          className="mb-5 flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300"
-        >
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{verifiedMessage} Bạn có thể đăng nhập ngay bây giờ.</span>
+      {notice && (
+        <div className="mt-6">
+          <AuthAlert tone="success">{notice}</AuthAlert>
         </div>
       )}
 
-      <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/80 p-3 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300">
-        <Info className="mt-0.5 h-4 w-4 shrink-0" />
-        <span>
-          Backend chưa có endpoint <code>POST /api/auth/login</code> — form hiện dùng hàm{' '}
-          <strong>mockLoginUser</strong> và lưu phiên đăng nhập vào <code>localStorage</code>.
-        </span>
+      <div className="mt-5 flex flex-col gap-[18px]">
+        <AuthField
+          id="login-email"
+          name="email"
+          type="email"
+          label="Email trường"
+          autoComplete="email"
+          placeholder="Nhập email trường"
+          value={values.email}
+          onChange={handleChange}
+          error={fieldErrors.email}
+        />
+        <AuthField
+          id="login-password"
+          name="password"
+          type="password"
+          label="Mật khẩu"
+          autoComplete="current-password"
+          placeholder="Nhập mật khẩu"
+          value={values.password}
+          onChange={handleChange}
+          error={fieldErrors.password}
+        />
       </div>
 
-      {apiError && (
-        <div
-          role="alert"
-          className="mb-5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
-        >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{apiError}</span>
+      {formError && (
+        <div className="mt-[18px]">
+          <AuthAlert title="Không thể đăng nhập">{formError}</AuthAlert>
         </div>
       )}
 
-      <form onSubmit={handleSubmit} noValidate className="space-y-4">
-        <div>
-          <label
-            htmlFor="identifier"
-            className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-200"
-          >
-            Email trường hoặc MSSV <span className="text-red-500">*</span>
-          </label>
-          <div className="relative">
-            <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              id="identifier"
-              name="identifier"
-              type="text"
-              autoComplete="username"
-              placeholder="22120001@student.hcmus.edu.vn hoặc 22120001"
-              value={formValues.identifier}
-              onChange={handleChange}
-              disabled={isSubmitting}
-              className={getInputClass('identifier')}
-            />
-          </div>
-          {fieldErrors.identifier && (
-            <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-              {fieldErrors.identifier}
-            </p>
-          )}
-        </div>
+      <button type="submit" className={`${AUTH_PRIMARY_BUTTON} mt-5`} disabled={isSubmitting}>
+        {isSubmitting ? 'Đang đăng nhập...' : 'Đăng nhập'}
+      </button>
 
-        <div>
-          <label
-            htmlFor="login-password"
-            className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-200"
-          >
-            Mật khẩu <span className="text-red-500">*</span>
-          </label>
-          <div className="relative">
-            <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              id="login-password"
-              name="password"
-              type={showPassword ? 'text' : 'password'}
-              autoComplete="current-password"
-              placeholder="Nhập mật khẩu của bạn"
-              value={formValues.password}
-              onChange={handleChange}
-              disabled={isSubmitting}
-              className={getInputClass('password', 'pr-11')}
-            />
-            <button
-              type="button"
-              onClick={() => setShowPassword((prev) => !prev)}
-              aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-              className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:text-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:hover:text-slate-200"
-            >
-              {showPassword ? (
-                <EyeOff className="h-4 w-4" />
-              ) : (
-                <Eye className="h-4 w-4" />
-              )}
-            </button>
-          </div>
-          {fieldErrors.password && (
-            <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-              {fieldErrors.password}
-            </p>
-          )}
-        </div>
-
-        <button
-          type="submit"
-          disabled={isSubmitting}
-          className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-indigo-500 dark:hover:bg-indigo-400 dark:focus:ring-offset-slate-900"
-        >
-          {isSubmitting ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>Đang đăng nhập...</span>
-            </>
-          ) : (
-            <span>Đăng nhập</span>
-          )}
-        </button>
-      </form>
-
-      <div className="mt-6 flex items-center justify-between border-t border-slate-100 pt-5 text-sm dark:border-slate-800">
-        <Link
-          to="/register"
-          className="font-medium text-indigo-600 hover:text-indigo-500 dark:text-indigo-400 dark:hover:text-indigo-300"
-        >
-          Chưa có tài khoản? Đăng ký
+      <p className="mt-5 text-sm text-ulc-secondary dark:text-ulc-dark-secondary">
+        Chưa có tài khoản?{' '}
+        <Link to="/register" className={AUTH_LINK}>
+          Đăng ký bằng email trường <ArrowRight className="h-4 w-4" aria-hidden="true" />
         </Link>
-        <Link
-          to="/verify-otp"
-          className="text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
-        >
-          Xác thực OTP
-        </Link>
+      </p>
+
+      <div className="mt-5">
+        <ThemeSegment />
       </div>
-    </section>
+    </form>
   )
 }

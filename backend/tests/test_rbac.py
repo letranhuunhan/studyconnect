@@ -279,3 +279,18 @@ def test_require_department_scope_blocks_hpp_query_conflict(
     r_ws = main_client.get("/api/admin/study-groups", headers={"Authorization": f"Bearer {token}"})
     assert r_ws.status_code == 401
     assert r_ws.json()["errorCode"] == "INVALID_TOKEN"
+
+
+def test_rbac_falls_back_to_jwt_secret_key_when_jwt_secret_is_none(
+    api_env: tuple[TestClient, SeedData],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nếu .env có JWT_SECRET= rỗng (None) thì rbac vẫn dùng JWT_SECRET_KEY."""
+    client, seed = api_env
+    monkeypatch.setattr(settings, "jwt_secret", None)
+    token = make_hs256_jwt(
+        {"sub": seed.school_admin_id, "exp": int(time.time()) + 300},
+        settings.jwt_secret_key,
+    )
+    resp = client.get("/api/admin/study-groups", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200

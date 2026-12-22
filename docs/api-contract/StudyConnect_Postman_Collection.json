@@ -1,0 +1,3036 @@
+{
+  "info": {
+    "_postman_id": "85338351-t110-43eb-8f7a-studyconnect03",
+    "name": "StudyConnect — API Contract 4 Squads (SRS v0.3 - Task T-11)",
+    "description": "Bộ Postman Collection chính thức (Task T-11) đồng bộ Backend (FastAPI) và Frontend (React/Vite) cho 4 Squad phát triển dự án StudyConnect (University Learning Community - SRS v0.3).\n\nHướng dẫn nhanh:\n1. Chạy `POST /api/auth/login` ở thư mục Squad 2 để script tự động gán `{{accessToken}}` và `{{userId}}`.\n2. Mọi API cần xác thực đều kế thừa sẵn Bearer Token từ Collection.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8000",
+      "type": "string"
+    },
+    {
+      "key": "accessToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "userId",
+      "value": "550e8400-e29b-41d4-a716-446655440000",
+      "type": "string"
+    },
+    {
+      "key": "targetUserId",
+      "value": "660e8400-e29b-41d4-a716-446655440099",
+      "type": "string"
+    },
+    {
+      "key": "departmentId",
+      "value": "2c19d7b0-63f4-4c68-9b7a-8b9f7f0f1111",
+      "type": "string"
+    },
+    {
+      "key": "assignmentId",
+      "value": "3d20e8c1-0000-4000-8000-000000000001",
+      "type": "string"
+    },
+    {
+      "key": "groupId",
+      "value": "a1b2c3d4-0000-4000-8000-000000000001",
+      "type": "string"
+    },
+    {
+      "key": "requestId",
+      "value": "770e8400-e29b-41d4-a716-446655440222",
+      "type": "string"
+    },
+    {
+      "key": "fileId",
+      "value": "f1000000-0000-4000-8000-000000000001",
+      "type": "string"
+    },
+    {
+      "key": "downloadReqId",
+      "value": "d1000000-0000-4000-8000-000000000001",
+      "type": "string"
+    },
+    {
+      "key": "messageId",
+      "value": "m1000000-0000-4000-8000-000000000001",
+      "type": "string"
+    },
+    {
+      "key": "notificationId",
+      "value": "b1000000-0000-4000-8000-000000000001",
+      "type": "string"
+    },
+    {
+      "key": "reportId",
+      "value": "e1000000-0000-4000-8000-000000000001",
+      "type": "string"
+    },
+    {
+      "key": "meetingId",
+      "value": "c1000000-0000-4000-8000-000000000001",
+      "type": "string"
+    },
+    {
+      "key": "configKey",
+      "value": "waitlist_hold_hours",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "0. System Health",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health"
+              ]
+            },
+            "description": "Kiểm tra trạng thái hoạt động của máy chủ FastAPI.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "1. Squad 2 — Auth, Tài khoản, Đánh giá 50/50 & Gửi Báo cáo (TV-03 & TV-04)",
+      "description": "Phụ trách: TV-03 Lê Trần Hữu Nhân (BE) & TV-04 Bùi Minh Thiện (FE).",
+      "item": [
+        {
+          "name": "1.1 Auth & Email OTP",
+          "item": [
+            {
+              "name": "Đăng ký Email Trường & Nhận OTP (BR-01, OPEN-10)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/register",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "register"
+                  ]
+                },
+                "description": "Đăng ký tài khoản mới bằng email thuộc whitelist domain trường và tự khai báo MSSV/Khoa.",
+                "auth": {
+                  "type": "noauth"
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"24120001@student.hcmus.edu.vn\",\n  \"full_name\": \"Nguyễn Văn An\",\n  \"password\": \"Password@123\",\n  \"student_code\": \"24120001\",\n  \"department_id\": \"{{departmentId}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Xác thực OTP Kích hoạt Tài khoản (BR-02)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/verify-otp",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "verify-otp"
+                  ]
+                },
+                "description": "Xác thực mã OTP 6 chữ số để chuyển trạng thái tài khoản sang Active.",
+                "auth": {
+                  "type": "noauth"
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"24120001@student.hcmus.edu.vn\",\n  \"otp\": \"123456\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Gửi lại Mã OTP (Cooldown 60s)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/resend-otp",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "resend-otp"
+                  ]
+                },
+                "description": "Thu hồi OTP cũ và phát hành mã mới (tối đa 5 lần/giờ).",
+                "auth": {
+                  "type": "noauth"
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"24120001@student.hcmus.edu.vn\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Đăng nhập & Tự động lưu JWT (FR-AUTH-04)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/login",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "login"
+                  ]
+                },
+                "description": "Đăng nhập tài khoản Active và tự động lưu access_token vào biến {{accessToken}}.",
+                "auth": {
+                  "type": "noauth"
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"24120001@student.hcmus.edu.vn\",\n  \"password\": \"Password@123\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('HTTP 200 & success == true', function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const res = pm.response.json();",
+                      "    pm.expect(res.success).to.eql(true);",
+                      "    const token = res.data && (res.data.access_token || res.data.accessToken);",
+                      "    if (token) {",
+                      "        pm.collectionVariables.set('accessToken', token);",
+                      "    }",
+                      "    const uid = res.data && res.data.user && (res.data.user.id || res.data.user.userId);",
+                      "    if (uid) {",
+                      "        pm.collectionVariables.set('userId', uid);",
+                      "    }",
+                      "});"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Lấy thông tin tài khoản hiện tại (/me)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/me",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "me"
+                  ]
+                },
+                "description": "Xác minh Bearer JWT và trả về thông tin user, role, faculty_id, status."
+              },
+              "response": []
+            },
+            {
+              "name": "Đăng xuất (Stateless JWT)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/logout",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "logout"
+                  ]
+                },
+                "description": "Xác nhận đăng xuất; FE xóa studyconnect_access_token khỏi localStorage."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "1.2 Quản trị Tài khoản & Phân quyền (SchoolAdmin)",
+          "item": [
+            {
+              "name": "Danh sách Người dùng & Quyền hạn",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/users?q=&role=Student&status=Active&page=1&limit=20&department_id=",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "users"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": ""
+                    },
+                    {
+                      "key": "role",
+                      "value": "Student"
+                    },
+                    {
+                      "key": "status",
+                      "value": "Active"
+                    },
+                    {
+                      "key": "page",
+                      "value": "1"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20"
+                    },
+                    {
+                      "key": "department_id",
+                      "value": "",
+                      "disabled": true
+                    }
+                  ]
+                },
+                "description": "Admin trường tra cứu và lọc danh sách người dùng."
+              },
+              "response": []
+            },
+            {
+              "name": "Khóa / Mở khóa Tài khoản (FR-AUTH-06, AuditLog)",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/users/{{targetUserId}}/status",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "users",
+                    "{{targetUserId}}",
+                    "status"
+                  ]
+                },
+                "description": "Khóa tạm thời (Temporarily Suspended), vô hiệu hóa (Disabled) hoặc mở khóa (Active) kèm lý do.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"Temporarily Suspended\",\n  \"reason\": \"Vi phạm nội quy chia sẻ tài liệu sai mục đích học tập.\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Gán Vai trò Admin Khoa / Moderator (FR-ADMIN-01)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/users/{{targetUserId}}/roles",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "users",
+                    "{{targetUserId}}",
+                    "roles"
+                  ]
+                },
+                "description": "Phân công vai trò và phạm vi Khoa cho DepartmentAdmin hoặc Moderator (role chỉ nhận DepartmentAdmin / Moderator; DepartmentAdmin bắt buộc có ít nhất 1 khoa trong department_ids).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"role\": \"DepartmentAdmin\",\n  \"department_ids\": [\"{{departmentId}}\"],\n  \"assigned_category\": null,\n  \"reason\": \"Phân công Admin khoa\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Tạo Tài khoản Admin Khoa / Moderator (FR-ADMIN-01)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/users/staff",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "users",
+                    "staff"
+                  ]
+                },
+                "description": "SchoolAdmin tạo tài khoản quản trị mới và gán phạm vi. Email phải thuộc domain trường.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"admin.khoa@hcmus.edu.vn\",\n  \"full_name\": \"Nguyễn Văn Quản Trị\",\n  \"password\": \"Passw0rd!123\",\n  \"role\": \"DepartmentAdmin\",\n  \"department_ids\": [\"{{departmentId}}\"],\n  \"assigned_category\": null\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Chi tiết Tài khoản (SchoolAdmin)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/users/{{targetUserId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "users",
+                    "{{targetUserId}}"
+                  ]
+                },
+                "description": "Xem chi tiết một tài khoản kèm các bản ghi phân quyền."
+              },
+              "response": []
+            },
+            {
+              "name": "Thu hồi Bản ghi Phân quyền",
+              "request": {
+                "method": "DELETE",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/users/{{targetUserId}}/roles/{{assignmentId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "users",
+                    "{{targetUserId}}",
+                    "roles",
+                    "{{assignmentId}}"
+                  ]
+                },
+                "description": "Xóa bản ghi phân quyền quản trị và ghi nhận AuditLog."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "1.3 Đánh giá Đóng góp 50/50 Ẩn danh & Báo cáo Vi phạm",
+          "item": [
+            {
+              "name": "Xem Điểm Đóng góp Cá nhân 50/50 (OPEN-06, OPEN-07)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/contributions/me",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "contributions",
+                    "me"
+                  ]
+                },
+                "description": "Thành viên xem điểm hệ thống (50%), điểm thành viên (50%), nhãn đóng góp và nhận xét ẩn danh."
+              },
+              "response": []
+            },
+            {
+              "name": "Xem Tổng quan Đóng góp Cả Nhóm (Leader / Admin)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/contributions",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "contributions"
+                  ]
+                },
+                "description": "Trưởng nhóm hoặc Admin xem bảng tổng hợp mức đóng góp của nhóm (ẩn danh người chấm)."
+              },
+              "response": []
+            },
+            {
+              "name": "Gửi Đánh giá Đóng góp Thành viên Cùng Nhóm (1..5 sao)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/reviews",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "reviews"
+                  ]
+                },
+                "description": "Chấm điểm đóng góp thành viên khác trong cùng phòng học (chống tự chấm & ẩn danh reviewer_id).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"revieweeId\": \"{{targetUserId}}\",\n  \"score\": 5,\n  \"criteriaDetail\": {\n    \"participation\": 5,\n    \"sharing\": 4,\n    \"punctuality\": 5\n  },\n  \"comment\": \"Chuẩn bị bài tập nhóm đầy đủ và hỗ trợ giải đáp nhiệt tình.\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Gửi Báo cáo Vi phạm / Khiếu nại (FR-REPORT-01..02)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/reports",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "reports"
+                  ]
+                },
+                "description": "Người dùng gửi báo cáo đối với User, Message, File, Group hoặc Review (tự động gắn tag Khoa).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"targetType\": \"Message\",\n  \"targetId\": \"{{messageId}}\",\n  \"reason\": \"Spam / Quảng cáo ngoài mục đích học tập\",\n  \"description\": \"Gửi liên tiếp đường dẫn quảng cáo thương mại trong khung chat ôn thi.\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Xem Lịch sử Báo cáo Đã Gửi Của Tôi",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/reports/me",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "reports",
+                    "me"
+                  ]
+                },
+                "description": "Theo dõi trạng thái xử lý các báo cáo do chính người dùng hiện tại đã gửi."
+              },
+              "response": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Squad 3 — Phòng học, Tham gia, Waitlist 24h & Tài liệu (TV-05 & TV-06)",
+      "description": "Phụ trách: TV-05 Tạ Hiếu Nghĩa (BE) & TV-06 Võ Minh Trí (FE).",
+      "item": [
+        {
+          "name": "2.1 Tạo, Tìm kiếm & Cấu hình Phòng học",
+          "item": [
+            {
+              "name": "Lấy Danh mục Khoa (/departments)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/departments",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "departments"
+                  ]
+                },
+                "description": "Lấy danh sách Khoa/Bộ môn hiển thị ở dropdown tạo phòng và bộ lọc.",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Tìm kiếm Phòng học Đang Active (BR-07)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups?q=Cấu trúc&privacy=Public&page=1&limit=12",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups"
+                  ],
+                  "query": [
+                    {
+                      "key": "q",
+                      "value": "Cấu trúc"
+                    },
+                    {
+                      "key": "privacy",
+                      "value": "Public"
+                    },
+                    {
+                      "key": "page",
+                      "value": "1"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "12"
+                    }
+                  ]
+                },
+                "description": "Chỉ trả về phòng Active còn chỗ; tự động ẩn phòng Full và Pending Approval.",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Sinh viên Gửi Yêu cầu Tạo Phòng (Pending Approval)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups"
+                  ]
+                },
+                "description": "Tạo phòng mới (kiểm tra < 10 nhóm và bắt buộc purpose_committed = true).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Ôn thi Cấu trúc Dữ liệu & Giải thuật HK1\",\n  \"description\": \"Luyện bài tập Cây, Đồ thị, Quy hoạch động tối Thứ 3 & Thứ 5.\",\n  \"subject_name\": \"Cấu trúc Dữ liệu & Giải thuật\",\n  \"group_type\": \"Ôn thi\",\n  \"department_id\": \"{{departmentId}}\",\n  \"major\": \"Khoa học Máy tính\",\n  \"purpose\": \"Hệ thống hóa kiến thức trọng tâm và giải đề thi cuối kỳ 3 năm gần nhất.\",\n  \"purpose_committed\": true,\n  \"privacy\": \"Private\",\n  \"invite_code\": \"CTDL2026\",\n  \"max_members\": 10,\n  \"waitlist_limit\": 5,\n  \"require_approval\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code === 201) {",
+                      "    const res = pm.response.json();",
+                      "    if (res.data && res.data.groupId) {",
+                      "        pm.collectionVariables.set('groupId', res.data.groupId);",
+                      "    }",
+                      "}"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Danh sách Nhóm Đang Tham gia & Đã Tạo Của Tôi",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/me",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "me"
+                  ]
+                },
+                "description": "Kiểm tra số lượng nhóm đang hoạt động (trên trần 10 nhóm) và trạng thái phòng chờ duyệt."
+              },
+              "response": []
+            },
+            {
+              "name": "Xem Chi tiết Phòng Qua Link Trực tiếp (OPEN-03)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}"
+                  ]
+                },
+                "description": "Cho phép mở cả phòng Active lẫn phòng Full qua link trực tiếp để đăng ký Waitlist."
+              },
+              "response": []
+            },
+            {
+              "name": "Trưởng nhóm Cập nhật Cấu hình Phòng & Bật/Tắt Duyệt",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}"
+                  ]
+                },
+                "description": "Chỉnh sửa mô tả, mục tiêu, bật/tắt chế độ duyệt thành viên (requireApproval) và mã mời.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"description\": \"Cập nhật lịch học cố định 19h30 tối Thứ 3 & Thứ 5.\",\n  \"purpose\": \"Hoàn thành 5 đề thi mẫu Cấu trúc dữ liệu trước kỳ thi.\",\n  \"requireApproval\": false\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "2.2 Xin Tham gia Phòng & Waitlist 5 Người / Giữ chỗ 24h",
+          "item": [
+            {
+              "name": "Gửi Yêu cầu Tham gia Phòng (OPEN-04, BR-03)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/join-requests",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "join-requests"
+                  ]
+                },
+                "description": "Tự động duyệt có điều kiện nếu requireApproval=false; ngược lại tạo yêu cầu Pending.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"inviteCode\": \"CTDL2026\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Tham gia Phòng — endpoint /join (result, joinOutcome, waitlistPosition)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/join",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "join"
+                  ]
+                },
+                "description": "Tương đương /join-requests; luôn trả 201 với data.result = Joined | Pending | Waitlisted.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"inviteCode\": \"CTDL2026\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Danh sách Yêu cầu Chờ Duyệt (Leader / ViceLeader)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/join-requests",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "join-requests"
+                  ]
+                },
+                "description": "Trưởng nhóm hoặc Phó nhóm xem danh sách ứng viên đang chờ duyệt."
+              },
+              "response": []
+            },
+            {
+              "name": "Duyệt Yêu cầu Tham gia Phòng (AC-06, OPEN-11)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/join-requests/{{requestId}}/approve",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "join-requests",
+                    "{{requestId}}",
+                    "approve"
+                  ]
+                },
+                "description": "Chấp thuận thành viên mới trong transaction và reset mốc tương tác 14 ngày."
+              },
+              "response": []
+            },
+            {
+              "name": "Từ chối Yêu cầu Tham gia Phòng",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/join-requests/{{requestId}}/reject",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "join-requests",
+                    "{{requestId}}",
+                    "reject"
+                  ]
+                },
+                "description": "Từ chối yêu cầu xin gia nhập nhóm.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"reason\": \"Nhóm ưu tiên sinh viên đang học cùng học phần HK1.\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Hủy Yêu cầu Tham gia / Rút Khỏi Waitlist Của Tôi",
+              "request": {
+                "method": "DELETE",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/join-requests/me",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "join-requests",
+                    "me"
+                  ]
+                },
+                "description": "Người dùng chủ động rút lại yêu cầu đang chờ."
+              },
+              "response": []
+            },
+            {
+              "name": "Đăng ký Danh sách Chờ Waitlist Khi Phòng Full (OPEN-02)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/waitlist",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "waitlist"
+                  ]
+                },
+                "description": "Xếp hàng FIFO tối đa 5 người/phòng khi mở phòng Full qua link trực tiếp.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"inviteCode\": \"CTDL2026\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Xem Thứ tự Hàng đợi Waitlist Hiện tại",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/waitlist",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "waitlist"
+                  ]
+                },
+                "description": "Xem vị trí chờ và thời hạn giữ chỗ 24h (nếu đang được mời)."
+              },
+              "response": []
+            },
+            {
+              "name": "Xác nhận Nhận Chỗ Trong Thời gian Giữ chỗ 24h (AC-05)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/waitlist/accept",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "waitlist",
+                    "accept"
+                  ]
+                },
+                "description": "Người đứng đầu Waitlist xác nhận vào phòng trước khi hết hạn 24h."
+              },
+              "response": []
+            },
+            {
+              "name": "Từ chối Lời mời Giữ chỗ 24h",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/waitlist/decline",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "waitlist",
+                    "decline"
+                  ]
+                },
+                "description": "Nhường lượt ngay lập tức cho người tiếp theo trong Waitlist."
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "2.3 Tài liệu Học tập (Preview Bảo mật, Duyệt Tải, Xóa 24h)",
+          "item": [
+            {
+              "name": "Danh sách Tài liệu Trong Phòng",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/files",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "files"
+                  ]
+                },
+                "description": "Chỉ thành viên ACTIVE trong phòng mới truy cập được danh sách tài liệu."
+              },
+              "response": []
+            },
+            {
+              "name": "Tải Tài liệu Lên Phòng (Reset 14 ngày - OPEN-11)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/files",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "files"
+                  ]
+                },
+                "description": "Upload tài liệu học tập (PDF, DOCX, PNG, JPG <= 5MB) lưu private storage key.",
+                "body": {
+                  "mode": "formdata",
+                  "formdata": [
+                    {
+                      "key": "file",
+                      "type": "file",
+                      "src": "",
+                      "description": "Chọn tệp PDF/DOCX/PNG cần chia sẻ lên phòng học"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Xem trước Tài liệu Bảo mật (Preview - BR-14)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/files/{{fileId}}/preview",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "files",
+                    "{{fileId}}",
+                    "preview"
+                  ]
+                },
+                "description": "Stream xem trước inline sau khi kiểm tra phiên thành viên ACTIVE."
+              },
+              "response": []
+            },
+            {
+              "name": "Xóa Mềm Tài liệu Trong 24h (Chưa Cấp Tải - OPEN-01)",
+              "request": {
+                "method": "DELETE",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/files/{{fileId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "files",
+                    "{{fileId}}"
+                  ]
+                },
+                "description": "Chủ sở hữu xóa mềm tệp trong vòng 24 giờ đầu nếu chưa duyệt tải cho ai."
+              },
+              "response": []
+            },
+            {
+              "name": "Gửi Yêu cầu Xin Tải Tệp Gốc (FR-FILE-04)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/files/{{fileId}}/download-requests",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "files",
+                    "{{fileId}}",
+                    "download-requests"
+                  ]
+                },
+                "description": "Thành viên gửi yêu cầu tải tệp gốc về máy tới chủ sở hữu tệp."
+              },
+              "response": []
+            },
+            {
+              "name": "Danh sách Yêu cầu Tải Tệp (Chủ sở hữu / Người xin)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/download-requests?scope=owned",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "download-requests"
+                  ],
+                  "query": [
+                    {
+                      "key": "scope",
+                      "value": "owned"
+                    }
+                  ]
+                },
+                "description": "Truy vấn các yêu cầu xin tải đối với tệp mình sở hữu (owned) hoặc mình đã gửi (requested)."
+              },
+              "response": []
+            },
+            {
+              "name": "Chủ Tệp Duyệt / Từ chối / Thu hồi Quyền Tải",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/download-requests/{{downloadReqId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "download-requests",
+                    "{{downloadReqId}}"
+                  ]
+                },
+                "description": "Cập nhật trạng thái Approved, Rejected hoặc Revoked cho yêu cầu tải tệp.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"Approved\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Tải Tệp Gốc Về Máy (Sau Khi Được Approved - AC-08)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/files/{{fileId}}/download",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "files",
+                    "{{fileId}}",
+                    "download"
+                  ]
+                },
+                "description": "Tải tệp gốc (chặn ngay lập tức nếu người dùng đã rời nhóm - OPEN-05)."
+              },
+              "response": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Squad 4 — Hồ sơ, Kế nhiệm Nhóm, Chat 15p, Thông báo & Dashboard (TV-07 & TV-08)",
+      "description": "Phụ trách: TV-07 Đặng Chấn Nguyên (BE) & TV-08 Phạm Nguyễn Hữu Phúc (FE).",
+      "item": [
+        {
+          "name": "3.1 Hồ sơ Cá nhân, Quyền riêng tư & Upload",
+          "item": [
+            {
+              "name": "Upload Ảnh đại diện / Tệp Bảo mật (Cloudinary)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/upload",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "upload"
+                  ]
+                },
+                "description": "Kiểm tra magic bytes và tải ảnh/tệp lên Cloudinary.",
+                "body": {
+                  "mode": "formdata",
+                  "formdata": [
+                    {
+                      "key": "file",
+                      "type": "file",
+                      "src": "",
+                      "description": "Chọn ảnh jpg/png/webp hoặc pdf/docx <= 5MB"
+                    }
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Xem Hồ sơ Cá nhân Hiện tại (/api/users/me)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/users/me",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "users",
+                    "me"
+                  ]
+                },
+                "description": "Đồng bộ trực tiếp với frontend/src/services/profileService.ts."
+              },
+              "response": []
+            },
+            {
+              "name": "Cập nhật Hồ sơ Cá nhân (/api/users/me)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/users/me",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "users",
+                    "me"
+                  ]
+                },
+                "description": "Cập nhật họ tên, MSSV, Khoa, chuyên ngành, khóa học và giới thiệu học tập.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"full_name\": \"Nguyễn Văn An\",\n  \"student_code\": \"24120001\",\n  \"department_id\": \"{{departmentId}}\",\n  \"major\": \"Kỹ thuật Phần mềm\",\n  \"cohort_year\": 2024,\n  \"bio\": \"Yêu thích Thiết kế hệ thống, Thuật toán và Trí tuệ nhân tạo.\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Cập nhật Cài đặt Quyền riêng tư (FR-PROFILE-03)",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/users/me/privacy",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "users",
+                    "me",
+                    "privacy"
+                  ]
+                },
+                "description": "Bật/tắt hiển thị MSSV (show_student_code) và giới thiệu bản thân (show_bio).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"privacy_settings\": {\n    \"show_student_code\": false,\n    \"show_bio\": true\n  }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Xem Hồ sơ Thành viên Khác (Đã lọc Privacy ở Server)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/users/{{targetUserId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "users",
+                    "{{targetUserId}}"
+                  ]
+                },
+                "description": "Server tự động ẩn email và lọc bỏ student_code/bio theo cài đặt riêng tư của chủ hồ sơ."
+              },
+              "response": []
+            },
+            {
+              "name": "[Alias Sprint 1 - TV-07] Xem Hồ sơ Theo UUID (/api/students/profile/{id})",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/students/profile/{{userId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "students",
+                    "profile",
+                    "{{userId}}"
+                  ]
+                },
+                "description": "Endpoint tương thích ngược Sprint 1 trong backend/app/modules/students/controller.py."
+              },
+              "response": []
+            },
+            {
+              "name": "[Alias Sprint 1 - TV-07] Cập nhật Hồ sơ Theo UUID (/api/students/profile/{id})",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/students/profile/{{userId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "students",
+                    "profile",
+                    "{{userId}}"
+                  ]
+                },
+                "description": "Endpoint tương thích ngược Sprint 1 cập nhật hồ sơ sinh viên.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"fullName\": \"Nguyễn Văn An\",\n  \"studentCode\": \"24120001\",\n  \"departmentId\": \"{{departmentId}}\",\n  \"major\": \"Kỹ thuật Phần mềm\",\n  \"cohortYear\": 2024,\n  \"bio\": \"Yêu thích Thiết kế hệ thống, Thuật toán và Trí tuệ nhân tạo.\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "3.2 Quản lý Thành viên & Kế nhiệm Khi Rời Nhóm (BR-10)",
+          "item": [
+            {
+              "name": "Danh sách Thành viên Đang ACTIVE Trong Phòng",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/members",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "members"
+                  ]
+                },
+                "description": "Lấy danh sách thành viên sắp xếp theo Leader -> ViceLeader -> Member."
+              },
+              "response": []
+            },
+            {
+              "name": "Bổ nhiệm / Bãi nhiệm Phó nhóm (FR-MEMBER-01)",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/members/{{targetUserId}}/role",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "members",
+                    "{{targetUserId}}",
+                    "role"
+                  ]
+                },
+                "description": "Trưởng nhóm gán chức vụ ViceLeader hoặc hạ về Member.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"groupRole\": \"ViceLeader\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Chuyển giao Quyền Trưởng nhóm (FR-MEMBER-02)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/transfer-leadership",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "transfer-leadership"
+                  ]
+                },
+                "description": "Chủ động chuyển quyền Leader cho một thành viên đang hoạt động trong phòng.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"newLeaderId\": \"{{targetUserId}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Rời Nhóm & Thực thi Kế nhiệm Tự động (BR-10, OPEN-05)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/leave",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "leave"
+                  ]
+                },
+                "description": "Rời nhóm, thu hồi quyền tức thì, kế nhiệm (successorId -> ViceLeader -> thâm niên) và mời Waitlist 24h.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"successorId\": null\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "3.3 Chat Nhóm (Xóa 15p), Thông báo, Dashboard & AuditLog",
+          "item": [
+            {
+              "name": "Lấy Lịch sử Tin nhắn Chat Phòng (OPEN-05)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/messages?limit=30",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "messages"
+                  ],
+                  "query": [
+                    {
+                      "key": "limit",
+                      "value": "30"
+                    }
+                  ]
+                },
+                "description": "Lấy lịch sử tin nhắn (tin đã xóa mềm trả content = null)."
+              },
+              "response": []
+            },
+            {
+              "name": "Gửi Tin nhắn Chat Nhóm (Reset 14 ngày - OPEN-11)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/messages",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "messages"
+                  ]
+                },
+                "description": "Lưu tin nhắn vào DB, cập nhật last_activity_at và phát sự kiện Socket.IO receive_message.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"content\": \"Tối nay 19h30 cả nhóm bắt đầu chữa đề phần Đồ thị nhé!\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Thu hồi (Xóa mềm) Tin nhắn Trong 15 Phút (OPEN-01)",
+              "request": {
+                "method": "DELETE",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/messages/{{messageId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "messages",
+                    "{{messageId}}"
+                  ]
+                },
+                "description": "Chỉ người gửi được thu hồi trong vòng 15 phút kể từ lúc gửi; giữ bản gốc trong DB phục vụ kiểm duyệt."
+              },
+              "response": []
+            },
+            {
+              "name": "Danh sách Thông báo Hệ thống",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/notifications?is_read=false&page=1&limit=20",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "notifications"
+                  ],
+                  "query": [
+                    {
+                      "key": "is_read",
+                      "value": "false"
+                    },
+                    {
+                      "key": "page",
+                      "value": "1"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20"
+                    }
+                  ]
+                },
+                "description": "Lấy danh sách thông báo kèm số lượng chưa đọc. Lọc bằng is_read (hoặc isRead); bỏ trống để lấy tất cả."
+              },
+              "response": []
+            },
+            {
+              "name": "Đánh dấu Đã Đọc 1 Thông báo",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/notifications/{{notificationId}}/read",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "notifications",
+                    "{{notificationId}}",
+                    "read"
+                  ]
+                },
+                "description": "Cập nhật is_read = true cho thông báo."
+              },
+              "response": []
+            },
+            {
+              "name": "Số lượng Thông báo Chưa Đọc",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/notifications/unread-count",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "notifications",
+                    "unread-count"
+                  ]
+                },
+                "description": "Trả { unreadCount } cho huy hiệu chuông thông báo."
+              },
+              "response": []
+            },
+            {
+              "name": "Đánh dấu Đã Đọc Tất cả Thông báo",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/notifications/read-all",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "notifications",
+                    "read-all"
+                  ]
+                },
+                "description": "Đánh dấu toàn bộ thông báo của tôi là đã đọc."
+              },
+              "response": []
+            },
+            {
+              "name": "Dashboard Thống kê KPI Quản trị (FR-ADMIN-08)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/dashboard/summary",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "dashboard",
+                    "summary"
+                  ]
+                },
+                "description": "Số liệu KPI tổng người dùng, phân bố phòng theo trạng thái/Khoa và xu hướng tương tác."
+              },
+              "response": []
+            },
+            {
+              "name": "Tra cứu Nhật ký Hệ thống AuditLog (FR-ADMIN-09)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/audit-logs?page=1&limit=25",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "audit-logs"
+                  ],
+                  "query": [
+                    {
+                      "key": "page",
+                      "value": "1"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "25"
+                    }
+                  ]
+                },
+                "description": "Lọc và tra cứu nhật ký kiểm toán bất biến theo người thực hiện, hành động và đối tượng."
+              },
+              "response": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. Squad 5 — Duyệt/Khôi phục Phòng, Kiểm duyệt, Lịch rảnh, Video Call & Cron (TV-09 & TV-10)",
+      "description": "Phụ trách: TV-09 Nguyễn Đức Gia Bảo (BE) & TV-10 Phan Phước Lộc (FE / QA Lead).",
+      "item": [
+        {
+          "name": "4.1 Quản trị Phòng Cấp Khoa/Trường & Khôi phục 90 Ngày",
+          "item": [
+            {
+              "name": "Danh sách Phòng Quản trị Theo Trạng thái & Khoa (AC-10)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/study-groups?status=Pending Approval",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "study-groups"
+                  ],
+                  "query": [
+                    {
+                      "key": "status",
+                      "value": "Pending Approval"
+                    }
+                  ]
+                },
+                "description": "Admin trường xem toàn trường; Admin khoa tự động giới hạn trong Khoa được phân công."
+              },
+              "response": []
+            },
+            {
+              "name": "Admin Trường Tạo Phòng Active Trực tiếp (FR-GROUP-05)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/study-groups",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "study-groups"
+                  ]
+                },
+                "description": "SchoolAdmin tạo phòng hoạt động ngay không qua bước Pending Approval.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Phòng Ôn tập Đại số Tuyến tính Cấp Khoa\",\n  \"subject_name\": \"Đại số Tuyến tính\",\n  \"group_type\": \"Ôn thi\",\n  \"department_id\": \"{{departmentId}}\",\n  \"purpose\": \"Phòng học tập bổ trợ chính thức cho sinh viên năm nhất.\",\n  \"purpose_committed\": true,\n  \"privacy\": \"Public\",\n  \"max_members\": 25,\n  \"require_approval\": false\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Phê duyệt Phòng Mới (OPEN-08, AC-04)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/study-groups/{{groupId}}/approve",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "study-groups",
+                    "{{groupId}}",
+                    "approve"
+                  ]
+                },
+                "description": "Chuyển phòng sang Active, gán người tạo làm Leader, ghi AuditLog và gửi Notification.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"note\": \"Mục tiêu học tập rõ ràng, phê duyệt mở phòng.\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Từ chối Phòng Mới (Bắt buộc Lý do - OPEN-08)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/study-groups/{{groupId}}/reject",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "study-groups",
+                    "{{groupId}}",
+                    "reject"
+                  ]
+                },
+                "description": "Từ chối mở phòng (bắt buộc nhập rejection_reason), ghi AuditLog và thông báo lý do cho sinh viên.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"rejection_reason\": \"Tên phòng và mục tiêu chưa nêu rõ học phần cụ thể.\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Tạm Khóa Phòng Học (Locked)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/study-groups/{{groupId}}/lock",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "study-groups",
+                    "{{groupId}}",
+                    "lock"
+                  ]
+                },
+                "description": "Tạm khóa phòng học vi phạm để xác minh kèm lý do vào AuditLog.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"reason\": \"Tạm khóa để xác minh báo cáo chia sẻ tài liệu vi phạm quy chế.\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Mở Khóa Phòng Học",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/study-groups/{{groupId}}/unlock",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "study-groups",
+                    "{{groupId}}",
+                    "unlock"
+                  ]
+                },
+                "description": "Mở khóa đưa phòng trở lại trạng thái hoạt động."
+              },
+              "response": []
+            },
+            {
+              "name": "Giải tán / Lưu trữ Phòng Học (Archived >= 90 ngày)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/study-groups/{{groupId}}/archive",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "study-groups",
+                    "{{groupId}}",
+                    "archive"
+                  ]
+                },
+                "description": "Chuyển phòng sang trạng thái Archived và bảo toàn dữ liệu tối thiểu 90 ngày.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"reason\": \"Giải tán phòng theo kết luận xử lý vi phạm cấp trường.\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Khôi phục Phòng Đã Lưu trữ (Chỉ SchoolAdmin - OPEN-12)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/study-groups/{{groupId}}/restore",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "study-groups",
+                    "{{groupId}}",
+                    "restore"
+                  ]
+                },
+                "description": "Admin trường khôi phục phòng Archived về Active trong thời hạn 90 ngày.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"reason\": \"Khôi phục phòng sau khi chấp thuận giải trình hợp lệ của nhóm.\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Danh sách Tham số Cấu hình Động (system_configs)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/configs",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "configs"
+                  ]
+                },
+                "description": "Xem 9 tham số nghiệp vụ động của hệ thống (SchoolAdmin)."
+              },
+              "response": []
+            },
+            {
+              "name": "Cập nhật Tham số Cấu hình Hệ thống",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/configs/{{configKey}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "configs",
+                    "{{configKey}}"
+                  ]
+                },
+                "description": "Cập nhật giá trị cấu hình trong system_configs và lưu AuditLog.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"configValue\": \"24\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "4.2 Hàng đợi Kiểm duyệt & Chuyển cấp Escalated (OPEN-09)",
+          "item": [
+            {
+              "name": "Hàng đợi Báo cáo Vi phạm Theo Phạm vi & Tag Khoa",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/moderation/reports?status=New&page=1&limit=20",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "moderation",
+                    "reports"
+                  ],
+                  "query": [
+                    {
+                      "key": "status",
+                      "value": "New"
+                    },
+                    {
+                      "key": "page",
+                      "value": "1"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "20"
+                    }
+                  ]
+                },
+                "description": "Moderator / Admin lọc báo cáo theo trạng thái, tag Khoa và loại đối tượng."
+              },
+              "response": []
+            },
+            {
+              "name": "Chi tiết Báo cáo & Bằng chứng Gốc (FR-CHAT-05)",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/moderation/reports/{{reportId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "moderation",
+                    "reports",
+                    "{{reportId}}"
+                  ]
+                },
+                "description": "Xem chi tiết báo cáo bao gồm cả tin nhắn/tài liệu đã xóa mềm và lịch sử moderation_actions."
+              },
+              "response": []
+            },
+            {
+              "name": "Tiếp nhận Xử lý Báo cáo (New -> In Review)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/moderation/reports/{{reportId}}/claim",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "moderation",
+                    "reports",
+                    "{{reportId}}",
+                    "claim"
+                  ]
+                },
+                "description": "Người kiểm duyệt nhận báo cáo về danh sách đang thụ lý của mình."
+              },
+              "response": []
+            },
+            {
+              "name": "Chuyển cấp Báo cáo (Escalated -> Admin Khoa/Trường)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/moderation/reports/{{reportId}}/escalate",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "moderation",
+                    "reports",
+                    "{{reportId}}",
+                    "escalate"
+                  ]
+                },
+                "description": "Chuyển cấp báo cáo vượt thẩm quyền lên DepartmentAdmin hoặc SchoolAdmin (AC-11).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"escalateTo\": \"DepartmentAdmin\",\n  \"note\": \"Vụ việc liên quan tài liệu nội bộ của Khoa CNTT, đề xuất Admin khoa xem xét khóa phòng.\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Kết luận Xử lý Vi phạm (Resolved)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/moderation/reports/{{reportId}}/resolve",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "moderation",
+                    "reports",
+                    "{{reportId}}",
+                    "resolve"
+                  ]
+                },
+                "description": "Đóng báo cáo với kết luận có vi phạm và ẩn nội dung vi phạm nếu cần.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"resolutionNote\": \"Đã ẩn tin nhắn quảng cáo spam và gửi cảnh cáo tài khoản.\",\n  \"hideTargetContent\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Bác bỏ Báo cáo Không Vi phạm (Rejected)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/moderation/reports/{{reportId}}/reject",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "moderation",
+                    "reports",
+                    "{{reportId}}",
+                    "reject"
+                  ]
+                },
+                "description": "Đóng báo cáo khi xác minh không có dấu hiệu vi phạm.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"resolutionNote\": \"Nội dung trao đổi đúng chủ đề môn học, không vi phạm quy chế.\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
+          "name": "4.3 Lịch Rảnh Nhóm, Video Call Demo & Cron QA Triggers",
+          "item": [
+            {
+              "name": "Xem Bảng Lịch Rảnh Tổng hợp & Khung giờ Tối ưu",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/availability",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "availability"
+                  ]
+                },
+                "description": "Lấy danh sách khung giờ rảnh của nhóm và recommendedSlots có nhiều người rảnh chung nhất."
+              },
+              "response": []
+            },
+            {
+              "name": "Cập nhật Lịch Rảnh Của Tôi (Reset 14 ngày - OPEN-11)",
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/availability/me",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "availability",
+                    "me"
+                  ]
+                },
+                "description": "Lưu các khung giờ rảnh trong tuần của cá nhân (0=CN, 1..6=T2..T7).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"slots\": [\n    {\n      \"dayOfWeek\": 2,\n      \"startTime\": \"19:00\",\n      \"endTime\": \"21:00\"\n    },\n    {\n      \"dayOfWeek\": 4,\n      \"startTime\": \"19:00\",\n      \"endTime\": \"21:00\"\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Lấy Phiên Họp Video Call Mô phỏng Đang Mở",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/meetings/active",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "meetings",
+                    "active"
+                  ]
+                },
+                "description": "Kiểm tra phòng hiện có phiên Video Call Demo nào đang In Progress hay không."
+              },
+              "response": []
+            },
+            {
+              "name": "Khởi tạo Phòng Họp Video Call Mô phỏng (AC-12)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/meetings",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "meetings"
+                  ]
+                },
+                "description": "Mở phiên họp mô phỏng giao diện (Camera, Mic, Share Screen, Raise Hand, Timer).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"title\": \"Thảo luận đề cương ôn thi cuối kỳ\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "Kết thúc Phiên Họp Video Call Mô phỏng",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/study-groups/{{groupId}}/meetings/{{meetingId}}/end",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "study-groups",
+                    "{{groupId}}",
+                    "meetings",
+                    "{{meetingId}}",
+                    "end"
+                  ]
+                },
+                "description": "Đóng phiên họp mô phỏng (status -> Ended)."
+              },
+              "response": []
+            },
+            {
+              "name": "[Cron / QA] Quét Hết hạn Giữ chỗ Waitlist 24h (OPEN-02)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/internal/cron/expire-waitlist-invites",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "internal",
+                    "cron",
+                    "expire-waitlist-invites"
+                  ]
+                },
+                "description": "Chỉ SchoolAdmin (Bearer JWT). Chuyển các lời mời quá 24h sang Expired và mời người tiếp theo. Trả { expiredCount, newlyInvitedCount, reopenedGroupsCount, failedGroupCount }, kèm skippedLock: 1 nếu worker khác đang quét."
+              },
+              "response": []
+            },
+            {
+              "name": "[Cron / QA] Quét Cảnh báo 14 Ngày & Lưu trữ 21 Ngày (BR-12)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/internal/cron/check-inactive-groups",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "internal",
+                    "cron",
+                    "check-inactive-groups"
+                  ]
+                },
+                "description": "Cảnh báo phòng 14 ngày không tương tác hợp lệ và tự động chuyển Archived sau +7 ngày."
+              },
+              "response": []
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

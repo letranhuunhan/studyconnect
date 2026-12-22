@@ -150,14 +150,30 @@ def test_verify_otp_wrong_then_exceeds_max_attempts(
     created_emails: list[str],
     capture_otp: list[str],
 ) -> None:
-    """[FR-AUTH-03] Nhập OTP sai trả 400; sai đủ số lần tối đa (5 lần) trả 429."""
+    """[FR-AUTH-03] OTP hiệu lực 2 phút; sai 5 lần trả 429 và khóa xác thực/gửi lại trong 5 phút."""
+    assert settings.otp_ttl_minutes == 2
+    assert settings.otp_lockout_minutes == 5
+
     email = _make_school_email()
     created_emails.append(email)
 
     register_res = client.post("/api/auth/register", json=_register_payload(email))
     assert register_res.status_code == 201
+    real_otp = capture_otp[-1]
 
-    wrong_otp = _pick_wrong_otp(capture_otp[-1])
+    with _get_pool(client.app).connection() as conn:
+        ttl_row = conn.execute(
+            """
+            SELECT EXTRACT(EPOCH FROM (expires_at - created_at))
+            FROM email_otps
+            WHERE user_id = (SELECT user_id FROM users WHERE email = %s)
+            """,
+            (email,),
+        ).fetchone()
+    assert ttl_row is not None
+    assert 115 <= float(ttl_row[0]) <= 125
+
+    wrong_otp = _pick_wrong_otp(real_otp)
 
     for _ in range(settings.otp_max_attempts - 1):
         res = client.post(
@@ -173,6 +189,60 @@ def test_verify_otp_wrong_then_exceeds_max_attempts(
     )
     assert lockout_res.status_code == 429
     assert lockout_res.json()["errorCode"] == "OTP_ATTEMPTS_EXCEEDED"
+
+    # Kiểm tra trong thời gian khóa 5 phút: cả verify-otp và resend-otp đều bị chặn 429 OTP_LOCKED
+    with _get_pool(client.app).connection() as conn:
+        lock_row = conn.execute(
+            """
+            SELECT EXTRACT(EPOCH FROM (otp_locked_until - NOW()))
+            FROM users
+            WHERE email = %s
+            """,
+            (email,),
+        ).fetchone()
+    assert lock_row is not None and lock_row[0] is not None
+    assert 280 <= float(lock_row[0]) <= 305
+
+    blocked_verify = client.post(
+        "/api/auth/verify-otp",
+        json={"email": email, "otp": real_otp},
+    )
+    assert blocked_verify.status_code == 429
+    assert blocked_verify.json()["errorCode"] == "OTP_LOCKED"
+
+    blocked_resend = client.post("/api/auth/resend-otp", json={"email": email})
+    assert blocked_resend.status_code == 429
+    assert blocked_resend.json()["errorCode"] == "OTP_LOCKED"
+
+    # Sau khi hết 5 phút khóa và hết cooldown gửi lại -> xin mã mới và kích hoạt thành công
+    with _get_pool(client.app).connection() as conn:
+        conn.execute(
+            """
+            UPDATE users
+            SET otp_locked_until = NOW() - INTERVAL '5 seconds'
+            WHERE email = %s
+            """,
+            (email,),
+        )
+        conn.execute(
+            """
+            UPDATE email_otps
+            SET created_at = NOW() - (%s * INTERVAL '1 second') - INTERVAL '5 seconds'
+            WHERE user_id = (SELECT user_id FROM users WHERE email = %s)
+            """,
+            (settings.otp_resend_cooldown_seconds, email),
+        )
+
+    resend_after_unlock = client.post("/api/auth/resend-otp", json={"email": email})
+    assert resend_after_unlock.status_code == 200
+    assert len(capture_otp) == 2
+
+    verify_after_unlock = client.post(
+        "/api/auth/verify-otp",
+        json={"email": email, "otp": capture_otp[-1]},
+    )
+    assert verify_after_unlock.status_code == 200
+    assert verify_after_unlock.json()["data"]["status"] == "Active"
 
 
 def test_verify_otp_success_activates_user(
