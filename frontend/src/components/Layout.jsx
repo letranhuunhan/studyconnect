@@ -1,6 +1,7 @@
 import {
   BookOpen,
   ClipboardCheck,
+  Flag,
   HeartHandshake,
   KeyRound,
   LogIn,
@@ -43,6 +44,12 @@ const adminNavItems = [
     icon: UserCog,
     roles: ['SchoolAdmin'],
   },
+  {
+    to: '/moderation/reports',
+    label: 'Hàng đợi kiểm duyệt',
+    icon: Flag,
+    roles: ['Moderator', 'DepartmentAdmin', 'SchoolAdmin'],
+  },
 ]
 
 const ROUTE_BREADCRUMBS = {
@@ -54,6 +61,7 @@ const ROUTE_BREADCRUMBS = {
   '/verify-otp': 'Tài khoản  /  Xác thực OTP',
   '/admin/rooms/approval': 'Quản trị  /  Duyệt phòng',
   '/admin/accounts': 'Quản trị  /  Tài khoản',
+  '/moderation/reports': 'Kiểm duyệt  /  Báo cáo',
 }
 
 export default function Layout() {
