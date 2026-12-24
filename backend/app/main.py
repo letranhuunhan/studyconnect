@@ -20,6 +20,7 @@ from app.modules.contributions.routes import router as contributions_router
 from app.modules.group_members.routes import router as group_members_router
 from app.modules.notifications.controller import router as notifications_router
 from app.modules.reports.routes import moderation_router, reports_router
+from app.modules.schedule.controller import router as schedule_router
 from app.modules.storage.routes import router as storage_router
 from app.modules.students.routes import router as students_router
 from app.modules.study_groups.routes import router as study_groups_router
@@ -119,6 +120,7 @@ fastapi_app.include_router(students_router, prefix="/api/students")
 fastapi_app.include_router(study_groups_router, prefix="/api/study-groups")
 fastapi_app.include_router(group_members_router, prefix="/api/study-groups")
 fastapi_app.include_router(contributions_router, prefix="/api/study-groups")
+fastapi_app.include_router(schedule_router, prefix="/api/study-groups")
 
 
 @fastapi_app.get("/health")
