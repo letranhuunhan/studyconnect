@@ -43,3 +43,25 @@ Xem chi tiết đặc tả & mẫu JSON tại `docs/api-t13.md`:
 - `POST /api/admin/users/staff` — Tạo mới tài khoản `DepartmentAdmin` / `Moderator` ở trạng thái `Active` kèm phạm vi phân công.
 - `PUT /api/admin/users/{user_id}/roles` — Gán hoặc cập nhật phạm vi `DepartmentAdmin` / `Moderator` cho tài khoản đã có.
 - `DELETE /api/admin/users/{user_id}/roles/{assignment_id}` — Thu hồi một phân công vai trò/phạm vi cụ thể.
+
+### Contributions 50/50 & Peer Reviews (T-23)
+- `GET /api/study-groups/{group_id}/contributions/me` — Thành viên đang `Active` xem chỉ số tín hiệu hệ thống, điểm 50/50 (`systemScore`, `peerScore`, `finalScore`, `contributionLabel`) và nhận xét ẩn danh (`anonymousFeedbacks`, không lộ người chấm; thao tác chỉ đọc `SELECT`, hỗ trợ `REVIEW_MIN_COUNT_TO_SHOW_FEEDBACK` — `OPEN-06`, `OPEN-07`).
+- `GET /api/study-groups/{group_id}/contributions` — Bảng tổng quan mức đóng góp cả nhóm (chỉ đọc `SELECT`, chỉ `Leader` của phòng, `DepartmentAdmin` đúng khoa, hoặc `SchoolAdmin`; thành viên thường trả `403 GROUP_ROLE_FORBIDDEN`).
+- `POST /api/study-groups/{group_id}/reviews` — Gửi hoặc cập nhật đánh giá đóng góp (1–5 sao kèm `criteriaDetail` gồm 3 khóa chuẩn `participation`, `sharing`, `punctuality` & `comment`), chống tự chấm (`400 SELF_REVIEW_FORBIDDEN`), kiểm tra độ lệch điểm (`400 INCONSISTENT_REVIEW_SCORE`), giới hạn cooldown 7 ngày (`429 REVIEW_COOLDOWN_ACTIVE`), khóa chấm lại trong 7 ngày sau khi đánh giá bị Kiểm duyệt gỡ do vi phạm (`403 REVIEW_BLOCKED_AFTER_MODERATION`), khóa sửa khi đang bị khiếu nại (`409 REVIEW_UNDER_MODERATION`), giới hạn tốc độ (`REVIEW_MAX_PER_MINUTE=5` -> `429 REVIEW_RATE_LIMIT_EXCEEDED`) và gắn cờ rủi ro trả đũa vào `audit_logs` (`FR-RATE-04`, `FR-RATE-06`).
+- `POST /api/study-groups/{group_id}/contributions/signals` — Endpoint quản trị (`DepartmentAdmin` đúng khoa / `SchoolAdmin`) ghi nhận tín hiệu hệ thống (`valid_message`, `file_uploaded`, `schedule_updated`); đồng thời hệ thống tự đồng bộ từ DB và ghi nhận tự động tin nhắn hợp lệ từ Socket.IO (`FR-RATE-01`, `OPEN-11`). *(Lưu ý cho MVP demo: bộ nhớ cache tin nhắn và bộ đếm chống spam chat nằm trên RAM tiến trình đơn worker; khi `T-27` lưu tin nhắn trực tiếp vào `group_messages` thì chỉ cần ghi bảng `group_messages`, không tăng thêm counter thủ công để tránh đếm trùng.)*
+
+### Reports & Moderation Escalation (T-33)
+- `POST /api/reports` — Người dùng `Active` gửi báo cáo vi phạm (`User`, `Message`, `File`, `Group`, `Review`), tự động gắn `department_id` của đối tượng, chặn trùng báo cáo đang mở (`409 DUPLICATE_OPEN_REPORT`) và giới hạn tốc độ gửi (`REPORT_MAX_PER_MINUTE=5` -> `429 REPORT_RATE_LIMIT_EXCEEDED`).
+- `GET /api/reports/me` — Danh sách báo cáo do người dùng hiện tại đã gửi.
+- `GET /api/moderation/reports` — Hàng đợi kiểm duyệt (`Moderator`, `DepartmentAdmin`, `SchoolAdmin`), tự động lọc theo phạm vi Khoa / `assigned_category` và cấp `Escalated`.
+- `GET /api/moderation/reports/{report_id}` — Chi tiết báo cáo kèm `evidenceSnapshot` (ẩn `storageKey` của tệp và tôn trọng `privacy_settings` đối với `studentCode` của người dùng; giữ nội dung đã soft-delete `FR-CHAT-05` và log điểm gốc `FR-RATE-06`) & lịch sử `actions`; kiểm tra chặt cấp `Escalated` đồng bộ với hàng đợi.
+- `POST /api/moderation/reports/{report_id}/claim` — Tiếp nhận xử lý (`New -> In Review`). *(Người xử lý không phải `SchoolAdmin` bị chặn `403 CONFLICT_OF_INTEREST` nếu là người gửi hoặc chủ thể bị báo cáo; `SchoolAdmin` là cấp xử lý cao nhất nên được miễn trừ để không có báo cáo nào bị bế tắc.)*
+- `POST /api/moderation/reports/{report_id}/escalate` — Chuyển cấp `Escalated` lên `DepartmentAdmin` hoặc `SchoolAdmin` + ghi `audit_logs` & gửi `notifications` (tự động fallback thông báo cho `SchoolAdmin` nếu Khoa chưa có `DepartmentAdmin` đang `Active`).
+- `POST /api/moderation/reports/{report_id}/resolve` — Kết luận vi phạm (`Resolved`), hỗ trợ `hideTargetContent`: soft-delete `Message` (đồng bộ dọn cache RAM Socket.IO) / `File` và gỡ đánh giá `Review` vi phạm (lưu snapshot gốc vào `audit_logs` + tính lại ngay điểm 50/50 cho người bị hại).
+- `POST /api/moderation/reports/{report_id}/reject` — Bác bỏ báo cáo (`Rejected`).
+
+### Demo Accounts Seed (Sprint 3)
+Run from `backend/` (chỉ dùng cho môi trường dev/demo cục bộ; nếu chạy vào DB từ xa phải truyền thêm `--allow-remote-db` và đặt mật khẩu mạnh riêng, xóa hoặc khóa tài khoản demo sau buổi bảo vệ):
+```powershell
+.\.venv\Scripts\python.exe -m scripts.seed_demo_accounts --password "<DemoPassword>"
+```
