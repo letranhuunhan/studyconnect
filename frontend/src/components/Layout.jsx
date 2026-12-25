@@ -55,7 +55,17 @@ const ROUTE_BREADCRUMBS = {
   '/admin/rooms/approval': 'Quản trị  /  Duyệt phòng',
   '/admin/accounts': 'Quản trị  /  Tài khoản',
 }
+// Trang có tham số (:roomId) không khớp khóa cố định ở trên nên nhận diện bằng biểu thức chính quy
+const DYNAMIC_BREADCRUMBS = [
+  { pattern: /^\/rooms\/[^/]+\/schedule$/, label: 'Cộng đồng  /  Lịch rảnh nhóm' },
+  { pattern: /^\/rooms\/[^/]+\/call$/, label: 'Cộng đồng  /  Video call' },
+]
 
+function getBreadcrumb(pathname) {
+  if (ROUTE_BREADCRUMBS[pathname]) return ROUTE_BREADCRUMBS[pathname]
+  const matched = DYNAMIC_BREADCRUMBS.find((item) => item.pattern.test(pathname))
+  return matched?.label ?? 'Cộng đồng  /  Phòng học'
+}
 export default function Layout() {
   const { isDark, setTheme } = useTheme()
   const location = useLocation()
@@ -68,11 +78,8 @@ export default function Layout() {
   const visibleAdminNavItems = adminNavItems.filter((item) =>
     item.roles.includes(session?.user?.role),
   )
-  const breadcrumb =
-    ROUTE_BREADCRUMBS[location.pathname] ||
-    (location.pathname.endsWith('/contributions')
-      ? ROUTE_BREADCRUMBS['/contributions']
-      : 'Cộng đồng  /  Phòng học')
+
+   const breadcrumb = getBreadcrumb(location.pathname)
 
   const isAuthRoute = ['/login', '/register', '/verify-otp'].includes(
     location.pathname,
