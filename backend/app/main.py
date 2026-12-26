@@ -12,6 +12,7 @@ import socketio
 from app.config.db import check_database_connection, create_pool
 from app.config.env import settings
 from app.middlewares.error_handler import register_error_handlers
+from app.modules.admin_analytics.routes import router as admin_analytics_router
 from app.modules.admin_groups.controller import router as admin_groups_router
 from app.modules.admin_users.routes import router as admin_users_router
 from app.modules.auth.routes import router as auth_router
@@ -112,6 +113,7 @@ register_error_handlers(fastapi_app)
 fastapi_app.include_router(auth_router, prefix="/api/auth")
 fastapi_app.include_router(admin_groups_router, prefix="/api/admin/study-groups")
 fastapi_app.include_router(admin_users_router, prefix="/api/admin/users")
+fastapi_app.include_router(admin_analytics_router, prefix="/api/admin")
 fastapi_app.include_router(internal_cron_router, prefix="/api/internal/cron")
 fastapi_app.include_router(notifications_router, prefix="/api/notifications")
 fastapi_app.include_router(reports_router, prefix="/api/reports")
