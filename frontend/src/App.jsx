@@ -6,6 +6,7 @@ import ContributionPage from './pages/ContributionPage'
 import CreateRoomPage from './pages/CreateRoomPage'
 import LoginPage from './pages/LoginPage'
 import RegisterPage from './pages/RegisterPage'
+import RoomDetailPage from './pages/RoomDetailPage'
 import RoomsPage from './pages/RoomsPage'
 import VerifyOtpPage from './pages/VerifyOtpPage'
 import RoomApprovalPage from './pages/admin/RoomApprovalPage'
@@ -25,6 +26,7 @@ export default function App() {
             <Route path="/" element={<Navigate to="/rooms" replace />} />
             <Route path="/rooms" element={<RoomsPage />} />
             <Route path="/rooms/create" element={<CreateRoomPage />} />
+            <Route path="/rooms/:roomId" element={<RoomDetailPage />} />
             <Route path="/rooms/:roomId/contributions" element={<ContributionPage />} />
             <Route path="/contributions" element={<ContributionPage />} />
             <Route path="/admin/rooms/approval" element={<RoomApprovalPage />} />
