@@ -46,6 +46,14 @@ class _AnalyticsMemoryState:
         self.executed_sql: list[str] = []
 
 
+class _FakeTransaction:
+    def __enter__(self) -> "_FakeTransaction":
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        return None
+
+
 class _FakeConnection:
     def __init__(self, state: _AnalyticsMemoryState) -> None:
         self.state = state
@@ -56,49 +64,75 @@ class _FakeConnection:
     def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
         return None
 
+    def transaction(self) -> _FakeTransaction:
+        return _FakeTransaction()
+
     def _audit_log_matches_depts(self, log: dict[str, object], dept_set: set[str]) -> bool:
-        etype = str(log["entity_type"])
+        etype = str(log["entity_type"]).lower()
+        action = str(log["action"])
         eid = log.get("entity_id")
         meta = log.get("metadata") if isinstance(log.get("metadata"), dict) else {}
 
         if etype in ("study_groups", "study_group") and eid in self.state.study_groups:
-            if str(self.state.study_groups[eid].get("department_id")) in dept_set:
+            if str(self.state.study_groups[eid].get("department_id")).lower() in dept_set:
                 return True
         if etype in ("reports", "report"):
-            if any(r["report_id"] == eid and str(r.get("department_id")) in dept_set for r in self.state.reports):
+            if any(
+                r["report_id"] == eid and str(r.get("department_id")).lower() in dept_set
+                for r in self.state.reports
+            ):
                 return True
         if etype in ("group_messages", "group_message"):
             msg = next((m for m in self.state.group_messages if m["message_id"] == eid), None)
-            if msg and str(self.state.study_groups[msg["group_id"]].get("department_id")) in dept_set:
+            if msg and str(self.state.study_groups[msg["group_id"]].get("department_id")).lower() in dept_set:
                 return True
         if etype in ("group_files", "group_file"):
             gf = next((f for f in self.state.group_files if f["file_id"] == eid), None)
-            if gf and str(self.state.study_groups[gf["group_id"]].get("department_id")) in dept_set:
+            if gf and str(self.state.study_groups[gf["group_id"]].get("department_id")).lower() in dept_set:
                 return True
         if etype in ("users", "user") and eid in self.state.student_profiles:
-            if str(self.state.student_profiles[eid]) in dept_set:
+            if str(self.state.student_profiles[eid]).lower() in dept_set:
                 return True
 
-        meta_gid = meta.get("group_id") or meta.get("groupId")
-        if isinstance(meta_gid, str):
-            try:
-                parsed_gid = UUID(meta_gid)
-                if parsed_gid in self.state.study_groups and str(self.state.study_groups[parsed_gid].get("department_id")) in dept_set:
-                    return True
-            except ValueError:
-                pass
+        system_only_entities = {
+            "system_configs",
+            "system_config",
+            "user_role_assignments",
+            "user_role_assignment",
+        }
+        school_only_actions = {
+            "CREATE_STAFF_USER",
+            "UPDATE_USER_ROLE_SCOPE",
+            "REVOKE_USER_ROLE",
+        }
+        if etype in system_only_entities or action in school_only_actions:
+            return False
 
-        meta_did = meta.get("department_id") or meta.get("departmentId")
-        if isinstance(meta_did, str) and meta_did in dept_set:
-            return True
+        for key in ("group_id", "groupId"):
+            raw_gid = meta.get(key)
+            if isinstance(raw_gid, str) and raw_gid.strip():
+                try:
+                    parsed_gid = UUID(raw_gid.strip())
+                    if (
+                        parsed_gid in self.state.study_groups
+                        and str(self.state.study_groups[parsed_gid].get("department_id")).lower() in dept_set
+                    ):
+                        return True
+                except ValueError:
+                    pass
+
+        for key in ("department_id", "departmentId"):
+            raw_did = meta.get(key)
+            if isinstance(raw_did, str) and raw_did.strip().lower() in dept_set:
+                return True
         return False
 
     def _filter_audit_logs(self, sql: str, args: tuple[object, ...]) -> list[dict[str, object]]:
         idx = 0
         logs = list(self.state.audit_logs)
 
-        if "al.entity_type IN ('study_groups', 'study_group')" in sql:
-            dept_set = {str(d) for d in args[idx]}  # type: ignore[union-attr]
+        if "LOWER(al.entity_type) IN ('study_groups', 'study_group')" in sql:
+            dept_set = {str(d).lower() for d in args[idx]}  # type: ignore[union-attr]
             idx += 8
             logs = [item for item in logs if self._audit_log_matches_depts(item, dept_set)]
 
@@ -143,6 +177,9 @@ class _FakeConnection:
         sql = " ".join(query.split())
         self.state.executed_sql.append(sql)
         args = tuple(params) if isinstance(params, (tuple, list)) else ()
+
+        if sql.startswith("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"):
+            return _FakeResult()
 
         if "SELECT 1 FROM departments WHERE department_id = %s::uuid" in sql:
             exists = UUID(str(args[0])) in self.state.departments
@@ -533,6 +570,87 @@ class TestAdminAnalyticsT37(unittest.TestCase):
         res_cross = self.client.get(f"/api/admin/audit-logs?departmentId={self.dept_toan}")
         self.assertEqual(res_cross.status_code, 403)
         self.assertEqual(res_cross.json()["errorCode"], "DEPARTMENT_SCOPE_FORBIDDEN")
+
+    def test_p1_scope_edge_cases_and_p2_bounds_deep_offset_repeatable_read(self) -> None:
+        now = datetime.now(timezone.utc)
+        log_empty_gid_fallback = uuid4()
+        log_mixed_case = uuid4()
+        log_sys_config_leak = uuid4()
+        log_create_staff_leak = uuid4()
+        self.state.audit_logs.extend(
+            [
+                {
+                    "log_id": log_empty_gid_fallback,
+                    "actor_id": self.dept_admin_cntt_id,
+                    "action": "FILE_SOFT_DELETED",
+                    "entity_type": "other_entity",
+                    "entity_id": uuid4(),
+                    "reason": None,
+                    "metadata": {"group_id": "", "groupId": str(self.group_cntt_active)},
+                    "created_at": now,
+                },
+                {
+                    "log_id": log_mixed_case,
+                    "actor_id": self.dept_admin_cntt_id,
+                    "action": "UPDATE_GROUP",
+                    "entity_type": "Study_Groups",
+                    "entity_id": self.group_cntt_active,
+                    "reason": None,
+                    "metadata": {},
+                    "created_at": now,
+                },
+                {
+                    "log_id": log_sys_config_leak,
+                    "actor_id": self.school_admin_id,
+                    "action": "UPDATE_SYSTEM_CONFIG",
+                    "entity_type": "system_configs",
+                    "entity_id": None,
+                    "reason": None,
+                    "metadata": {"department_id": str(self.dept_cntt)},
+                    "created_at": now,
+                },
+                {
+                    "log_id": log_create_staff_leak,
+                    "actor_id": self.school_admin_id,
+                    "action": "CREATE_STAFF_USER",
+                    "entity_type": "users",
+                    "entity_id": self.dept_admin_cntt_id,
+                    "reason": None,
+                    "metadata": {"department_id": str(self.dept_cntt)},
+                    "created_at": now,
+                },
+            ]
+        )
+
+        # P1-1a..d: DepartmentAdmin thấy empty-group_id fallback & Study_Groups, KHÔNG thấy system_configs / CREATE_STAFF_USER
+        self.state.executed_sql.clear()
+        self._set_actor(
+            self.dept_admin_cntt_id,
+            (RoleAssignment(role="DepartmentAdmin", department_id=str(self.dept_cntt)),),
+        )
+        res = self.client.get("/api/admin/audit-logs?limit=50")
+        self.assertEqual(res.status_code, 200)
+        ids = {item["logId"] for item in res.json()["data"]["items"]}
+        self.assertIn(str(log_empty_gid_fallback), ids)
+        self.assertIn(str(log_mixed_case), ids)
+        self.assertNotIn(str(log_sys_config_leak), ids)
+        self.assertNotIn(str(log_create_staff_leak), ids)
+        # P2-3: dùng REPEATABLE READ, READ ONLY
+        self.assertTrue(
+            any("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY" in q for q in self.state.executed_sql)
+        )
+
+        # P2-2: offset >= total bỏ qua câu SELECT thứ 2
+        self.state.executed_sql.clear()
+        res_deep = self.client.get("/api/admin/audit-logs?page=99&limit=25")
+        self.assertEqual(res_deep.status_code, 200)
+        self.assertEqual(res_deep.json()["data"]["items"], [])
+        self.assertFalse(any("FROM audit_logs al LEFT JOIN users u" in q for q in self.state.executed_sql))
+
+        # P2-2 & P2-4c: trần page > 5000, action > 100 ký tự, ngày compact 8 ký tự YYYYMMDD -> 400
+        self.assertEqual(self.client.get("/api/admin/audit-logs?page=5001").status_code, 400)
+        self.assertEqual(self.client.get(f"/api/admin/audit-logs?action={'A' * 101}").status_code, 400)
+        self.assertEqual(self.client.get("/api/admin/audit-logs?from=20261226").status_code, 400)
 
 
 if __name__ == "__main__":

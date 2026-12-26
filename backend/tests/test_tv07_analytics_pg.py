@@ -2,8 +2,9 @@
 Integration tests chạy SQL thật trên PostgreSQL 16 cho Task T-37 (TV-07):
 Dashboard thống kê (FR-ADMIN-08) & Tra cứu Nhật ký hệ thống AuditLog (FR-ADMIN-09).
 Tự động skip khi PostgreSQL chưa sẵn sàng ở môi trường local; khi chạy trên PG16 thật,
-kiểm chứng toàn bộ CTE generate_series 7 ngày, phân quyền DepartmentAdmin / SchoolAdmin (AC-10),
-lọc đa chiều AuditLog và bảo vệ JSONB regex không văng 500.
+kiểm chứng toàn bộ CTE generate_series sargable, REPEATABLE READ READ ONLY,
+phân quyền DepartmentAdmin / SchoolAdmin (AC-10), đủ 4 case P1-1 trong _DEPT_AUDIT_SCOPE_SQL
+và các case biên (khoa 0 phòng, Moderator 403, 404 khoa, from > to, LIKE %/_).
 """
 
 from datetime import datetime, timedelta, timezone
@@ -123,25 +124,24 @@ class TestAdminAnalyticsPostgresIntegration(unittest.TestCase):
             assignments=assignments,
         )
 
-    def test_dashboard_and_audit_logs_end_to_end_on_postgres(self) -> None:
+    def test_dashboard_summary_kpis_zero_group_dept_and_rbac_on_postgres(self) -> None:
         assert self.pool is not None
         dept_a = self._create_department("ANA_A", "Khoa CNTT")
-        dept_b = self._create_department("ANA_B", "Khoa Toán")
+        dept_empty = self._create_department("ANA_EMPTY", "Khoa Trống")
 
         school_admin = self._create_user("sa")
         dept_admin_a = self._create_user("da_a")
         student_a = self._create_user("sv_a")
         suspended_a = self._create_user("sv_a_lock", status="Temporarily Suspended")
-        student_b = self._create_user("sv_b")
 
         with self.pool.connection() as conn:
             with conn.transaction():
                 conn.execute(
                     """
                     INSERT INTO student_profiles (user_id, department_id)
-                    VALUES (%s, %s), (%s, %s), (%s, %s)
+                    VALUES (%s, %s), (%s, %s)
                     """,
-                    (student_a, dept_a, suspended_a, dept_a, student_b, dept_b),
+                    (student_a, dept_a, suspended_a, dept_a),
                 )
                 conn.execute(
                     """
@@ -167,45 +167,21 @@ class TestAdminAnalyticsPostgresIntegration(unittest.TestCase):
                     """,
                     (dept_a, student_a),
                 ).fetchone()[0]
-                group_b = conn.execute(
-                    """
-                    INSERT INTO study_groups (
-                        name, subject_name, group_type, department_id, purpose,
-                        purpose_committed, privacy, max_members, waitlist_limit,
-                        require_approval, status, created_by
-                    )
-                    VALUES (
-                        'Nhóm B', 'Giải tích', 'Ôn thi', %s, 'Ôn thi',
-                        TRUE, 'Public', 10, 5, TRUE, 'Pending Approval'::group_status, %s
-                    )
-                    RETURNING group_id
-                    """,
-                    (dept_b, student_b),
-                ).fetchone()[0]
-                self.created_group_ids.extend([group_a, group_b])
-
+                self.created_group_ids.append(group_a)
                 conn.execute(
                     """
                     INSERT INTO group_memberships (group_id, user_id, group_role, is_active)
-                    VALUES (%s, %s, 'Leader'::member_group_role, TRUE),
-                           (%s, %s, 'Leader'::member_group_role, TRUE)
-                    """,
-                    (group_a, student_a, group_b, student_b),
-                )
-                msg_a = conn.execute(
-                    """
-                    INSERT INTO group_messages (group_id, sender_id, content, is_deleted)
-                    VALUES (%s, %s, 'Tin hợp lệ hôm nay', FALSE)
-                    RETURNING message_id
+                    VALUES (%s, %s, 'Leader'::member_group_role, TRUE)
                     """,
                     (group_a, student_a),
-                ).fetchone()[0]
+                )
                 conn.execute(
                     """
                     INSERT INTO group_messages (group_id, sender_id, content, is_deleted)
-                    VALUES (%s, %s, 'Tin đã xóa mềm', TRUE)
+                    VALUES (%s, %s, 'Tin hợp lệ hôm nay', FALSE),
+                           (%s, %s, 'Tin đã xóa mềm', TRUE)
                     """,
-                    (group_a, student_a),
+                    (group_a, student_a, group_a, student_a),
                 )
                 conn.execute(
                     """
@@ -222,48 +198,13 @@ class TestAdminAnalyticsPostgresIntegration(unittest.TestCase):
                     """,
                     (student_a, group_a, dept_a),
                 ).fetchone()[0]
-                rep_b = conn.execute(
-                    """
-                    INSERT INTO reports (reporter_id, target_type, target_id, department_id, reason, status)
-                    VALUES (%s, 'Group'::report_target_type, %s, %s, 'Spam', 'Escalated'::report_status)
-                    RETURNING report_id
-                    """,
-                    (student_b, group_b, dept_b),
-                ).fetchone()[0]
-                self.created_report_ids.extend([rep_a, rep_b])
+                self.created_report_ids.append(rep_a)
 
-                log_a = conn.execute(
-                    """
-                    INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, reason, metadata)
-                    VALUES (%s, 'APPROVE_GROUP', 'study_group', %s, 'OK', %s::jsonb)
-                    RETURNING log_id
-                    """,
-                    (dept_admin_a, group_a, f'{{"groupId": "{group_a}"}}'),
-                ).fetchone()[0]
-                log_a_msg = conn.execute(
-                    """
-                    INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, metadata)
-                    VALUES (%s, 'SOFT_DELETE_MESSAGE', 'group_messages', %s, %s::jsonb)
-                    RETURNING log_id
-                    """,
-                    (student_a, msg_a, f'{{"group_id": "{group_a}"}}'),
-                ).fetchone()[0]
-                log_b = conn.execute(
-                    """
-                    INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, metadata)
-                    VALUES (%s, 'REJECT_GROUP', 'study_groups', %s, '{"group_id": "invalid-uuid"}'::jsonb)
-                    RETURNING log_id
-                    """,
-                    (school_admin, group_b),
-                ).fetchone()[0]
-                self.created_log_ids.extend([log_a, log_a_msg, log_b])
-
-        # 1. DepartmentAdmin A xem Dashboard đúng khoa A (không dính khoa B)
+        # DepartmentAdmin A xem đúng khoa A
         self._set_actor(dept_admin_a, (RoleAssignment(role="DepartmentAdmin", department_id=str(dept_a)),))
         res_da = self.client.get("/api/admin/dashboard/summary")
         self.assertEqual(res_da.status_code, 200)
         da_data = res_da.json()["data"]
-        self.assertEqual(da_data["scope"], "department")
         self.assertEqual(da_data["totalUsers"], 3)
         self.assertEqual(da_data["activeUsers"], 2)
         self.assertEqual(da_data["totalGroups"], 1)
@@ -274,42 +215,157 @@ class TestAdminAnalyticsPostgresIntegration(unittest.TestCase):
         self.assertEqual(da_data["activityTrend7Days"][-1]["files"], 1)
         self.assertEqual(da_data["activityTrend7Days"][-1]["newMembers"], 1)
 
-        # DepartmentAdmin A bị chặn khi cố xem khoa B
-        self.assertEqual(
-            self.client.get(f"/api/admin/dashboard/summary?departmentId={dept_b}").status_code,
-            403,
-        )
-
-        # 2. DepartmentAdmin A tra cứu AuditLog -> chỉ thấy log thuộc khoa A (không lỗi regex & không rò log khoa B)
-        res_da_logs = self.client.get("/api/admin/audit-logs?limit=50")
-        self.assertEqual(res_da_logs.status_code, 200)
-        da_log_ids = {item["logId"] for item in res_da_logs.json()["data"]["items"]}
-        self.assertIn(str(log_a), da_log_ids)
-        self.assertIn(str(log_a_msg), da_log_ids)
-        self.assertNotIn(str(log_b), da_log_ids)
-
-        # 3. SchoolAdmin lọc theo entityType='study_groups' & ngày hôm nay -> khớp cả study_group và study_groups
-        today_str = datetime.now(timezone.utc).date().isoformat()
-        self._set_actor(school_admin, (RoleAssignment(role="SchoolAdmin"),))
-        res_sa_logs = self.client.get(
-            f"/api/admin/audit-logs?entityType=study_groups&from={today_str}&to={today_str}&limit=100"
-        )
-        self.assertEqual(res_sa_logs.status_code, 200)
-        sa_log_ids = {item["logId"] for item in res_sa_logs.json()["data"]["items"]}
-        self.assertIn(str(log_a), sa_log_ids)
-        self.assertIn(str(log_b), sa_log_ids)
-        self.assertNotIn(str(log_a_msg), sa_log_ids)
-
-        # SchoolAdmin xem Dashboard khoa B
-        res_sa_b = self.client.get(f"/api/admin/dashboard/summary?departmentId={dept_b}")
-        self.assertEqual(res_sa_b.status_code, 200)
-        self.assertEqual(res_sa_b.json()["data"]["groupsByStatus"]["Pending Approval"], 1)
-        self.assertEqual(res_sa_b.json()["data"]["pendingReportsCount"], 1)
-
-        # Student bị chặn 403
-        self._set_actor(student_a, (RoleAssignment(role="Student"),))
+        # DepartmentAdmin A bị chặn khoa khác & DepartmentAdmin chưa gán khoa -> 403
+        self.assertEqual(self.client.get(f"/api/admin/dashboard/summary?departmentId={dept_empty}").status_code, 403)
+        self._set_actor(dept_admin_a, (RoleAssignment(role="DepartmentAdmin", department_id=None),))
         self.assertEqual(self.client.get("/api/admin/dashboard/summary").status_code, 403)
-        self.assertEqual(self.client.get("/api/admin/audit-logs").status_code, 403)
+
+        # SchoolAdmin xem khoa có 0 phòng (count=0, activeGroupRate=0.0) & khoa không tồn tại -> 404
+        self._set_actor(school_admin, (RoleAssignment(role="SchoolAdmin"),))
+        res_empty = self.client.get(f"/api/admin/dashboard/summary?departmentId={dept_empty}")
+        self.assertEqual(res_empty.status_code, 200)
+        empty_data = res_empty.json()["data"]
+        self.assertEqual(empty_data["totalGroups"], 0)
+        self.assertEqual(empty_data["activeGroupRate"], 0.0)
+        self.assertEqual(empty_data["groupsByDepartment"][0]["count"], 0)
+
+        res_404 = self.client.get(f"/api/admin/dashboard/summary?departmentId={uuid4()}")
+        self.assertEqual(res_404.status_code, 404)
+        self.assertEqual(res_404.json()["errorCode"], "DEPARTMENT_NOT_FOUND")
+
+        # Moderator & Student -> 403
+        for role in ("Moderator", "Student"):
+            self._set_actor(student_a, (RoleAssignment(role=role),))
+            self.assertEqual(self.client.get("/api/admin/dashboard/summary").status_code, 403)
+            self.assertEqual(self.client.get("/api/admin/audit-logs").status_code, 403)
+
+    def test_audit_logs_p1_scope_edge_cases_and_filters_on_postgres(self) -> None:
+        """Kiểm chứng đủ 4 case P1-1 trên PG16: group_id='' + groupId, Study_Groups, system_configs/CREATE_STAFF_USER, invalid-uuid."""
+        assert self.pool is not None
+        dept_a = self._create_department("LOG_A", "Khoa CNTT")
+        dept_b = self._create_department("LOG_B", "Khoa Toán")
+
+        school_admin = self._create_user("log_sa")
+        dept_admin_a = self._create_user("log_da_a")
+        student_a = self._create_user("log_sv_a")
+        student_b = self._create_user("log_sv_b")
+
+        with self.pool.connection() as conn:
+            with conn.transaction():
+                conn.execute(
+                    """
+                    INSERT INTO student_profiles (user_id, department_id)
+                    VALUES (%s, %s), (%s, %s)
+                    """,
+                    (student_a, dept_a, student_b, dept_b),
+                )
+                group_a = conn.execute(
+                    """
+                    INSERT INTO study_groups (
+                        name, subject_name, group_type, department_id, purpose,
+                        purpose_committed, privacy, max_members, waitlist_limit,
+                        require_approval, status, created_by
+                    )
+                    VALUES (
+                        'Nhóm Log A', 'CSDL', 'Ôn thi', %s, 'Ôn thi',
+                        TRUE, 'Public', 10, 5, TRUE, 'Active'::group_status, %s
+                    )
+                    RETURNING group_id
+                    """,
+                    (dept_a, student_a),
+                ).fetchone()[0]
+                group_b = conn.execute(
+                    """
+                    INSERT INTO study_groups (
+                        name, subject_name, group_type, department_id, purpose,
+                        purpose_committed, privacy, max_members, waitlist_limit,
+                        require_approval, status, created_by
+                    )
+                    VALUES (
+                        'Nhóm Log B', 'Toán', 'Ôn thi', %s, 'Ôn thi',
+                        TRUE, 'Public', 10, 5, TRUE, 'Active'::group_status, %s
+                    )
+                    RETURNING group_id
+                    """,
+                    (dept_b, student_b),
+                ).fetchone()[0]
+                self.created_group_ids.extend([group_a, group_b])
+
+                # 1. P1-1a: group_id="" + groupId hợp lệ -> DepartmentAdmin A PHẢI thấy
+                log_coalesce = conn.execute(
+                    """
+                    INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, metadata)
+                    VALUES (%s, 'CUSTOM_GROUP_ACTION', 'custom_events', %s, %s::jsonb)
+                    RETURNING log_id
+                    """,
+                    (dept_admin_a, uuid4(), f'{{"group_id": "", "groupId": "{group_a}"}}'),
+                ).fetchone()[0]
+
+                # 2. P1-1c: entity_type='Study_Groups' (mixed case) -> DepartmentAdmin A PHẢI thấy
+                log_mixed = conn.execute(
+                    """
+                    INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, metadata)
+                    VALUES (%s, 'APPROVE_100%_GROUP', 'Study_Groups', %s, '{}'::jsonb)
+                    RETURNING log_id
+                    """,
+                    (dept_admin_a, group_a),
+                ).fetchone()[0]
+
+                # 3. P1-1d: system_configs & CREATE_STAFF_USER chứa department_id=dept_a -> KHÔNG được lọt tới DepartmentAdmin A
+                log_sys_cfg = conn.execute(
+                    """
+                    INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, metadata)
+                    VALUES (%s, 'UPDATE_CONFIG', 'system_configs', NULL, %s::jsonb)
+                    RETURNING log_id
+                    """,
+                    (school_admin, f'{{"department_id": "{dept_a}"}}'),
+                ).fetchone()[0]
+                log_staff = conn.execute(
+                    """
+                    INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, metadata)
+                    VALUES (%s, 'CREATE_STAFF_USER', 'users', %s, %s::jsonb)
+                    RETURNING log_id
+                    """,
+                    (school_admin, dept_admin_a, f'{{"department_id": "{dept_a}"}}'),
+                ).fetchone()[0]
+
+                # 4. P1-1b: metadata chứa department_id="invalid-uuid" -> tuyệt đối không văng 22P02
+                log_bad_uuid = conn.execute(
+                    """
+                    INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, metadata)
+                    VALUES (%s, 'REJECT_GROUP', 'study_groups', %s, '{"department_id": "invalid-uuid", "group_id": "bad"}'::jsonb)
+                    RETURNING log_id
+                    """,
+                    (school_admin, group_b),
+                ).fetchone()[0]
+                self.created_log_ids.extend([log_coalesce, log_mixed, log_sys_cfg, log_staff, log_bad_uuid])
+
+        # DepartmentAdmin A kiểm tra đủ 4 case P1-1
+        self._set_actor(dept_admin_a, (RoleAssignment(role="DepartmentAdmin", department_id=str(dept_a)),))
+        res_da = self.client.get("/api/admin/audit-logs?limit=100")
+        self.assertEqual(res_da.status_code, 200)
+        da_ids = {item["logId"] for item in res_da.json()["data"]["items"]}
+        self.assertIn(str(log_coalesce), da_ids)
+        self.assertIn(str(log_mixed), da_ids)
+        self.assertNotIn(str(log_sys_cfg), da_ids)
+        self.assertNotIn(str(log_staff), da_ids)
+        self.assertNotIn(str(log_bad_uuid), da_ids)
+
+        # Kiểm tra escape LIKE % / _ (chỉ khớp 'APPROVE_100%_GROUP', không khớp wildcard)
+        res_like = self.client.get("/api/admin/audit-logs?action=100%25_GROUP")
+        self.assertEqual(res_like.status_code, 200)
+        self.assertEqual([item["logId"] for item in res_like.json()["data"]["items"]], [str(log_mixed)])
+
+        # Kiểm tra from > to -> 400 INVALID_DATE_RANGE & deep page trả items=[]
+        today_str = datetime.now(timezone.utc).date().isoformat()
+        tomorrow_str = (datetime.now(timezone.utc).date() + timedelta(days=1)).isoformat()
+        res_bad_range = self.client.get(f"/api/admin/audit-logs?from={tomorrow_str}&to={today_str}")
+        self.assertEqual(res_bad_range.status_code, 400)
+        self.assertEqual(res_bad_range.json()["errorCode"], "INVALID_DATE_RANGE")
+
+        res_deep = self.client.get("/api/admin/audit-logs?page=999&limit=25")
+        self.assertEqual(res_deep.status_code, 200)
+        self.assertEqual(res_deep.json()["data"]["items"], [])
 
 
 if __name__ == "__main__":

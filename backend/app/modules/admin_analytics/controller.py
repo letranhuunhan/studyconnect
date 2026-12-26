@@ -13,7 +13,9 @@ from app.modules.admin_analytics.schemas import (
     AuditLogFilter,
     DEFAULT_AUDIT_LOG_LIMIT,
     DashboardFilter,
+    MAX_ACTION_FILTER_LENGTH,
     MAX_AUDIT_LOG_LIMIT,
+    MAX_AUDIT_LOG_PAGE,
 )
 
 router = APIRouter(tags=["Admin Dashboard & Audit Logs"])
@@ -76,7 +78,7 @@ def _parse_optional_uuid(raw_value: str | None, field_label: str) -> str | None:
 def _parse_optional_bound(raw_value: str | None, *, is_upper: bool) -> tuple[datetime | None, bool]:
     if raw_value is None:
         return None, False
-    if len(raw_value) == 10:
+    if len(raw_value) == 10 and raw_value[4] == "-" and raw_value[7] == "-":
         try:
             parsed_date = date.fromisoformat(raw_value)
         except ValueError as exc:
@@ -84,6 +86,12 @@ def _parse_optional_bound(raw_value: str | None, *, is_upper: bool) -> tuple[dat
         start_utc = datetime(parsed_date.year, parsed_date.month, parsed_date.day, tzinfo=timezone.utc)
         return (start_utc + timedelta(days=1), True) if is_upper else (start_utc, False)
 
+    if "-" not in raw_value or ("T" not in raw_value and "t" not in raw_value and " " not in raw_value):
+        raise AppError(
+            400,
+            "INVALID_DATE_RANGE",
+            "Định dạng thời gian phải là YYYY-MM-DD hoặc ISO 8601 (YYYY-MM-DDTHH:MM:SSZ).",
+        )
     iso_candidate = f"{raw_value[:-1]}+00:00" if raw_value.endswith(("Z", "z")) else raw_value
     try:
         parsed_dt = datetime.fromisoformat(iso_candidate)
@@ -129,18 +137,26 @@ def _get_audit_log_filter(request: Request) -> AuditLogFilter:
     raw_from = _extract_aliased_param(request, ("from", "fromDate", "from_date"))
     raw_to = _extract_aliased_param(request, ("to", "toDate", "to_date"))
 
+    action_val = _extract_single_param(request, "action")
+    if action_val is not None and len(action_val) > MAX_ACTION_FILTER_LENGTH:
+        raise AppError(
+            400,
+            "INVALID_REQUEST",
+            f"Tham số action tối đa {MAX_ACTION_FILTER_LENGTH} ký tự.",
+        )
+
     from_dt, _ = _parse_optional_bound(raw_from, is_upper=False)
     to_dt, to_exclusive = _parse_optional_bound(raw_to, is_upper=True)
     return AuditLogFilter(
         actor_id=_parse_optional_uuid(raw_actor, "actorId"),
         department_id=_parse_optional_uuid(raw_dept, "departmentId"),
-        action=_extract_single_param(request, "action"),
+        action=action_val,
         entity_type=raw_entity_type,
         entity_id=_parse_optional_uuid(raw_entity_id, "entityId"),
         from_dt=from_dt,
         to_dt=to_dt,
         to_exclusive=to_exclusive,
-        page=_parse_int_param(request, "page", (1, 1, 100000)),
+        page=_parse_int_param(request, "page", (1, 1, MAX_AUDIT_LOG_PAGE)),
         limit=_parse_int_param(request, "limit", (DEFAULT_AUDIT_LOG_LIMIT, 1, MAX_AUDIT_LOG_LIMIT)),
     )
 

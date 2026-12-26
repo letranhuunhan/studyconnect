@@ -11,24 +11,38 @@ from app.modules.admin_analytics.schemas import (
 
 _UUID_REGEX = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 
+_SYSTEM_ONLY_FILTER = """
+    LOWER(al.entity_type) NOT IN (
+        'system_configs', 'system_config', 'user_role_assignments', 'user_role_assignment'
+    )
+    AND al.action NOT IN (
+        'CREATE_STAFF_USER', 'UPDATE_USER_ROLE_SCOPE', 'REVOKE_USER_ROLE'
+    )
+"""
+
+# [AC-10, OPEN-08] Cách ly phạm vi khoa cho DepartmentAdmin:
+# - Nhánh users chỉ kiểm student_profiles (chủ đích không tính user_role_assignments
+#   để không lộ thao tác cấp SchoolAdmin lên tài khoản staff khoa).
+# - Nhánh 7 dùng CASE WHEN ~ regex (PG bảo đảm thứ tự CASE, tránh 22P02);
+#   nhánh 8 dùng so sánh mảng text && (bỏ hẳn cast ::uuid).
 _DEPT_AUDIT_SCOPE_SQL = f"""
 (
     (
-        al.entity_type IN ('study_groups', 'study_group')
+        LOWER(al.entity_type) IN ('study_groups', 'study_group')
         AND EXISTS (
             SELECT 1 FROM study_groups sg
             WHERE sg.group_id = al.entity_id AND sg.department_id = ANY(%s::uuid[])
         )
     )
     OR (
-        al.entity_type IN ('reports', 'report')
+        LOWER(al.entity_type) IN ('reports', 'report')
         AND EXISTS (
             SELECT 1 FROM reports r
             WHERE r.report_id = al.entity_id AND r.department_id = ANY(%s::uuid[])
         )
     )
     OR (
-        al.entity_type IN ('group_messages', 'group_message')
+        LOWER(al.entity_type) IN ('group_messages', 'group_message')
         AND EXISTS (
             SELECT 1
             FROM group_messages gm
@@ -37,7 +51,7 @@ _DEPT_AUDIT_SCOPE_SQL = f"""
         )
     )
     OR (
-        al.entity_type IN ('group_files', 'group_file')
+        LOWER(al.entity_type) IN ('group_files', 'group_file')
         AND EXISTS (
             SELECT 1
             FROM group_files gf
@@ -46,7 +60,7 @@ _DEPT_AUDIT_SCOPE_SQL = f"""
         )
     )
     OR (
-        al.entity_type IN ('member_reviews', 'member_review')
+        LOWER(al.entity_type) IN ('member_reviews', 'member_review')
         AND EXISTS (
             SELECT 1
             FROM member_reviews mr
@@ -55,27 +69,36 @@ _DEPT_AUDIT_SCOPE_SQL = f"""
         )
     )
     OR (
-        al.entity_type IN ('users', 'user')
+        LOWER(al.entity_type) IN ('users', 'user')
         AND EXISTS (
             SELECT 1 FROM student_profiles sp
             WHERE sp.user_id = al.entity_id AND sp.department_id = ANY(%s::uuid[])
         )
     )
     OR (
-        COALESCE(al.metadata->>'group_id', al.metadata->>'groupId', '') ~ '{_UUID_REGEX}'
+        {_SYSTEM_ONLY_FILTER}
         AND EXISTS (
             SELECT 1 FROM study_groups sg
-            WHERE sg.group_id = COALESCE(al.metadata->>'group_id', al.metadata->>'groupId')::uuid
+            WHERE sg.group_id = CASE
+                WHEN BTRIM(al.metadata->>'group_id') ~ '{_UUID_REGEX}'
+                    THEN BTRIM(al.metadata->>'group_id')::uuid
+                WHEN BTRIM(al.metadata->>'groupId') ~ '{_UUID_REGEX}'
+                    THEN BTRIM(al.metadata->>'groupId')::uuid
+            END
               AND sg.department_id = ANY(%s::uuid[])
         )
     )
     OR (
-        COALESCE(al.metadata->>'department_id', al.metadata->>'departmentId', '') ~ '{_UUID_REGEX}'
-        AND COALESCE(al.metadata->>'department_id', al.metadata->>'departmentId')::uuid = ANY(%s::uuid[])
+        {_SYSTEM_ONLY_FILTER}
+        AND ARRAY[
+            LOWER(BTRIM(al.metadata->>'department_id')),
+            LOWER(BTRIM(al.metadata->>'departmentId'))
+        ] && %s::text[]
     )
 )
 """
 
+# [P2-1] Lọc sargable (created_at >= start_ts) để PostgreSQL tận dụng B-tree index T-39
 _TREND_7_DAYS_SQL_TEMPLATE = """
     WITH days AS (
         SELECT generate_series(
@@ -84,14 +107,14 @@ _TREND_7_DAYS_SQL_TEMPLATE = """
             INTERVAL '1 day'
         )::date AS day
     ),
-    bounds AS (SELECT MIN(day) AS start_day FROM days),
+    bounds AS (SELECT (MIN(day)::timestamp AT TIME ZONE 'UTC') AS start_ts FROM days),
     msg_counts AS (
         SELECT (m.created_at AT TIME ZONE 'UTC')::date AS day, COUNT(*) AS cnt
         FROM group_messages m
         JOIN study_groups sg ON sg.group_id = m.group_id
         CROSS JOIN bounds b
         WHERE m.is_deleted = FALSE
-          AND (m.created_at AT TIME ZONE 'UTC')::date >= b.start_day
+          AND m.created_at >= b.start_ts
           {dept_filter}
         GROUP BY 1
     ),
@@ -101,7 +124,7 @@ _TREND_7_DAYS_SQL_TEMPLATE = """
         JOIN study_groups sg ON sg.group_id = f.group_id
         CROSS JOIN bounds b
         WHERE f.is_deleted = FALSE
-          AND (f.created_at AT TIME ZONE 'UTC')::date >= b.start_day
+          AND f.created_at >= b.start_ts
           {dept_filter}
         GROUP BY 1
     ),
@@ -110,7 +133,7 @@ _TREND_7_DAYS_SQL_TEMPLATE = """
         FROM group_memberships gm
         JOIN study_groups sg ON sg.group_id = gm.group_id
         CROSS JOIN bounds b
-        WHERE (gm.joined_at AT TIME ZONE 'UTC')::date >= b.start_day
+        WHERE gm.joined_at >= b.start_ts
           {dept_filter}
         GROUP BY 1
     )
@@ -145,11 +168,14 @@ _SELECT_AUDIT_LOGS_TEMPLATE = """
     LIMIT %s OFFSET %s
 """
 
-_DEPT_AUDIT_PARAM_REPEATS = 8
-
 
 def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def set_readonly_repeatable_read(connection: Any) -> None:
+    """[P2-3] Bảo đảm snapshot đồng nhất giữa các truy vấn đọc Dashboard & AuditLog."""
+    connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
 
 
 def department_exists(connection: Any, department_id: str) -> bool:
@@ -318,8 +344,10 @@ def _build_audit_where(context: AuditLogQueryContext) -> tuple[str, list[Any]]:
 
     if context.department_ids is not None:
         dept_list = list(context.department_ids)
+        dept_lower = [d.lower() for d in dept_list]
         conditions.append(_DEPT_AUDIT_SCOPE_SQL)
-        params.extend([dept_list] * _DEPT_AUDIT_PARAM_REPEATS)
+        params.extend([dept_list] * 7)
+        params.append(dept_lower)
     if flt.actor_id is not None:
         conditions.append("al.actor_id = %s::uuid")
         params.append(flt.actor_id)
@@ -370,10 +398,10 @@ def fetch_audit_logs(
         tuple(params),
     ).fetchone()
     total = int(total_row[0]) if total_row else 0
-    if total == 0:
-        return [], 0
-
     offset = (context.filters.page - 1) * context.filters.limit
+    if total == 0 or offset >= total:
+        return [], total
+
     rows = connection.execute(
         _SELECT_AUDIT_LOGS_TEMPLATE.format(where_sql=where_sql),
         (*params, context.filters.limit, offset),

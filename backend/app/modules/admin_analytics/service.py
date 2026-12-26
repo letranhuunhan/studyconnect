@@ -74,12 +74,14 @@ def get_dashboard_summary(
 ) -> dict[str, Any]:
     """[FR-ADMIN-08, AC-10] Tổng hợp KPI & biểu đồ Dashboard thống kê (chỉ đọc)."""
     with pool.connection() as connection:
-        scope = _resolve_admin_scope(connection, actor, filters.department_id)
-        total_users, active_users = repository.fetch_user_counts(connection, scope.department_ids)
-        raw_statuses = repository.fetch_groups_by_status(connection, scope.department_ids)
-        dept_counts = repository.fetch_groups_by_department(connection, scope.department_ids)
-        pending_reports = repository.fetch_pending_reports_count(connection, scope.department_ids)
-        trend_points = repository.fetch_activity_trend_7_days(connection, scope.department_ids)
+        with connection.transaction():
+            repository.set_readonly_repeatable_read(connection)
+            scope = _resolve_admin_scope(connection, actor, filters.department_id)
+            total_users, active_users = repository.fetch_user_counts(connection, scope.department_ids)
+            raw_statuses = repository.fetch_groups_by_status(connection, scope.department_ids)
+            dept_counts = repository.fetch_groups_by_department(connection, scope.department_ids)
+            pending_reports = repository.fetch_pending_reports_count(connection, scope.department_ids)
+            trend_points = repository.fetch_activity_trend_7_days(connection, scope.department_ids)
 
     groups_by_status = _normalize_group_status_map(raw_statuses)
     total_groups, active_group_rate = _calculate_active_rate(groups_by_status)
@@ -158,15 +160,17 @@ def list_audit_logs(
 
     variants = _resolve_entity_type_variants(filters.entity_type)
     with pool.connection() as connection:
-        scope = _resolve_admin_scope(connection, actor, filters.department_id)
-        records, total = repository.fetch_audit_logs(
-            connection,
-            AuditLogQueryContext(
-                filters=filters,
-                department_ids=scope.department_ids,
-                entity_type_variants=variants,
-            ),
-        )
+        with connection.transaction():
+            repository.set_readonly_repeatable_read(connection)
+            scope = _resolve_admin_scope(connection, actor, filters.department_id)
+            records, total = repository.fetch_audit_logs(
+                connection,
+                AuditLogQueryContext(
+                    filters=filters,
+                    department_ids=scope.department_ids,
+                    entity_type_variants=variants,
+                ),
+            )
 
     total_pages = math.ceil(total / filters.limit) if total > 0 else 0
     return {

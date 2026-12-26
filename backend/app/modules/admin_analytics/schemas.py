@@ -14,6 +14,8 @@ ALL_GROUP_STATUSES: tuple[str, ...] = (
 OPEN_REPORT_STATUSES: tuple[str, ...] = ("New", "In Review", "Escalated")
 DEFAULT_AUDIT_LOG_LIMIT = 25
 MAX_AUDIT_LOG_LIMIT = 100
+MAX_AUDIT_LOG_PAGE = 5000
+MAX_ACTION_FILTER_LENGTH = 100
 DASHBOARD_TREND_DAYS = 7
 
 ENTITY_TYPE_ALIASES: dict[str, tuple[str, ...]] = {
