@@ -9,6 +9,7 @@ import RegisterPage from './pages/RegisterPage'
 import RoomsPage from './pages/RoomsPage'
 import VerifyOtpPage from './pages/VerifyOtpPage'
 import RoomApprovalPage from './pages/admin/RoomApprovalPage'
+import AdminRoomLifecyclePage from './pages/admin/AdminRoomLifecyclePage'
 import AccountManagementPage from './pages/admin/AccountManagementPage'
 
 export default function App() {
@@ -28,6 +29,7 @@ export default function App() {
             <Route path="/rooms/:roomId/contributions" element={<ContributionPage />} />
             <Route path="/contributions" element={<ContributionPage />} />
             <Route path="/admin/rooms/approval" element={<RoomApprovalPage />} />
+            <Route path="/admin/rooms/lifecycle" element={<AdminRoomLifecyclePage />} />
             <Route path="/admin/accounts" element={<AccountManagementPage />} />
             <Route path="*" element={<Navigate to="/rooms" replace />} />
           </Route>
