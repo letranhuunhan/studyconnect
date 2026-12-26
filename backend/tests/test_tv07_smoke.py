@@ -53,11 +53,23 @@ def _build_plain_zip() -> bytes:
 
 
 class _FakeResult:
-    def __init__(self, row: tuple[object, ...] | None = None) -> None:
+    def __init__(
+        self,
+        row: tuple[object, ...] | None = None,
+        rows: list[tuple[object, ...]] | None = None,
+    ) -> None:
         self._row = row
+        self._rows = rows
 
     def fetchone(self) -> tuple[object, ...] | None:
+        if self._rows is not None:
+            return self._rows[0] if self._rows else None
         return self._row
+
+    def fetchall(self) -> list[tuple[object, ...]]:
+        if self._rows is not None:
+            return list(self._rows)
+        return [self._row] if self._row is not None else []
 
 
 class _FakeTransaction:
@@ -84,7 +96,10 @@ class _FakeConnection:
 
     def execute(self, query: str, params: object = None) -> _FakeResult:
         self.calls.append((query, params))
-        return _FakeResult(self._handler(query, params))
+        result = self._handler(query, params)
+        if isinstance(result, list):
+            return _FakeResult(rows=result)
+        return _FakeResult(row=result)
 
 
 class _FakePool:
@@ -547,7 +562,7 @@ class TestSocketIOAndASGIApp(unittest.IsolatedAsyncioTestCase):
             (room_poll, user_poll),
         }
 
-        def _handler(query: str, params: object) -> tuple[object, ...] | None:
+        def _handler(query: str, params: object) -> object:
             sql = " ".join(query.split())
             args = tuple(params) if isinstance(params, (tuple, list)) else ()
             if "FROM users WHERE user_id = %s" in sql:
@@ -556,8 +571,21 @@ class TestSocketIOAndASGIApp(unittest.IsolatedAsyncioTestCase):
                 return ("Student", None)
             if "FROM student_profiles WHERE user_id = %s" in sql:
                 return (None,)
+            if "FROM study_groups WHERE group_id = %s" in sql:
+                return (args[0], "Active", None)
+            if "SELECT u.user_id, u.full_name, u.avatar_url, gm.group_role::text FROM group_memberships gm" in sql:
+                if (args[0], args[1]) in memberships and args[1] in users:
+                    user = users[args[1]]
+                    return (user[0], user[2], None, "Member")
+                return None
             if "FROM group_memberships gm JOIN users u" in sql:
                 return (1,) if (args[0], args[1]) in memberships else None
+            if "FROM system_configs WHERE config_key = %s" in sql:
+                return ("15",)
+            if "FROM group_messages m JOIN users u" in sql:
+                return []
+            if "INSERT INTO group_messages" in sql:
+                return (uuid4(), datetime.now(timezone.utc))
             return None
 
         fake_pool = _FakePool(_handler)
@@ -684,7 +712,8 @@ class TestSocketIOAndASGIApp(unittest.IsolatedAsyncioTestCase):
                 # 2. Người không phải thành viên bị chặn join_room
                 await client_outsider.emit("join_room", str(room_math))
                 await asyncio.wait_for(error_event_outsider.wait(), timeout=5)
-                self.assertIn("không có quyền", str(error_events_outsider[-1]["message"]))
+                self.assertEqual(error_events_outsider[-1].get("errorCode"), "NOT_GROUP_MEMBER")
+                self.assertIn("không phải thành viên", str(error_events_outsider[-1]["message"]))
 
                 # 3. Join phòng hợp lệ (hỗ trợ cả chuỗi str UUID viết hoa)
                 await client_a.emit("join_room", str(room_math).upper())
@@ -727,7 +756,7 @@ class TestSocketIOAndASGIApp(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(typing_events_b[0]["senderId"], str(user_a))
                 self.assertEqual(typing_events_b[0]["senderName"], "Minh Tuấn")
 
-                # 6. Chuẩn hóa fileUrl="   " -> None & chống mạo danh senderId/senderName trong send_message
+                # 6. Chuẩn hóa fileUrl="   " -> bỏ qua & ghép fileUrl vào content nhất quán với DB reload
                 await client_a.emit(
                     "send_message",
                     {
@@ -739,7 +768,8 @@ class TestSocketIOAndASGIApp(unittest.IsolatedAsyncioTestCase):
                     },
                 )
                 await asyncio.wait_for(asyncio.gather(msg_event_a.wait(), msg_event_b.wait()), timeout=5)
-                self.assertIsNone(received_b["fileUrl"])
+                self.assertEqual(received_b["content"], "Tin nhắn không đính kèm file")
+                self.assertNotIn("fileUrl", received_b)
                 self.assertEqual(received_b["senderId"], str(user_a))
                 self.assertEqual(received_b["senderName"], "Minh Tuấn")
                 msg_event_a.clear()
@@ -754,10 +784,13 @@ class TestSocketIOAndASGIApp(unittest.IsolatedAsyncioTestCase):
                     },
                 )
                 await asyncio.wait_for(asyncio.gather(msg_event_a.wait(), msg_event_b.wait()), timeout=5)
-                self.assertEqual(received_a["content"], "Chào mọi người!")
                 self.assertEqual(
-                    received_b["fileUrl"],
-                    "https://res.cloudinary.com/demo/raw/upload/test.pdf",
+                    received_a["content"],
+                    "Chào mọi người!\nhttps://res.cloudinary.com/demo/raw/upload/test.pdf",
+                )
+                self.assertEqual(
+                    received_b["content"],
+                    "Chào mọi người!\nhttps://res.cloudinary.com/demo/raw/upload/test.pdf",
                 )
 
                 # 7. leave_room không ảnh hưởng room nội bộ của phòng khác
