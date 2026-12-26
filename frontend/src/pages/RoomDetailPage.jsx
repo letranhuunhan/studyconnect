@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  FileText,
   FlaskConical,
   Globe,
   Hourglass,
@@ -30,6 +31,8 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import RoomDocumentsTab from '../components/RoomDocumentsTab'
+import { revokeMemberDocumentAccess } from '../services/documentApi'
 import {
   MAX_JOINED_GROUPS,
   MAX_WAITLIST_SIZE,
@@ -115,6 +118,10 @@ export default function RoomDetailPage() {
   // Modal xác nhận rời phòng theo mẫu thiết kế Figma (UI-only)
   const [showLeaveModal, setShowLeaveModal] = useState(false)
 
+  // Chuyển đổi tab giữa Tổng quan/Thành viên (T-16) và Tài liệu phòng học (T-26)
+  const [activeTab, setActiveTab] = useState('overview')
+  const [documentsCount, setDocumentsCount] = useState(null)
+
   // Thông báo Toast & trạng thái copy link
   const [toast, setToast] = useState(null)
   const [copiedLink, setCopiedLink] = useState(false)
@@ -191,6 +198,8 @@ export default function RoomDetailPage() {
       setIsLoading(true)
       setNotFoundError('')
       setActionError('')
+      setActiveTab('overview')
+      setDocumentsCount(null)
       try {
         const response = await getRoomById(roomId)
         if (isCancelled) return
@@ -316,8 +325,11 @@ export default function RoomDetailPage() {
   }
 
   const handleLeaveRoom = async () => {
+    const leavingUserId = detail?.currentUser?.id
     const result = await runAction('leave-room', () => leaveRoom(roomId))
     if (result?.success) {
+      // [OPEN-05 / FR-FILE-07] Thu hồi ngay quyền tải tài liệu trong phòng khi thành viên rời nhóm
+      revokeMemberDocumentAccess(roomId, leavingUserId)
       setShowLeaveModal(false)
     }
   }
@@ -605,6 +617,71 @@ export default function RoomDetailPage() {
         </div>
       </section>
 
+      {/* Thanh chuyển tab nội bộ phòng học: Tổng quan/Thành viên (T-16) & Tài liệu (T-26) */}
+      <nav
+        role="tablist"
+        aria-label="Phân khu chi tiết phòng học"
+        className="flex flex-wrap items-center gap-1.5 border-b border-ulc-border pb-3 dark:border-ulc-dark-border"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'overview'}
+          aria-controls="room-tabpanel-overview"
+          id="room-tab-overview"
+          onClick={() => setActiveTab('overview')}
+          className={[
+            'inline-flex items-center gap-2 rounded-ulc-control px-4 py-2 text-xs font-semibold transition-colors',
+            activeTab === 'overview'
+              ? 'bg-ulc-primary text-white shadow-sm dark:bg-ulc-dark-accent dark:text-ulc-dark-bg'
+              : 'border border-ulc-border bg-ulc-surface text-ulc-secondary hover:bg-ulc-muted hover:text-ulc-text dark:border-ulc-dark-border dark:bg-ulc-dark-surface dark:text-ulc-dark-secondary dark:hover:bg-ulc-dark-muted dark:hover:text-ulc-dark-text',
+          ].join(' ')}
+        >
+          <Users className="h-3.5 w-3.5" />
+          <span>Tổng quan &amp; Thành viên</span>
+          <span
+            className={[
+              'rounded-ulc-badge px-2 py-0.5 text-[10px] font-bold',
+              activeTab === 'overview'
+                ? 'bg-white/20 text-white dark:bg-black/15 dark:text-ulc-dark-bg'
+                : 'bg-ulc-muted text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary',
+            ].join(' ')}
+          >
+            {room.currentMembers}/{room.maxMembers}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'documents'}
+          aria-controls="room-tabpanel-documents"
+          id="room-tab-documents"
+          onClick={() => setActiveTab('documents')}
+          className={[
+            'inline-flex items-center gap-2 rounded-ulc-control px-4 py-2 text-xs font-semibold transition-colors',
+            activeTab === 'documents'
+              ? 'bg-ulc-primary text-white shadow-sm dark:bg-ulc-dark-accent dark:text-ulc-dark-bg'
+              : 'border border-ulc-border bg-ulc-surface text-ulc-secondary hover:bg-ulc-muted hover:text-ulc-text dark:border-ulc-dark-border dark:bg-ulc-dark-surface dark:text-ulc-dark-secondary dark:hover:bg-ulc-dark-muted dark:hover:text-ulc-dark-text',
+          ].join(' ')}
+        >
+          <FileText className="h-3.5 w-3.5" />
+          <span>Tài liệu</span>
+          {typeof documentsCount === 'number' && (
+            <span
+              className={[
+                'rounded-ulc-badge px-2 py-0.5 text-[10px] font-bold',
+                activeTab === 'documents'
+                  ? 'bg-white/20 text-white dark:bg-black/15 dark:text-ulc-dark-bg'
+                  : 'bg-ulc-muted text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary',
+              ].join(' ')}
+            >
+              {documentsCount}
+            </span>
+          )}
+        </button>
+      </nav>
+
       {/* Banner nổi bật: Giữ chỗ 24 giờ (OPEN-03) khi tới lượt người dùng */}
       {waitlistInfo.isUserHoldingSlot && (
         <section
@@ -767,8 +844,32 @@ export default function RoomDetailPage() {
         </div>
       )}
 
-      {/* Bố cục chính 2 cột theo Figma T-16 (Desktop: 8/12 trái - 4/12 phải) */}
-      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+      {/* Nội dung Tab Tài liệu học tập (T-26: AC-08, OPEN-01, OPEN-05) */}
+      {activeTab === 'documents' ? (
+        <div
+          id="room-tabpanel-documents"
+          role="tabpanel"
+          aria-labelledby="room-tab-documents"
+        >
+          <RoomDocumentsTab
+            key={room.id}
+            room={room}
+            currentUser={currentUser}
+            isMember={membership.isMember}
+            isPendingApproval={isPendingApproval}
+            onNotify={showToast}
+            onNavigateOverview={() => setActiveTab('overview')}
+            onDocumentCountChange={setDocumentsCount}
+          />
+        </div>
+      ) : (
+      /* Bố cục chính 2 cột theo Figma T-16 (Desktop: 8/12 trái - 4/12 phải) */
+      <div
+        id="room-tabpanel-overview"
+        role="tabpanel"
+        aria-labelledby="room-tab-overview"
+        className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12"
+      >
         {/* Cột trái: Thông tin phòng & Danh sách thành viên */}
         <div className="flex flex-col gap-5 lg:col-span-8">
           {/* 1. Card Thông tin chi tiết & Mô tả mục tiêu học tập */}
@@ -1637,6 +1738,7 @@ export default function RoomDetailPage() {
           )}
         </aside>
       </div>
+      )}
     </div>
   )
 }
