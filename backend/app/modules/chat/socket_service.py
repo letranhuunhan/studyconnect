@@ -1,10 +1,12 @@
 from collections import OrderedDict
 from datetime import datetime, timezone
 import logging
+import time
 from typing import Any
 from urllib.parse import urlparse
 import uuid
 
+import anyio
 from fastapi.concurrency import run_in_threadpool
 import jwt
 from psycopg_pool import ConnectionPool
@@ -25,10 +27,14 @@ MAX_SENDER_LENGTH = 100
 MAX_CONTENT_LENGTH = 2000
 MAX_FILE_URL_LENGTH = 2048
 MAX_TIMESTAMP_LENGTH = 64
+MIN_VALID_SIGNAL_MESSAGE_LEN = 5
+CHAT_SIGNAL_COOLDOWN_SECONDS = 5.0
+MAX_SIGNAL_TRACKED_MEMBERS = 1000
 
 _room_messages: OrderedDict[str, list[dict[str, object]]] = OrderedDict()
 _room_user_sids: dict[tuple[str, str], set[str]] = {}
 _sid_room_users: dict[str, set[tuple[str, str]]] = {}
+_last_chat_signal_state: OrderedDict[tuple[str, str], tuple[float, str]] = OrderedDict()
 
 _cors_origins = settings.get_cors_origins()
 sio = socketio.AsyncServer(
@@ -155,6 +161,64 @@ def _check_active_group_access(room_id: str, user_id: str) -> bool:
     return row is not None
 
 
+def _should_record_chat_signal(
+    room_id: str,
+    user_id: str,
+    raw_content: object,
+) -> bool:
+    """[FR-RATE-01] [OPEN-11] Chống spam tin nhắn ngắn ('ok'), trùng lặp hoặc bắn dồn dập cày điểm."""
+    if not isinstance(raw_content, str):
+        return False
+    normalized = " ".join(raw_content.strip().split())
+    if len(normalized) < MIN_VALID_SIGNAL_MESSAGE_LEN:
+        return False
+
+    norm_lower = normalized.lower()
+    now_mono = time.monotonic()
+    key = (room_id, user_id)
+    prev = _last_chat_signal_state.get(key)
+    if prev is not None:
+        prev_ts, prev_text = prev
+        if norm_lower == prev_text:
+            return False
+        if (now_mono - prev_ts) < CHAT_SIGNAL_COOLDOWN_SECONDS:
+            return False
+        _last_chat_signal_state.move_to_end(key)
+    elif len(_last_chat_signal_state) >= MAX_SIGNAL_TRACKED_MEMBERS:
+        _last_chat_signal_state.popitem(last=False)
+
+    _last_chat_signal_state[key] = (now_mono, norm_lower)
+    return True
+
+
+def _record_chat_message_signal(room_id: str, user_id: str) -> None:
+    """[FR-RATE-01] [OPEN-11] Tự động cộng tín hiệu tin nhắn hợp lệ (best-effort, không chặn chat)."""
+    pool = _resolve_db_pool()
+    if pool is None:
+        return
+    try:
+        from app.modules.contributions import service as contribution_service
+        from app.modules.contributions.schemas import RecordSignalInput
+
+        contribution_service.record_system_signal(
+            pool,
+            RecordSignalInput(
+                group_id=room_id,
+                user_id=user_id,
+                signal_type="valid_message",
+                delta=1,
+                touch_group_activity=True,
+            ),
+        )
+    except Exception:
+        logger.debug(
+            "Bỏ qua ghi nhận tín hiệu tin nhắn cho user=%s tại phòng=%s",
+            user_id,
+            room_id,
+            exc_info=True,
+        )
+
+
 async def _get_session_identity(sid: str) -> tuple[str, str | None]:
     session = await sio.get_session(sid)
     if not isinstance(session, dict):
@@ -183,6 +247,93 @@ def _save_message_to_memory(room_id: str, message: dict[str, object]) -> None:
     history.append(message)
     if len(history) > MAX_HISTORY_PER_ROOM:
         history.pop(0)
+
+
+def purge_message_from_memory(
+    message_id: str,
+    room_id: str | None = None,
+) -> list[str]:
+    """Xóa tin nhắn đã bị ẩn/kiểm duyệt khỏi bộ nhớ tạm LRU để không phát lại cho người vào sau."""
+    cleaned_msg_id = _normalize_uuid(message_id)
+    if not cleaned_msg_id:
+        return []
+
+    cleaned_room_id = _normalize_uuid(room_id) if room_id else ""
+    affected_rooms: list[str] = []
+    candidate_rooms = (
+        [cleaned_room_id]
+        if cleaned_room_id and cleaned_room_id in _room_messages
+        else list(_room_messages.keys())
+    )
+    for r_id in candidate_rooms:
+        history = _room_messages.get(r_id)
+        if not history:
+            continue
+        filtered = [
+            msg
+            for msg in history
+            if _normalize_uuid(msg.get("messageId")) != cleaned_msg_id
+        ]
+        if len(filtered) != len(history):
+            _room_messages[r_id] = filtered
+            affected_rooms.append(r_id)
+
+    if cleaned_room_id and cleaned_room_id not in affected_rooms:
+        if any(r == cleaned_room_id for r, _ in _room_user_sids):
+            affected_rooms.append(cleaned_room_id)
+    return affected_rooms
+
+
+async def notify_message_moderated(room_id: str, message_id: str) -> bool:
+    """Phát sự kiện thu hồi tin nhắn vi phạm nếu phòng hiện đang có kết nối socket mở."""
+    cleaned_room_id = _normalize_uuid(room_id)
+    cleaned_msg_id = _normalize_uuid(message_id)
+    if not cleaned_room_id or not cleaned_msg_id:
+        return False
+    if not any(r == cleaned_room_id for r, _ in _room_user_sids):
+        return False
+
+    await sio.emit(
+        "message_deleted",
+        {
+            "roomId": cleaned_room_id,
+            "messageId": cleaned_msg_id,
+            "reason": "MODERATED",
+        },
+        room=_room_key(cleaned_room_id),
+    )
+    return True
+
+
+def purge_and_notify_moderated_message(
+    message_id: str,
+    room_id: str | None = None,
+) -> bool:
+    """Dọn cache RAM đồng bộ và phát sự kiện thu hồi trên phòng đang mở socket."""
+    affected_rooms = purge_message_from_memory(message_id, room_id)
+    cleaned_msg_id = _normalize_uuid(message_id)
+    if not cleaned_msg_id:
+        return False
+
+    for target_room in affected_rooms:
+        if not any(r == target_room for r, _ in _room_user_sids):
+            continue
+        try:
+            anyio.from_thread.run(
+                notify_message_moderated,
+                target_room,
+                cleaned_msg_id,
+            )
+        except RuntimeError:
+            # Khi gọi trực tiếp ngoài AnyIO worker thread, cache RAM vẫn đã được xóa sạch
+            pass
+        except Exception:
+            logger.exception(
+                "Không thể phát sự kiện thu hồi tin nhắn %s tại phòng %s",
+                cleaned_msg_id,
+                target_room,
+            )
+    return bool(affected_rooms)
 
 
 def _validate_message_fields(
@@ -440,6 +591,8 @@ async def handle_send_message(sid: str, payload: object) -> None:
         return
 
     _save_message_to_memory(room_id, message_data)
+    if _should_record_chat_signal(room_id, user_id, message_data.get("content")):
+        await run_in_threadpool(_record_chat_message_signal, room_id, user_id)
     await sio.emit("receive_message", message_data, room=room_key)
 
 

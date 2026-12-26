@@ -64,7 +64,7 @@ const ROLE_SIMULATOR_OPTIONS = [
   { value: MOCK_VIEWER_ROLES.LEADER_OWNER, label: 'Trưởng nhóm / Chủ tệp' },
   { value: MOCK_VIEWER_ROLES.VICE_LEADER, label: 'Phó nhóm' },
   { value: MOCK_VIEWER_ROLES.MEMBER, label: 'Thành viên thường' },
-  { value: MOCK_VIEWER_ROLES.LEFT_MEMBER, label: 'Đã rời phòng (OPEN-05)' },
+  { value: MOCK_VIEWER_ROLES.LEFT_MEMBER, label: 'Đã rời phòng' },
 ]
 
 const WATERMARK_CELLS = Array.from({ length: 12 }, (_, index) => index)
@@ -195,6 +195,7 @@ export default function RoomDocumentsTab({
   const [searchKeyword, setSearchKeyword] = useState('')
   const [typeFilter, setTypeFilter] = useState('all')
   const [requestQueueTab, setRequestQueueTab] = useState('pending')
+  const [showEmptyApprovalDetails, setShowEmptyApprovalDetails] = useState(false)
 
   // Trạng thái Modal Upload
   const [showUploadModal, setShowUploadModal] = useState(false)
@@ -359,14 +360,14 @@ export default function RoomDocumentsTab({
 
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
-        if (previewDoc) {
+        if (deleteTargetDoc) {
+          if (busyKey !== 'delete') setDeleteTargetDoc(null)
+        } else if (requestTargetDoc) {
+          if (busyKey !== 'request') setRequestTargetDoc(null)
+        } else if (showUploadModal) {
+          if (busyKey !== 'upload') setShowUploadModal(false)
+        } else if (previewDoc) {
           closePreviewModal()
-        } else if (deleteTargetDoc && busyKey !== 'delete') {
-          setDeleteTargetDoc(null)
-        } else if (requestTargetDoc && busyKey !== 'request') {
-          setRequestTargetDoc(null)
-        } else if (showUploadModal && busyKey !== 'upload') {
-          setShowUploadModal(false)
         }
         return
       }
@@ -376,7 +377,7 @@ export default function RoomDocumentsTab({
         if (keyLower === 's' || keyLower === 'p' || keyLower === 'u') {
           event.preventDefault()
           flashSecurityWarning(
-            'Chức năng lưu trang / in ấn bị hạn chế trong chế độ xem trước bảo mật (AC-08).',
+            'Chức năng lưu trang và in ấn bị hạn chế trong chế độ xem trước bảo mật.',
           )
         }
       }
@@ -613,7 +614,7 @@ export default function RoomDocumentsTab({
       )
       notify(
         'success',
-        response?.message || 'Đã xóa mềm tài liệu khỏi danh sách phòng.',
+        response?.message || 'Đã xóa tài liệu khỏi danh sách phòng.',
       )
       if (previewDoc?.fileId === deleteTargetDoc.fileId) {
         closePreviewModal()
@@ -691,7 +692,7 @@ export default function RoomDocumentsTab({
     'inline-flex items-center justify-center gap-1.5 rounded-ulc-sm border border-ulc-border bg-ulc-surface px-3 py-1.5 text-xs font-semibold leading-4 text-ulc-text transition-colors hover:bg-ulc-muted focus:outline-none focus:ring-2 focus:ring-ulc-primary/20 disabled:cursor-not-allowed disabled:opacity-55 dark:border-ulc-dark-border dark:bg-ulc-dark-surface dark:text-ulc-dark-text dark:hover:bg-ulc-dark-muted dark:focus:ring-ulc-dark-accent/20'
 
   const outlineSuccessBtnClass =
-    'inline-flex items-center justify-center gap-1.5 rounded-ulc-sm border border-ulc-success/55 bg-ulc-success-bg px-3 py-1.5 text-xs font-semibold leading-4 text-ulc-success transition-colors hover:bg-[#D5EFE2] focus:outline-none focus:ring-2 focus:ring-ulc-success/25 disabled:cursor-not-allowed disabled:opacity-55 dark:border-ulc-dark-success/45 dark:bg-ulc-dark-success-bg dark:text-ulc-dark-success dark:hover:bg-[#1D483C]'
+    'inline-flex items-center justify-center gap-1.5 rounded-ulc-sm border border-ulc-success/55 bg-ulc-success-bg px-3 py-1.5 text-xs font-semibold leading-4 text-ulc-success transition-colors hover:bg-ulc-success/15 focus:outline-none focus:ring-2 focus:ring-ulc-success/25 disabled:cursor-not-allowed disabled:opacity-55 dark:border-ulc-dark-success/45 dark:bg-ulc-dark-success-bg dark:text-ulc-dark-success dark:hover:bg-ulc-dark-success/20'
 
   const outlineDangerBtnClass =
     'inline-flex items-center justify-center gap-1.5 rounded-ulc-sm border border-ulc-danger/70 bg-ulc-surface px-3 py-1.5 text-xs font-semibold leading-4 text-ulc-danger transition-colors hover:bg-ulc-danger-bg focus:outline-none focus:ring-2 focus:ring-ulc-danger/25 disabled:cursor-not-allowed disabled:opacity-50 dark:border-ulc-dark-danger/60 dark:bg-transparent dark:text-ulc-dark-danger dark:hover:bg-ulc-dark-danger-bg/55'
@@ -714,9 +715,236 @@ export default function RoomDocumentsTab({
   const activePreviewPages = previewContent?.previewPages || []
   const currentPreviewPage = activePreviewPages[previewPageIndex] || null
 
+  const hasPendingApprovals = pendingReviewRequests.length > 0
+  const isApprovalExpanded = hasPendingApprovals || showEmptyApprovalDetails
+
+  const approvalSection = showApprovalSection ? (
+    isApprovalExpanded ? (
+      <section
+        aria-label="Yêu cầu tải chờ duyệt"
+        className="ulc-card overflow-hidden"
+      >
+        <div className="flex flex-col justify-between gap-2.5 border-b border-ulc-border px-5 py-3.5 dark:border-ulc-dark-border sm:flex-row sm:items-center">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-[15px] font-bold text-ulc-text dark:text-ulc-dark-text">
+              Yêu cầu tải chờ duyệt
+            </h3>
+            <span
+              className={[
+                'rounded-ulc-badge px-2.5 py-0.5 text-[11px] font-bold',
+                hasPendingApprovals
+                  ? 'bg-ulc-warning-bg text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning'
+                  : 'bg-ulc-muted text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary',
+              ].join(' ')}
+            >
+              {pendingReviewRequests.length} chờ duyệt
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-ulc-sm border border-ulc-border bg-ulc-muted p-0.5 dark:border-ulc-dark-border dark:bg-ulc-dark-muted">
+              <button
+                type="button"
+                onClick={() => setRequestQueueTab('pending')}
+                className={[
+                  'rounded-[6px] px-2.5 py-1 text-xs font-semibold transition-colors',
+                  requestQueueTab === 'pending'
+                    ? 'bg-ulc-surface text-ulc-primary shadow-sm dark:bg-ulc-dark-surface dark:text-ulc-dark-accent'
+                    : 'text-ulc-secondary hover:text-ulc-text dark:text-ulc-dark-secondary dark:hover:text-ulc-dark-text',
+                ].join(' ')}
+              >
+                Chờ duyệt ({pendingReviewRequests.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setRequestQueueTab('all')}
+                className={[
+                  'rounded-[6px] px-2.5 py-1 text-xs font-semibold transition-colors',
+                  requestQueueTab === 'all'
+                    ? 'bg-ulc-surface text-ulc-primary shadow-sm dark:bg-ulc-dark-surface dark:text-ulc-dark-accent'
+                    : 'text-ulc-secondary hover:text-ulc-text dark:text-ulc-dark-secondary dark:hover:text-ulc-dark-text',
+                ].join(' ')}
+              >
+                Lịch sử ({reviewableRequests.length})
+              </button>
+            </div>
+
+            {!hasPendingApprovals && (
+              <button
+                type="button"
+                onClick={() => setShowEmptyApprovalDetails(false)}
+                className={outlineNeutralBtnClass}
+              >
+                Thu gọn
+              </button>
+            )}
+          </div>
+        </div>
+
+        {displayedReviewRequests.length === 0 ? (
+          <div className="px-5 py-6 text-center text-xs text-ulc-secondary dark:text-ulc-dark-secondary">
+            {requestQueueTab === 'pending'
+              ? 'Hiện không có yêu cầu tải nào đang chờ phê duyệt.'
+              : 'Chưa phát sinh yêu cầu tải tài liệu nào trong phòng.'}
+          </div>
+        ) : (
+          <ul className="divide-y divide-ulc-border dark:divide-ulc-dark-border">
+            {displayedReviewRequests.map((reqItem) => {
+              const statusBadge = getDownloadStatusBadge(reqItem.status)
+              const isDeciding = busyKey === `decide-${reqItem.downloadReqId}`
+
+              return (
+                <li
+                  key={reqItem.downloadReqId}
+                  className="flex flex-col justify-between gap-3 px-5 py-4 sm:flex-row sm:items-center"
+                >
+                  <div className="flex min-w-0 items-start gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-ulc-accent-soft text-xs font-bold text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent">
+                      {getInitials(reqItem.requesterName)}
+                    </span>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-bold text-ulc-text dark:text-ulc-dark-text">
+                          {reqItem.requesterName}
+                        </span>
+                        {reqItem.requesterStudentId && (
+                          <span className="text-xs text-ulc-secondary dark:text-ulc-dark-secondary">
+                            ({reqItem.requesterStudentId})
+                          </span>
+                        )}
+                        <span
+                          className={`rounded-ulc-badge px-2 py-0.5 text-[11px] font-semibold ${statusBadge.className}`}
+                        >
+                          {statusBadge.label}
+                        </span>
+                      </div>
+
+                      <p className="mt-0.5 text-xs text-ulc-secondary dark:text-ulc-dark-secondary">
+                        Xin tải:{' '}
+                        <strong className="font-semibold text-ulc-text dark:text-ulc-dark-text">
+                          {reqItem.fileTitle || reqItem.fileName}
+                        </strong>{' '}
+                        · {formatDateTime(reqItem.createdAt)}
+                      </p>
+
+                      {reqItem.reason && (
+                        <p className="mt-1.5 rounded-ulc-sm bg-ulc-muted/80 px-2.5 py-1.5 text-xs italic text-ulc-text dark:bg-ulc-dark-muted/80 dark:text-ulc-dark-text">
+                          “{reqItem.reason}”
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    {reqItem.status === DOWNLOAD_REQUEST_STATUS.PENDING && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleDecideRequest(
+                              reqItem,
+                              DOWNLOAD_REQUEST_STATUS.APPROVED,
+                            )
+                          }
+                          disabled={Boolean(busyKey)}
+                          className={outlineSuccessBtnClass}
+                        >
+                          {isDeciding ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Check className="h-3.5 w-3.5" />
+                          )}
+                          <span>Duyệt</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleDecideRequest(
+                              reqItem,
+                              DOWNLOAD_REQUEST_STATUS.REJECTED,
+                            )
+                          }
+                          disabled={Boolean(busyKey)}
+                          className={outlineDangerBtnClass}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          <span>Từ chối</span>
+                        </button>
+                      </>
+                    )}
+
+                    {reqItem.status === DOWNLOAD_REQUEST_STATUS.APPROVED && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleDecideRequest(
+                            reqItem,
+                            DOWNLOAD_REQUEST_STATUS.REVOKED,
+                          )
+                        }
+                        disabled={Boolean(busyKey)}
+                        className={outlineNeutralBtnClass}
+                      >
+                        {isDeciding ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Ban className="h-3.5 w-3.5" />
+                        )}
+                        <span>Thu hồi quyền</span>
+                      </button>
+                    )}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+
+        <div className="flex items-start gap-2 border-t border-ulc-border bg-ulc-muted/40 px-5 py-2.5 text-[11px] text-ulc-secondary dark:border-ulc-dark-border dark:bg-ulc-dark-muted/35 dark:text-ulc-dark-secondary">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ulc-primary dark:text-ulc-dark-accent" />
+          <span>
+            Lưu ý: Tài liệu đã có ít nhất 1 thành viên được duyệt quyền tải sẽ không thể tự xóa bởi chủ sở hữu.
+          </span>
+        </div>
+      </section>
+    ) : (
+      <section
+        aria-label="Yêu cầu tải chờ duyệt"
+        className="ulc-card flex flex-wrap items-center justify-between gap-2.5 px-5 py-3"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="text-sm font-bold text-ulc-text dark:text-ulc-dark-text">
+            Yêu cầu tải chờ duyệt
+          </h3>
+          <span className="rounded-ulc-badge bg-ulc-muted px-2.5 py-0.5 text-[11px] font-semibold text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary">
+            0 chờ duyệt
+          </span>
+          <span className="text-xs text-ulc-secondary dark:text-ulc-dark-secondary">
+            · Hiện không có yêu cầu nào đang chờ xử lý.
+          </span>
+        </div>
+
+        {reviewableRequests.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setRequestQueueTab('all')
+              setShowEmptyApprovalDetails(true)
+            }}
+            className={outlineNeutralBtnClass}
+          >
+            <span>Xem lịch sử ({reviewableRequests.length})</span>
+          </button>
+        )}
+      </section>
+    )
+  ) : null
+
   return (
     <div className="flex flex-col gap-5">
-      {/* Banner chế độ giả lập + Bộ chuyển vai trò cho Reviewer TV-08 */}
+      {/* Banner chế độ giả lập + Bộ chuyển vai trò cho Reviewer */}
       {isMockMode && !isPendingApproval && (
         <section
           aria-label="Chế độ giả lập và bộ chuyển vai trò kiểm thử tài liệu"
@@ -736,7 +964,7 @@ export default function RoomDocumentsTab({
                 </div>
                 <p className="text-xs leading-[18px] text-ulc-secondary dark:text-ulc-dark-secondary">
                   {fallbackReason ||
-                    'Hỗ trợ Reviewer TV-08 chuyển nhanh vai trò để kiểm thử đầy đủ Upload, Xem trước bảo mật (AC-08), Duyệt tải & Xóa mềm 24h (OPEN-01) và Thu hồi quyền khi rời phòng (OPEN-05).'}
+                    'Hỗ trợ chuyển nhanh vai trò để kiểm thử tải lên, xem trước bảo mật, duyệt tải, xóa trong 24 giờ và thu hồi quyền khi rời phòng.'}
                 </p>
               </div>
             </div>
@@ -768,10 +996,10 @@ export default function RoomDocumentsTab({
                     setMockRole(option.value)
                   }}
                   className={[
-                    'rounded-ulc-sm px-2.5 py-1.5 text-xs font-semibold transition-colors',
+                    'rounded-ulc-sm border px-2.5 py-1.5 text-xs font-semibold transition-colors',
                     isSelected
-                      ? 'bg-ulc-primary text-white dark:bg-ulc-dark-accent dark:text-ulc-dark-bg'
-                      : 'border border-ulc-border bg-ulc-surface text-ulc-secondary hover:text-ulc-text dark:border-ulc-dark-border dark:bg-ulc-dark-surface dark:text-ulc-dark-secondary dark:hover:text-ulc-dark-text',
+                      ? 'border-ulc-primary bg-ulc-primary text-white dark:border-ulc-dark-accent/35 dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent'
+                      : 'border-ulc-border bg-ulc-surface text-ulc-secondary hover:text-ulc-text dark:border-ulc-dark-border dark:bg-ulc-dark-surface dark:text-ulc-dark-secondary dark:hover:text-ulc-dark-text',
                   ].join(' ')}
                 >
                   {option.label}
@@ -782,23 +1010,23 @@ export default function RoomDocumentsTab({
         </section>
       )}
 
-      {/* Trạng thái 1: Phòng đang chờ Admin duyệt */}
+      {/* Trạng thái 1: Phòng đang chờ phê duyệt */}
       {isPendingApproval && (
         <section className="ulc-card flex flex-col items-start gap-3 p-6">
           <span className="inline-flex items-center gap-1.5 rounded-ulc-badge bg-ulc-warning-bg px-3 py-1 text-xs font-semibold text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning">
             <Clock className="h-3.5 w-3.5" />
-            <span>Phòng đang chờ phê duyệt</span>
+            <span>Chờ phê duyệt</span>
           </span>
           <h2 className="text-base font-bold text-ulc-text dark:text-ulc-dark-text">
-            Kho tài liệu chưa mở do phòng đang ở trạng thái Pending Approval
+            Kho tài liệu chưa mở do phòng đang chờ phê duyệt
           </h2>
           <p className="text-sm leading-[21px] text-ulc-secondary dark:text-ulc-dark-secondary">
-            Sau khi Admin khoa hoặc Admin trường phê duyệt phòng học, thành viên có thể tải lên, xem trước bảo mật và yêu cầu tải tài liệu tại đây.
+            Sau khi nhà trường phê duyệt phòng học, thành viên có thể tải lên, xem trước bảo mật và yêu cầu tải tài liệu tại đây.
           </p>
         </section>
       )}
 
-      {/* Trạng thái 2: [OPEN-05 / FR-FILE-07] Chặn truy cập khi không phải thành viên ACTIVE */}
+      {/* Trạng thái 2: Chặn truy cập khi không phải thành viên đang hoạt động */}
       {!isPendingApproval && !effectiveViewer.isMember && (
         <section className="ulc-card flex flex-col items-start gap-4 p-6 sm:p-8">
           <div className="flex h-11 w-11 items-center justify-center rounded-ulc-md bg-ulc-danger-bg text-ulc-danger dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger">
@@ -807,10 +1035,10 @@ export default function RoomDocumentsTab({
 
           <div className="flex flex-col gap-1.5">
             <h2 className="text-lg font-bold text-ulc-text dark:text-ulc-dark-text">
-              Quyền xem và tải tài liệu chỉ dành cho thành viên đang hoạt động (OPEN-05)
+              Quyền xem và tải tài liệu chỉ dành cho thành viên đang hoạt động
             </h2>
             <p className="max-w-2xl text-sm leading-[21px] text-ulc-secondary dark:text-ulc-dark-secondary">
-              Theo quy định bảo mật <strong>BR-14 &amp; OPEN-05</strong>, chỉ thành viên đang hoạt động trong phòng mới được xem danh sách, xem trước bảo mật hoặc tải tài liệu. Ngay khi bạn rời phòng, toàn bộ quyền xem và các yêu cầu tải đang chờ/đã duyệt trên hệ thống đều bị thu hồi tức thì.
+              Chỉ thành viên đang hoạt động trong phòng mới được xem danh sách, xem trước bảo mật hoặc tải tài liệu. Ngay khi bạn rời phòng, toàn bộ quyền xem và các yêu cầu tải đang chờ hoặc đã duyệt sẽ tự động bị thu hồi.
             </p>
           </div>
 
@@ -848,7 +1076,7 @@ export default function RoomDocumentsTab({
         </section>
       )}
 
-      {/* Trạng thái 3: Thành viên ACTIVE đang xem Tab Tài liệu */}
+      {/* Trạng thái 3: Thành viên đang hoạt động xem Tab Tài liệu */}
       {!isPendingApproval && effectiveViewer.isMember && (
         <>
           {/* Thanh tiêu đề + thống kê nhanh + bộ lọc + nút Upload */}
@@ -861,11 +1089,11 @@ export default function RoomDocumentsTab({
                   </h2>
                   <span className="inline-flex items-center gap-1 rounded-ulc-badge bg-ulc-accent-soft px-2.5 py-0.5 text-[11px] font-semibold text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent">
                     <ShieldCheck className="h-3 w-3" />
-                    <span>Bảo mật AC-08</span>
+                    <span>Xem trước bảo mật</span>
                   </span>
                 </div>
                 <p className="text-xs leading-[18px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                  Xem trước trực tiếp có watermark bảo mật. Muốn tải tệp gốc cần được Chủ tài liệu hoặc Trưởng/Phó nhóm phê duyệt.
+                  Xem trước trực tiếp có dấu định danh bảo mật. Muốn tải tệp gốc cần được Chủ tài liệu hoặc Trưởng/Phó nhóm phê duyệt.
                 </p>
               </div>
 
@@ -951,10 +1179,10 @@ export default function RoomDocumentsTab({
                       type="button"
                       onClick={() => setTypeFilter(filterItem.value)}
                       className={[
-                        'rounded-ulc-sm px-3 py-1.5 text-xs font-semibold transition-colors',
+                        'rounded-ulc-sm border px-3 py-1.5 text-xs font-semibold transition-colors',
                         isActive
-                          ? 'bg-ulc-primary text-white dark:bg-ulc-dark-accent dark:text-ulc-dark-bg'
-                          : 'bg-ulc-muted text-ulc-secondary hover:text-ulc-text dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary dark:hover:text-ulc-dark-text',
+                          ? 'border-ulc-primary bg-ulc-primary text-white dark:border-ulc-dark-accent/35 dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent'
+                          : 'border-transparent bg-ulc-muted text-ulc-secondary hover:text-ulc-text dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary dark:hover:text-ulc-dark-text',
                       ].join(' ')}
                     >
                       {filterItem.label}
@@ -965,186 +1193,8 @@ export default function RoomDocumentsTab({
             </div>
           </section>
 
-          {/* Mục Duyệt yêu cầu tải (dành cho Chủ tài liệu / Trưởng nhóm / Phó nhóm) */}
-          {showApprovalSection && (
-            <section
-              aria-label="Yêu cầu tải chờ duyệt"
-              className="ulc-card overflow-hidden"
-            >
-              <div className="flex flex-col justify-between gap-2.5 border-b border-ulc-border px-5 py-3.5 dark:border-ulc-dark-border sm:flex-row sm:items-center">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-[15px] font-bold text-ulc-text dark:text-ulc-dark-text">
-                    Yêu cầu tải chờ duyệt
-                  </h3>
-                  <span
-                    className={[
-                      'rounded-ulc-badge px-2.5 py-0.5 text-[11px] font-bold',
-                      pendingReviewRequests.length > 0
-                        ? 'bg-ulc-warning-bg text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning'
-                        : 'bg-ulc-muted text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary',
-                    ].join(' ')}
-                  >
-                    {pendingReviewRequests.length} chờ duyệt
-                  </span>
-                </div>
-
-                <div className="inline-flex rounded-ulc-sm border border-ulc-border bg-ulc-muted p-0.5 dark:border-ulc-dark-border dark:bg-ulc-dark-muted">
-                  <button
-                    type="button"
-                    onClick={() => setRequestQueueTab('pending')}
-                    className={[
-                      'rounded-[6px] px-2.5 py-1 text-xs font-semibold transition-colors',
-                      requestQueueTab === 'pending'
-                        ? 'bg-ulc-surface text-ulc-primary shadow-sm dark:bg-ulc-dark-surface dark:text-ulc-dark-accent'
-                        : 'text-ulc-secondary hover:text-ulc-text dark:text-ulc-dark-secondary dark:hover:text-ulc-dark-text',
-                    ].join(' ')}
-                  >
-                    Chờ duyệt ({pendingReviewRequests.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRequestQueueTab('all')}
-                    className={[
-                      'rounded-[6px] px-2.5 py-1 text-xs font-semibold transition-colors',
-                      requestQueueTab === 'all'
-                        ? 'bg-ulc-surface text-ulc-primary shadow-sm dark:bg-ulc-dark-surface dark:text-ulc-dark-accent'
-                        : 'text-ulc-secondary hover:text-ulc-text dark:text-ulc-dark-secondary dark:hover:text-ulc-dark-text',
-                    ].join(' ')}
-                  >
-                    Lịch sử ({reviewableRequests.length})
-                  </button>
-                </div>
-              </div>
-
-              {displayedReviewRequests.length === 0 ? (
-                <div className="px-5 py-6 text-center text-xs text-ulc-secondary dark:text-ulc-dark-secondary">
-                  {requestQueueTab === 'pending'
-                    ? 'Hiện không có yêu cầu tải nào đang chờ phê duyệt.'
-                    : 'Chưa phát sinh yêu cầu tải tài liệu nào trong phòng.'}
-                </div>
-              ) : (
-                <ul className="divide-y divide-ulc-border dark:divide-ulc-dark-border">
-                  {displayedReviewRequests.map((reqItem) => {
-                    const statusBadge = getDownloadStatusBadge(reqItem.status)
-                    const isDeciding = busyKey === `decide-${reqItem.downloadReqId}`
-
-                    return (
-                      <li
-                        key={reqItem.downloadReqId}
-                        className="flex flex-col justify-between gap-3 px-5 py-4 sm:flex-row sm:items-center"
-                      >
-                        <div className="flex min-w-0 items-start gap-3">
-                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-ulc-accent-soft text-xs font-bold text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent">
-                            {getInitials(reqItem.requesterName)}
-                          </span>
-
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-sm font-bold text-ulc-text dark:text-ulc-dark-text">
-                                {reqItem.requesterName}
-                              </span>
-                              {reqItem.requesterStudentId && (
-                                <span className="text-xs text-ulc-secondary dark:text-ulc-dark-secondary">
-                                  ({reqItem.requesterStudentId})
-                                </span>
-                              )}
-                              <span
-                                className={`rounded-ulc-badge px-2 py-0.5 text-[11px] font-semibold ${statusBadge.className}`}
-                              >
-                                {statusBadge.label}
-                              </span>
-                            </div>
-
-                            <p className="mt-0.5 text-xs text-ulc-secondary dark:text-ulc-dark-secondary">
-                              Xin tải:{' '}
-                              <strong className="font-semibold text-ulc-text dark:text-ulc-dark-text">
-                                {reqItem.fileTitle || reqItem.fileName}
-                              </strong>{' '}
-                              · {formatDateTime(reqItem.createdAt)}
-                            </p>
-
-                            {reqItem.reason && (
-                              <p className="mt-1.5 rounded-ulc-sm bg-ulc-muted/80 px-2.5 py-1.5 text-xs italic text-ulc-text dark:bg-ulc-dark-muted/80 dark:text-ulc-dark-text">
-                                “{reqItem.reason}”
-                              </p>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="flex shrink-0 flex-wrap items-center gap-2">
-                          {reqItem.status === DOWNLOAD_REQUEST_STATUS.PENDING && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleDecideRequest(
-                                    reqItem,
-                                    DOWNLOAD_REQUEST_STATUS.APPROVED,
-                                  )
-                                }
-                                disabled={Boolean(busyKey)}
-                                className={outlineSuccessBtnClass}
-                              >
-                                {isDeciding ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                  <Check className="h-3.5 w-3.5" />
-                                )}
-                                <span>Duyệt</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleDecideRequest(
-                                    reqItem,
-                                    DOWNLOAD_REQUEST_STATUS.REJECTED,
-                                  )
-                                }
-                                disabled={Boolean(busyKey)}
-                                className={outlineDangerBtnClass}
-                              >
-                                <X className="h-3.5 w-3.5" />
-                                <span>Từ chối</span>
-                              </button>
-                            </>
-                          )}
-
-                          {reqItem.status === DOWNLOAD_REQUEST_STATUS.APPROVED && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleDecideRequest(
-                                  reqItem,
-                                  DOWNLOAD_REQUEST_STATUS.REVOKED,
-                                )
-                              }
-                              disabled={Boolean(busyKey)}
-                              className={outlineNeutralBtnClass}
-                            >
-                              {isDeciding ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              ) : (
-                                <Ban className="h-3.5 w-3.5" />
-                              )}
-                              <span>Thu hồi quyền</span>
-                            </button>
-                          )}
-                        </div>
-                      </li>
-                    )
-                  })}
-                </ul>
-              )}
-
-              <div className="flex items-start gap-2 border-t border-ulc-border bg-ulc-muted/40 px-5 py-2.5 text-[11px] text-ulc-secondary dark:border-ulc-dark-border dark:bg-ulc-dark-muted/35 dark:text-ulc-dark-secondary">
-                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ulc-primary dark:text-ulc-dark-accent" />
-                <span>
-                  Lưu ý nghiệp vụ (OPEN-01 / BR-11): Tài liệu đã có ít nhất 1 thành viên được duyệt quyền tải sẽ bị khóa nút Xóa mềm đối với chủ sở hữu.
-                </span>
-              </div>
-            </section>
-          )}
+          {/* Chỉ đưa khối Duyệt yêu cầu tải lên trên khi đang có yêu cầu chờ xử lý */}
+          {hasPendingApprovals && approvalSection}
 
           {/* Danh sách tài liệu — Đủ 4 trạng thái Loading / Error / Empty / Success */}
           <section
@@ -1321,7 +1371,7 @@ export default function RoomDocumentsTab({
                                   <>
                                     <Clock className="h-3.5 w-3.5 shrink-0" />
                                     <span>
-                                      Còn {formatRemainingHours(deleteCheck.remainingMs)} để xóa mềm (chưa có thành viên nào được duyệt tải).
+                                      Còn {formatRemainingHours(deleteCheck.remainingMs)} để xóa tài liệu (chưa có thành viên nào được duyệt tải).
                                     </span>
                                   </>
                                 ) : (
@@ -1379,7 +1429,7 @@ export default function RoomDocumentsTab({
                                 setRequestModalError('')
                               }}
                               disabled={Boolean(busyKey)}
-                              className="inline-flex items-center justify-center gap-1.5 rounded-ulc-sm bg-ulc-accent-soft px-3 py-1.5 text-xs font-semibold leading-4 text-ulc-primary transition-colors hover:bg-[#DCE6FF] disabled:opacity-55 dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent dark:hover:bg-[#283963]"
+                              className="inline-flex items-center justify-center gap-1.5 rounded-ulc-control bg-ulc-primary px-3 py-1.5 text-xs font-semibold leading-4 text-white transition-colors hover:bg-ulc-primary-hover focus:outline-none focus:ring-2 focus:ring-ulc-primary/35 disabled:cursor-not-allowed disabled:opacity-55 dark:focus:ring-ulc-dark-accent/35"
                             >
                               <Send className="h-3.5 w-3.5" />
                               <span>
@@ -1397,7 +1447,7 @@ export default function RoomDocumentsTab({
                               disabled={!deleteCheck.canDelete || Boolean(busyKey)}
                               title={
                                 deleteCheck.canDelete
-                                  ? 'Xóa mềm tài liệu (trong 24 giờ & chưa có lượt duyệt tải)'
+                                  ? 'Xóa tài liệu (trong vòng 24 giờ và chưa có lượt duyệt tải)'
                                   : deleteCheck.reason
                               }
                               className={outlineDangerBtnClass}
@@ -1414,6 +1464,9 @@ export default function RoomDocumentsTab({
               </ul>
             )}
           </section>
+
+          {/* Khi chưa có yêu cầu chờ duyệt, đặt thanh thu gọn dưới Danh sách tài liệu */}
+          {!hasPendingApprovals && approvalSection}
 
           {/* Lịch sử yêu cầu tải của chính người dùng hiện tại */}
           {myRequests.length > 0 && (
@@ -1546,7 +1599,7 @@ export default function RoomDocumentsTab({
                   </label>
                 </p>
                 <p className="text-[11px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                  PDF, DOCX, PNG, JPG, JPEG, WEBP · Tối đa {MAX_DOCUMENT_SIZE_MB}MB (NFR-SEC-03)
+                  PDF, DOCX, PNG, JPG, JPEG, WEBP · Tối đa {MAX_DOCUMENT_SIZE_MB}MB
                 </p>
               </div>
 
@@ -1627,7 +1680,7 @@ export default function RoomDocumentsTab({
               </div>
 
               <p className="rounded-ulc-sm bg-ulc-muted/70 px-3 py-2 text-[11px] leading-[16px] text-ulc-secondary dark:bg-ulc-dark-muted/70 dark:text-ulc-dark-secondary">
-                Tài liệu sau khi tải lên sẽ hiển thị ở chế độ <strong>Xem trước bảo mật (AC-08)</strong>. Bạn có thể xóa mềm trong vòng <strong>24 giờ</strong> khi chưa có ai được duyệt tải (OPEN-01).
+                Tài liệu sau khi tải lên sẽ hiển thị ở chế độ <strong>Xem trước bảo mật</strong>. Bạn có thể xóa tài liệu trong vòng <strong>24 giờ</strong> khi chưa có thành viên nào được duyệt tải.
               </p>
 
               <div className="flex items-center justify-end gap-2.5">
@@ -1730,12 +1783,12 @@ export default function RoomDocumentsTab({
               </div>
             </div>
 
-            {/* Thanh chú thích bảo mật AC-08 */}
+            {/* Thanh chú thích xem trước bảo mật */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ulc-border bg-ulc-accent-soft/70 px-5 py-2 text-[11px] text-ulc-primary dark:border-ulc-dark-border dark:bg-ulc-dark-accent-soft/60 dark:text-ulc-dark-accent">
               <div className="flex items-center gap-2 font-medium">
                 <Lock className="h-3.5 w-3.5 shrink-0" />
                 <span>
-                  Trình xem trước bảo mật (AC-08): Ẩn URL tệp gốc, chặn chuột phải cơ bản &amp; gắn dấu định danh người xem.
+                  Chế độ xem trước bảo mật: Ẩn đường dẫn tệp gốc, hạn chế sao chép/chuột phải và gắn dấu định danh người xem.
                 </span>
               </div>
               <span className="font-mono font-semibold">
@@ -1758,7 +1811,7 @@ export default function RoomDocumentsTab({
               onContextMenu={(event) => {
                 event.preventDefault()
                 flashSecurityWarning(
-                  'Chuột phải bị vô hiệu hóa trong chế độ xem trước bảo mật (AC-08).',
+                  'Chuột phải bị vô hiệu hóa trong chế độ xem trước bảo mật.',
                 )
               }}
               onCopy={(event) => {
@@ -1795,7 +1848,7 @@ export default function RoomDocumentsTab({
                     />
                   ) : previewContent?.kind === 'image' &&
                     previewContent?.blobUrl ? (
-                    <div className="flex min-h-[380px] items-center justify-center overflow-auto p-4">
+                    <div className="flex min-h-[380px] overflow-auto p-4">
                       <img
                         src={previewContent.blobUrl}
                         alt={previewDoc.title || previewDoc.fileName}
@@ -1804,7 +1857,7 @@ export default function RoomDocumentsTab({
                           width: `${previewZoom}%`,
                           maxWidth: 'none',
                         }}
-                        className="pointer-events-none select-none rounded-ulc-sm object-contain transition-all duration-150"
+                        className="pointer-events-none m-auto shrink-0 select-none rounded-ulc-sm object-contain transition-all duration-150"
                       />
                     </div>
                   ) : currentPreviewPage ? (
@@ -2032,7 +2085,7 @@ export default function RoomDocumentsTab({
               )}
 
               <p className="text-[11px] leading-[16px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                Sau khi Chủ tài liệu hoặc Trưởng/Phó nhóm chấp thuận, nút <strong>Tải xuống</strong> sẽ xuất hiện ngay trên mục tài liệu này (BR-14).
+                Sau khi Chủ tài liệu hoặc Trưởng/Phó nhóm chấp thuận, nút <strong>Tải xuống</strong> sẽ xuất hiện ngay trên mục tài liệu này.
               </p>
 
               <div className="flex items-center justify-end gap-2.5 pt-1">
@@ -2096,7 +2149,7 @@ export default function RoomDocumentsTab({
             </p>
 
             <p className="mt-2 rounded-ulc-sm bg-ulc-muted/80 px-3 py-2 text-xs leading-[18px] text-ulc-secondary dark:bg-ulc-dark-muted/80 dark:text-ulc-dark-secondary">
-              Theo quy định <strong>OPEN-01 &amp; BR-11</strong>, thao tác này thực hiện <strong>xóa mềm (Soft-delete)</strong>: tài liệu sẽ bị ẩn ngay khỏi giao diện phòng học, trong khi metadata gốc vẫn được lưu trong CSDL phục vụ kiểm duyệt &amp; AuditLog.
+              Tài liệu sẽ bị ẩn ngay khỏi danh sách tài liệu của phòng học, đồng thời hệ thống vẫn lưu lại thông tin lịch sử phục vụ đối soát khi cần.
             </p>
 
             <div className="mt-6 flex items-center justify-end gap-2.5">

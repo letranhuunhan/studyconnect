@@ -253,7 +253,7 @@ export default function RoomsPage() {
                 </h2>
                 <span className="inline-flex items-center gap-1.5 rounded-ulc-badge bg-ulc-warning-bg px-3 py-1 text-xs font-semibold leading-[17px] text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning">
                   <Clock className="h-3.5 w-3.5" />
-                  <span>Pending Approval</span>
+                  <span>Chờ phê duyệt</span>
                 </span>
               </div>
               <p className="text-[13px] leading-[18px] text-ulc-secondary dark:text-ulc-dark-secondary">
@@ -274,7 +274,7 @@ export default function RoomsPage() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1 rounded-ulc-badge bg-ulc-warning-bg px-2.5 py-[5px] text-xs font-semibold leading-[17px] text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning">
                         <Clock className="h-3 w-3" />
-                        <span>Pending Approval</span>
+                        <span>Chờ phê duyệt</span>
                       </span>
                       <span
                         className={

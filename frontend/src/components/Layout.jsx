@@ -1,6 +1,7 @@
 import {
   BookOpen,
   ClipboardCheck,
+  HeartHandshake,
   KeyRound,
   LogIn,
   Menu,
@@ -19,6 +20,7 @@ import NotificationDropdown from './NotificationDropdown'
 const workspaceNavItems = [
   { to: '/rooms', label: 'Khám phá phòng', icon: Search, end: true },
   { to: '/rooms/create', label: 'Tạo phòng', icon: Plus, end: false },
+  { to: '/contributions', label: 'Đánh giá đóng góp', icon: HeartHandshake, end: false },
 ]
 const authNavItems = [
   { to: '/login', label: 'Đăng nhập', icon: LogIn },
@@ -46,6 +48,7 @@ const adminNavItems = [
 const ROUTE_BREADCRUMBS = {
   '/rooms': 'Cộng đồng  /  Phòng học',
   '/rooms/create': 'Cộng đồng  /  Phòng học',
+  '/contributions': 'Nhóm học  /  Đánh giá đóng góp',
   '/login': 'Tài khoản  /  Đăng nhập',
   '/register': 'Tài khoản  /  Đăng ký',
   '/verify-otp': 'Tài khoản  /  Xác thực OTP',
@@ -66,7 +69,10 @@ export default function Layout() {
     item.roles.includes(session?.user?.role),
   )
   const breadcrumb =
-    ROUTE_BREADCRUMBS[location.pathname] || 'Cộng đồng  /  Phòng học'
+    ROUTE_BREADCRUMBS[location.pathname] ||
+    (location.pathname.endsWith('/contributions')
+      ? ROUTE_BREADCRUMBS['/contributions']
+      : 'Cộng đồng  /  Phòng học')
 
   const isAuthRoute = ['/login', '/register', '/verify-otp'].includes(
     location.pathname,
