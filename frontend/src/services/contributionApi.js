@@ -53,6 +53,8 @@ export const REVIEW_ERROR_MESSAGES = {
 export const MAX_CRITERIA_SCORE_DEVIATION = 1
 
 function toNumber(value) {
+  // Number(null) = 0 và Number(true) = 1 nên phải loại trước, để điểm chưa có hiển thị "—" thay vì 0.00
+  if (value == null || value === '' || typeof value === 'boolean') return null
   const number = Number(value)
   return Number.isFinite(number) ? number : null
 }
