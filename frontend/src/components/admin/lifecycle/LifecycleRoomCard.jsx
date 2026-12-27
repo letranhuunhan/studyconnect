@@ -9,8 +9,10 @@ import {
   Users,
 } from 'lucide-react'
 import {
+  ARCHIVED_RETENTION_DAYS,
   LIFECYCLE_ROOM_STATUS,
   LIFECYCLE_STATUS_LABELS,
+  getArchiveRetentionInfo,
 } from '../../../services/adminRoomLifecycleApi'
 import ArchivedRetentionPanel from './ArchivedRetentionPanel'
 import {
@@ -55,6 +57,10 @@ export default function LifecycleRoomCard({
     room.status === LIFECYCLE_ROOM_STATUS.FULL
   const isLocked = room.status === LIFECYCLE_ROOM_STATUS.LOCKED
   const isArchived = room.status === LIFECYCLE_ROOM_STATUS.ARCHIVED
+  const retention = isArchived
+    ? getArchiveRetentionInfo(room.archivedAt, referenceTimeMs)
+    : null
+  const isRestoreExpired = Boolean(retention?.hasReachedMinimum)
 
   return (
     <article className="ulc-card flex flex-col gap-4 p-5">
@@ -221,14 +227,28 @@ export default function LifecycleRoomCard({
           )}
 
           {isArchived && isSchoolAdmin && (
-            <button
-              type="button"
-              onClick={() => onRestore(room)}
-              className={SMALL_SUCCESS_BUTTON_CLASS}
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Khôi phục phòng
-            </button>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {isRestoreExpired && (
+                <span className="inline-flex items-center gap-1.5 rounded-ulc-sm bg-ulc-muted px-3 py-1.5 text-xs font-medium text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary">
+                  <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                  Đã quá thời hạn {ARCHIVED_RETENTION_DAYS} ngày, không thể khôi phục
+                </span>
+              )}
+              <button
+                type="button"
+                disabled={isRestoreExpired}
+                title={
+                  isRestoreExpired
+                    ? `Phòng đã quá thời hạn lưu trữ ${ARCHIVED_RETENTION_DAYS} ngày, không thể khôi phục`
+                    : 'Khôi phục phòng đã lưu trữ'
+                }
+                onClick={() => onRestore(room)}
+                className={SMALL_SUCCESS_BUTTON_CLASS}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Khôi phục phòng
+              </button>
+            </div>
           )}
 
           {isArchived && !isSchoolAdmin && (

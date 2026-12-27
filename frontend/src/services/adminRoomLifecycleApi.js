@@ -44,6 +44,7 @@ export const INACTIVITY_WARNING_DAYS = 14
 export const INACTIVITY_ARCHIVE_DAYS = 21
 export const MIN_REASON_LENGTH = 3
 export const MAX_REASON_LENGTH = 1000
+export const MAX_RESTORE_REASON_LENGTH = 500
 
 const ADMIN_GROUPS_PATH = '/api/admin/study-groups'
 const DEPARTMENTS_PATH = '/api/study-groups/departments'
@@ -219,7 +220,11 @@ export function getArchiveRetentionInfo(archivedAt, nowMs = Date.now()) {
   }
 }
 
-function validateReason(reason, requiredMessage) {
+function validateReason(
+  reason,
+  requiredMessage,
+  maxLength = MAX_REASON_LENGTH,
+) {
   const trimmed = (reason || '').trim()
   if (!trimmed) {
     throw new ApiError(requiredMessage, {
@@ -236,9 +241,9 @@ function validateReason(reason, requiredMessage) {
       },
     )
   }
-  if (trimmed.length > MAX_REASON_LENGTH) {
+  if (trimmed.length > maxLength) {
     throw new ApiError(
-      `Lý do không được vượt quá ${MAX_REASON_LENGTH} ký tự.`,
+      `Lý do không được vượt quá ${maxLength} ký tự.`,
       {
         status: 400,
         errorCode: 'INVALID_REQUEST',
@@ -317,8 +322,8 @@ async function requestLifecycleApi(
 
     const isUnmountedFastApiRoute =
       response.status === 404 &&
-      !payload?.errorCode &&
-      payload?.detail === 'Not Found'
+      (payload?.errorCode === 'ROUTE_NOT_FOUND' ||
+        (!payload?.errorCode && payload?.detail === 'Not Found'))
 
     const detailMessage = extractValidationDetail(
       payload,
@@ -574,6 +579,7 @@ export async function restoreAdminRoom({
   const trimmedReason = validateReason(
     reason,
     'Vui lòng nhập ghi chú / lý do khôi phục phòng học.',
+    MAX_RESTORE_REASON_LENGTH,
   )
 
   if (USE_MOCK_API) {
@@ -591,6 +597,8 @@ export async function restoreAdminRoom({
     },
   )
   const nowIso = new Date().toISOString()
+  const serverRestoredAt =
+    payload?.data?.restoredAt || payload?.data?.restored_at || nowIso
   const updated = normalizeLifecycleRoom({
     ...(roomSnapshot || {}),
     ...(payload?.data || {}),
@@ -603,8 +611,8 @@ export async function restoreAdminRoom({
     archiveReason: '',
     archiveSource: null,
     inactivityWarnedAt: null,
-    lastActivityAt: nowIso,
-    restoredAt: nowIso,
+    lastActivityAt: serverRestoredAt,
+    restoredAt: serverRestoredAt,
     restoreReason: trimmedReason,
   })
   return { room: updated, source: 'api' }

@@ -33,11 +33,11 @@ export const STATUS_BADGE_CLASSES = {
   [LIFECYCLE_ROOM_STATUS.ACTIVE]:
     'bg-ulc-success-bg text-ulc-success dark:bg-ulc-dark-success-bg dark:text-ulc-dark-success',
   [LIFECYCLE_ROOM_STATUS.FULL]:
-    'bg-ulc-accent-soft text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent',
+    'bg-ulc-warning-bg text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning',
   [LIFECYCLE_ROOM_STATUS.LOCKED]:
     'bg-ulc-warning-bg text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning',
   [LIFECYCLE_ROOM_STATUS.ARCHIVED]:
-    'bg-ulc-danger-bg text-ulc-danger dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger',
+    'bg-ulc-muted text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary',
 }
 
 export const DANGER_BUTTON_CLASS =

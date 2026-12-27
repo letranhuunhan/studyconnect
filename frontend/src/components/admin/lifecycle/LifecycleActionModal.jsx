@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import {
   ARCHIVED_RETENTION_DAYS,
   MAX_REASON_LENGTH,
+  MAX_RESTORE_REASON_LENGTH,
   MIN_REASON_LENGTH,
 } from '../../../services/adminRoomLifecycleApi'
 import {
@@ -108,12 +109,16 @@ export default function LifecycleActionModal({
   }
 
   const config = configByType[dialog.type]
+  const maxReasonLength =
+    dialog.type === 'restore' ? MAX_RESTORE_REASON_LENGTH : MAX_REASON_LENGTH
   const isTooShort =
     config.reasonRequired &&
     trimmed.length > 0 &&
     trimmed.length < MIN_REASON_LENGTH
+  const isTooLong = trimmed.length > maxReasonLength
   const canSubmit =
     !isSubmitting &&
+    !isTooLong &&
     (!config.reasonRequired || trimmed.length >= MIN_REASON_LENGTH)
 
   return (
@@ -200,14 +205,15 @@ export default function LifecycleActionModal({
               {config.reasonLabel}
             </label>
             <span className={`text-xs ${MUTED_TEXT_CLASS}`}>
-              {reason.length}/{MAX_REASON_LENGTH}
+              {reason.length}/{maxReasonLength}
             </span>
           </div>
           <textarea
             id="lifecycle-action-reason"
             rows={4}
-            maxLength={MAX_REASON_LENGTH}
+            maxLength={maxReasonLength}
             value={reason}
+            disabled={isSubmitting}
             onChange={(event) => setReason(event.target.value)}
             placeholder={config.placeholder}
             className="ulc-input resize-y"
@@ -216,6 +222,11 @@ export default function LifecycleActionModal({
             <p className="text-xs text-ulc-danger dark:text-ulc-dark-danger">
               Vui lòng nhập tối thiểu {MIN_REASON_LENGTH} ký tự để ghi nhận đầy
               đủ vào AuditLog.
+            </p>
+          )}
+          {isTooLong && (
+            <p className="text-xs text-ulc-danger dark:text-ulc-dark-danger">
+              Lý do không được vượt quá {maxReasonLength} ký tự.
             </p>
           )}
         </div>

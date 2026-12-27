@@ -19,7 +19,9 @@ export default function ArchivedRetentionPanel({ room, referenceTimeMs }) {
   const sourceLabel =
     room.archiveSource === ARCHIVE_SOURCE.AUTO_INACTIVE
       ? 'Tự động lưu trữ (không hoạt động 14 + 7 ngày)'
-      : 'Giải tán bởi quản trị viên'
+      : room.archiveSource === ARCHIVE_SOURCE.ADMIN_DISSOLVED
+        ? 'Giải tán bởi quản trị viên'
+        : 'Đã chuyển lưu trữ'
 
   return (
     <div className="flex flex-col gap-3 rounded-ulc-md border border-ulc-danger/25 bg-ulc-danger-bg/60 p-3.5 dark:border-ulc-dark-danger/25 dark:bg-ulc-dark-danger-bg/50">
@@ -59,7 +61,7 @@ export default function ArchivedRetentionPanel({ room, referenceTimeMs }) {
           </span>
           <span className={`font-semibold ${STRONG_TEXT_CLASS}`}>
             {retention.hasReachedMinimum
-              ? `Đã lưu ${retention.elapsedDays} ngày · Đã đạt mốc tối thiểu ${ARCHIVED_RETENTION_DAYS} ngày`
+              ? `Đã lưu ${retention.elapsedDays} ngày · Đã quá thời hạn khôi phục ${ARCHIVED_RETENTION_DAYS} ngày`
               : `Đã lưu ${retention.elapsedDays}/${ARCHIVED_RETENTION_DAYS} ngày · Còn ${retention.remainingDays} ngày`}
           </span>
         </div>

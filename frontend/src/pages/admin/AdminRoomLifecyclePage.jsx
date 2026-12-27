@@ -320,9 +320,10 @@ export default function AdminRoomLifecyclePage() {
     return 'Khoa được phân công'
   }, [isDepartmentAdmin, effectiveActor, response.departments, rooms])
 
-  // Phòng theo đúng phạm vi quản lý (lọc thêm tầng client cho chắc chắn khi DepartmentAdmin có departmentId)
+  // Ở chế độ API thật, BE admin_groups đã lọc đúng tất cả khoa mà DepartmentAdmin quản lý (kể cả đa khoa).
+  // Chỉ lọc client-side theo departmentId khi chạy chế độ Mock (USE_MOCK_API === true).
   const scopedRooms = useMemo(() => {
-    if (isDepartmentAdmin && effectiveActor.departmentId) {
+    if (USE_MOCK_API && isDepartmentAdmin && effectiveActor.departmentId) {
       return rooms.filter(
         (room) => room.departmentId === effectiveActor.departmentId,
       )
@@ -498,6 +499,13 @@ export default function AdminRoomLifecyclePage() {
           'Bạn không có quyền thao tác phòng học thuộc khoa khác ngoài phạm vi được phân công.'
         setScopeWarning(friendlyMessage)
         setActionError(friendlyMessage)
+      } else if (error?.status === 409) {
+        setActionError(
+          error?.message ||
+            'Trạng thái phòng học đã thay đổi trên hệ thống. Danh sách đang được tải lại.',
+        )
+        setReferenceTimeMs(Date.now())
+        setReloadKey((key) => key + 1)
       } else {
         setActionError(
           error?.message || 'Thao tác thất bại. Vui lòng thử lại.',
@@ -846,7 +854,8 @@ export default function AdminRoomLifecyclePage() {
             {isSchoolAdmin ? (
               <strong className="text-ulc-primary dark:text-ulc-dark-accent">
                 Với vai trò Admin trường, bạn có thể nhấn &quot;Khôi phục
-                phòng&quot; để đưa phòng hoạt động trở lại.
+                phòng&quot; trong thời hạn {ARCHIVED_RETENTION_DAYS} ngày để đưa
+                phòng hoạt động trở lại.
               </strong>
             ) : (
               <strong className="text-ulc-warning dark:text-ulc-dark-warning">
