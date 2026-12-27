@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  FileText,
   FlaskConical,
   Hourglass,
   Link2,
@@ -23,7 +24,14 @@ import {
   XCircle,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from 'react-router-dom'
+import RoomDocumentsTab from '../components/RoomDocumentsTab'
 import LeaveRoomModal from '../components/room/LeaveRoomModal'
 import RoomActionSidebar from '../components/room/RoomActionSidebar'
 import RoomHeaderCard from '../components/room/RoomHeaderCard'
@@ -35,6 +43,7 @@ import {
   copyTextToClipboard,
   formatCountdown,
 } from '../components/room/roomUtils'
+import { revokeMemberDocumentAccess } from '../services/documentApi'
 import {
   MAX_WAITLIST_SIZE,
   ROOM_PRIVACY,
@@ -62,6 +71,7 @@ export default function RoomDetailPage() {
   const { roomId } = useParams()
   const location = useLocation()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
 
   const [detail, setDetail] = useState(null)
   const [isLoading, setIsLoading] = useState(true)
@@ -78,6 +88,24 @@ export default function RoomDetailPage() {
 
   // Modal xác nhận rời phòng
   const [showLeaveModal, setShowLeaveModal] = useState(false)
+
+  // Đồng bộ tab giữa Tổng quan/Thành viên (T-16) và Tài liệu phòng học (T-26) lên URL (?tab=documents)
+  const activeTab =
+    searchParams.get('tab') === 'documents' ? 'documents' : 'overview'
+  const [documentsCount, setDocumentsCount] = useState(null)
+
+  const handleTabChange = useCallback(
+    (nextTab) => {
+      const nextParams = new URLSearchParams(searchParams)
+      if (nextTab === 'documents') {
+        nextParams.set('tab', 'documents')
+      } else {
+        nextParams.delete('tab')
+      }
+      setSearchParams(nextParams, { replace: true })
+    },
+    [searchParams, setSearchParams],
+  )
 
   // Thông báo Toast & trạng thái copy link
   const [toast, setToast] = useState(null)
@@ -119,11 +147,11 @@ export default function RoomDetailPage() {
 
   // Chặn thao tác khi chưa đăng nhập (NFR-SEC-02) và điều hướng sang /login kèm đường dẫn quay lại
   const redirectToLogin = useCallback(() => {
-    const returnPath = `/rooms/${roomId}`
+    const returnPath = `/rooms/${roomId}${location.search || ''}`
     navigate(`/login?redirect=${encodeURIComponent(returnPath)}`, {
       state: { from: returnPath, redirectTo: returnPath },
     })
-  }, [navigate, roomId])
+  }, [navigate, roomId, location.search])
 
   const applyLoadFailure = useCallback((response) => {
     const code = response?.code || ''
@@ -194,6 +222,7 @@ export default function RoomDetailPage() {
       setIsLoading(true)
       setLoadError(null)
       setActionError('')
+      setDocumentsCount(null)
       setJoinInviteError('')
       setWaitlistInviteError('')
       setForceWaitlistMode(false)
@@ -432,8 +461,15 @@ export default function RoomDetailPage() {
 
   const handleLeaveRoom = async () => {
     const currentRoomName = detail?.room?.name || ''
+    const leavingUserId = detail?.currentUser?.id
     const result = await runAction('leave-room', () => leaveRoom(roomId))
     if (result?.success) {
+      // [OPEN-05 / FR-FILE-07] Chỉ dọn state mock cục bộ khi VITE_USE_MOCK_API === 'true';
+      // ở chế độ API thật, Backend tự thu hồi quyền tải trong POST /leave.
+      if (USE_MOCK_API) {
+        revokeMemberDocumentAccess(roomId, leavingUserId)
+      }
+      setDocumentsCount(null)
       setShowLeaveModal(false)
       if (result.archivedAfterLeave) {
         setDetail(null)
@@ -822,179 +858,275 @@ export default function RoomDetailPage() {
         </div>
       </section>
 
-      {/* Banner nổi bật: Giữ chỗ 24 giờ khi tới lượt người dùng (OPEN-02) */}
-      {waitlistInfo.isUserHoldingSlot && (
-        <section
-          aria-label="Thông báo suất giữ chỗ 24 giờ"
-          className="rounded-ulc-card border border-ulc-primary/30 bg-ulc-primary p-5 text-white dark:border-ulc-dark-accent/30 dark:bg-ulc-primary-dark"
+      {/* Thanh chuyển tab nội bộ phòng học: Tổng quan/Thành viên & Tài liệu */}
+      <nav
+        role="tablist"
+        aria-label="Phân khu chi tiết phòng học"
+        className="flex flex-wrap items-center gap-2 border-b border-ulc-border pb-3 dark:border-ulc-dark-border"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'overview'}
+          aria-controls="room-tabpanel-overview"
+          id="room-tab-overview"
+          onClick={() => handleTabChange('overview')}
+          className={[
+            'inline-flex items-center gap-2 rounded-ulc-control border px-4 py-2 text-xs font-semibold transition-colors',
+            activeTab === 'overview'
+              ? 'border-ulc-primary bg-ulc-primary text-white shadow-sm dark:border-ulc-dark-accent/35 dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent'
+              : 'border-ulc-border bg-ulc-surface text-ulc-secondary hover:bg-ulc-muted hover:text-ulc-text dark:border-ulc-dark-border dark:bg-ulc-dark-surface dark:text-ulc-dark-secondary dark:hover:bg-ulc-dark-muted dark:hover:text-ulc-dark-text',
+          ].join(' ')}
         >
-          <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
-            <div className="flex flex-col gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-ulc-badge bg-ulc-warning-bg px-2.5 py-1 text-[11px] font-bold text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning">
-                  <BellRing className="h-3.5 w-3.5" />
-                  <span>Đang giữ chỗ 24 giờ</span>
-                </span>
-                <span className="text-xs font-medium text-ulc-on-primary-soft dark:text-ulc-dark-on-primary-soft">
-                  Ưu tiên vị trí #1 trong hàng chờ (OPEN-02)
-                </span>
-              </div>
-
-              <h2 className="text-lg font-bold leading-6 text-white sm:text-xl">
-                Phòng đã có 1 suất trống dành riêng cho bạn!
-              </h2>
-              <p className="max-w-2xl text-[13px] leading-[19px] text-ulc-on-primary-soft dark:text-ulc-dark-on-primary-soft">
-                Hệ thống đang giữ chỗ cho bạn trong vòng 24 giờ. Hãy bấm{' '}
-                <strong className="text-white">Xác nhận vào phòng</strong> trước
-                khi đồng hồ đếm về <code className="font-mono">00:00:00</code>,
-                hoặc chọn <strong className="text-white">Từ chối</strong> để
-                nhường ngay cho sinh viên tiếp theo.
-              </p>
-            </div>
-
-            <div className="flex shrink-0 flex-col gap-3 rounded-ulc-md border border-white/20 bg-white/10 p-4 sm:min-w-[280px]">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ulc-on-primary-soft dark:text-ulc-dark-on-primary-soft">
-                  <Timer className="h-3.5 w-3.5" />
-                  <span>Thời gian còn lại</span>
-                </span>
-              </div>
-
-              <div
-                aria-live="off"
-                className="font-mono text-3xl font-bold tabular-nums tracking-wider text-white"
-              >
-                {formatCountdown(userHoldRemainingMs)}
-              </div>
-
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <button
-                  type="button"
-                  onClick={handleConfirmWaitlistSlot}
-                  disabled={Boolean(busyAction) || isAtGroupLimit}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-ulc-control bg-white px-3.5 py-2 text-xs font-bold text-ulc-primary transition-colors hover:bg-ulc-accent-soft disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {busyAction === 'confirm-slot' ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <UserCheck className="h-3.5 w-3.5" />
-                  )}
-                  <span>Xác nhận vào phòng</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleDeclineWaitlistSlot}
-                  disabled={Boolean(busyAction)}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-ulc-control border border-white/35 bg-transparent px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {busyAction === 'decline-slot' ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <XCircle className="h-3.5 w-3.5" />
-                  )}
-                  <span>Từ chối</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Banner Phòng đang chờ phê duyệt */}
-      {isPendingApproval && (
-        <section
-          role="status"
-          className="flex items-start gap-3 rounded-ulc-card border border-ulc-warning/30 bg-ulc-warning-bg p-4 text-ulc-warning dark:border-ulc-dark-warning/30 dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning"
-        >
-          <Clock className="mt-0.5 h-4 w-4 shrink-0" />
-          <div className="flex flex-col gap-0.5">
-            <h2 className="text-sm font-bold leading-5">
-              Phòng học đang chờ phê duyệt
-            </h2>
-            <p className="text-xs leading-[18px] opacity-90">
-              Phòng sẽ xuất hiện trong kết quả tìm kiếm và cho phép sinh viên
-              tham gia sau khi nhà trường phê duyệt.
-            </p>
-          </div>
-        </section>
-      )}
-
-      {/* Banner Phòng đã đủ sĩ số (mở qua link trực tiếp — OPEN-03 / OPEN-02) */}
-      {isFullState && !membership.isMember && !waitlistInfo.isUserHoldingSlot && (
-        <section
-          role="status"
-          className="flex flex-col justify-between gap-3 rounded-ulc-card border border-ulc-warning/30 bg-ulc-warning-bg px-5 py-4 text-ulc-warning dark:border-ulc-dark-warning/30 dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning sm:flex-row sm:items-center"
-        >
-          <div className="flex items-start gap-3">
-            <Hourglass className="mt-0.5 h-4 w-4 shrink-0" />
-            <div className="flex flex-col gap-0.5">
-              <h2 className="text-sm font-bold leading-5">
-                Phòng đã đủ sĩ số — bạn có thể đăng ký vào Danh sách chờ
-              </h2>
-              <p className="text-xs leading-[18px] opacity-90">
-                Phòng đã đủ sĩ số sẽ được ẩn khỏi danh sách tìm kiếm chung nhưng
-                vẫn mở được qua liên kết trực tiếp (OPEN-03). Danh sách chờ nhận
-                tối đa {waitlistInfo.maxSize || MAX_WAITLIST_SIZE} sinh viên và
-                tự động giữ chỗ 24 giờ cho vị trí #1 khi có thành viên rời phòng
-                (OPEN-02).
-              </p>
-            </div>
-          </div>
-
-          <span className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-ulc-badge bg-white/75 px-3 py-1 text-xs font-semibold text-ulc-warning dark:bg-black/25 dark:text-ulc-dark-warning sm:self-center">
-            <Users className="h-3.5 w-3.5" />
-            <span>
-              Danh sách chờ: {waitlistInfo.count}/{waitlistInfo.maxSize}
-            </span>
-          </span>
-        </section>
-      )}
-
-      {/* Banner Cảnh báo giới hạn < 10 nhóm (BR-03 / AC-03) */}
-      {isAtGroupLimit && !membership.isMember && (
-        <section
-          role="alert"
-          className="flex items-start gap-3 rounded-ulc-card border border-ulc-danger/50 bg-ulc-danger-bg px-5 py-4 text-ulc-danger dark:border-ulc-dark-danger/45 dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger"
-        >
-          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
-          <div className="flex flex-col gap-0.5">
-            <h2 className="text-sm font-bold leading-5">
-              Đã đạt giới hạn tham gia nhóm học ({groupLimit.joinedCount}/
-              {groupLimit.maxGroups} nhóm — BR-03 / AC-03)
-            </h2>
-            <p className="text-xs leading-[18px] opacity-90">
-              Mỗi sinh viên chỉ được tham gia tối đa dưới 10 nhóm học cùng lúc.
-              Nút tham gia phòng và đăng ký Danh sách chờ đang được tạm khóa cho
-              đến khi bạn rời ít nhất 1 nhóm.
-            </p>
-          </div>
-        </section>
-      )}
-
-      {/* Lỗi thao tác gần nhất */}
-      {actionError && (
-        <div
-          role="alert"
-          className="flex items-start justify-between gap-3 rounded-ulc-card border border-ulc-danger/50 bg-ulc-danger-bg px-4 py-3 text-[13px] text-ulc-danger dark:border-ulc-dark-danger/45 dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger"
-        >
-          <div className="flex items-start gap-2.5">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{actionError}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setActionError('')}
-            aria-label="Đóng lỗi"
-            className="rounded-ulc-sm p-0.5 opacity-80 hover:opacity-100"
+          <Users className="h-3.5 w-3.5" />
+          <span>Tổng quan &amp; Thành viên</span>
+          <span
+            className={[
+              'rounded-ulc-badge px-2 py-0.5 text-[10px] font-bold',
+              activeTab === 'overview'
+                ? 'bg-white/20 text-white dark:bg-ulc-dark-bg/45 dark:text-ulc-dark-accent'
+                : 'bg-ulc-muted text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary',
+            ].join(' ')}
           >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      )}
+            {room.currentMembers}/{room.maxMembers}
+          </span>
+        </button>
 
-      {/* Bố cục chính 2 cột (Desktop: 8/12 trái - 4/12 phải) */}
-      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'documents'}
+          aria-controls="room-tabpanel-documents"
+          id="room-tab-documents"
+          onClick={() => handleTabChange('documents')}
+          className={[
+            'inline-flex items-center gap-2 rounded-ulc-control border px-4 py-2 text-xs font-semibold transition-colors',
+            activeTab === 'documents'
+              ? 'border-ulc-primary bg-ulc-primary text-white shadow-sm dark:border-ulc-dark-accent/35 dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent'
+              : 'border-ulc-border bg-ulc-surface text-ulc-secondary hover:bg-ulc-muted hover:text-ulc-text dark:border-ulc-dark-border dark:bg-ulc-dark-surface dark:text-ulc-dark-secondary dark:hover:bg-ulc-dark-muted dark:hover:text-ulc-dark-text',
+          ].join(' ')}
+        >
+          <FileText className="h-3.5 w-3.5" />
+          <span>Tài liệu</span>
+          {typeof documentsCount === 'number' && (
+            <span
+              className={[
+                'rounded-ulc-badge px-2 py-0.5 text-[10px] font-bold',
+                activeTab === 'documents'
+                  ? 'bg-white/20 text-white dark:bg-ulc-dark-bg/45 dark:text-ulc-dark-accent'
+                  : 'bg-ulc-muted text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary',
+              ].join(' ')}
+            >
+              {documentsCount}
+            </span>
+          )}
+        </button>
+      </nav>
+
+      {/* Nội dung theo tab đang chọn */}
+      {activeTab === 'documents' ? (
+        <div
+          id="room-tabpanel-documents"
+          role="tabpanel"
+          aria-labelledby="room-tab-documents"
+        >
+          <RoomDocumentsTab
+            key={room.id}
+            room={room}
+            currentUser={currentUser}
+            isAuthenticated={isAuthenticated}
+            isMember={membership.isMember}
+            isPendingApproval={isPendingApproval}
+            onNotify={showToast}
+            onNavigateOverview={() => handleTabChange('overview')}
+            onRequireLogin={redirectToLogin}
+            onDocumentCountChange={setDocumentsCount}
+          />
+        </div>
+      ) : (
+        <div
+          id="room-tabpanel-overview"
+          role="tabpanel"
+          aria-labelledby="room-tab-overview"
+          className="flex flex-col gap-6"
+        >
+          {/* Banner nổi bật: Giữ chỗ 24 giờ khi tới lượt người dùng (OPEN-02) */}
+          {waitlistInfo.isUserHoldingSlot && (
+            <section
+              aria-label="Thông báo suất giữ chỗ 24 giờ"
+              className="rounded-ulc-card border border-ulc-primary/30 bg-ulc-primary p-5 text-white dark:border-ulc-dark-accent/30 dark:bg-ulc-primary-dark"
+            >
+              <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-ulc-badge bg-ulc-warning-bg px-2.5 py-1 text-[11px] font-bold text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning">
+                      <BellRing className="h-3.5 w-3.5" />
+                      <span>Đang giữ chỗ 24 giờ</span>
+                    </span>
+                    <span className="text-xs font-medium text-ulc-on-primary-soft dark:text-ulc-dark-on-primary-soft">
+                      Ưu tiên vị trí #1 trong hàng chờ (OPEN-02)
+                    </span>
+                  </div>
+
+                  <h2 className="text-lg font-bold leading-6 text-white sm:text-xl">
+                    Phòng đã có 1 suất trống dành riêng cho bạn!
+                  </h2>
+                  <p className="max-w-2xl text-[13px] leading-[19px] text-ulc-on-primary-soft dark:text-ulc-dark-on-primary-soft">
+                    Hệ thống đang giữ chỗ cho bạn trong vòng 24 giờ. Hãy bấm{' '}
+                    <strong className="text-white">Xác nhận vào phòng</strong>{' '}
+                    trước khi đồng hồ đếm về{' '}
+                    <code className="font-mono">00:00:00</code>, hoặc chọn{' '}
+                    <strong className="text-white">Từ chối</strong> để nhường
+                    ngay cho sinh viên tiếp theo.
+                  </p>
+                </div>
+
+                <div className="flex shrink-0 flex-col gap-3 rounded-ulc-md border border-white/20 bg-white/10 p-4 sm:min-w-[280px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ulc-on-primary-soft dark:text-ulc-dark-on-primary-soft">
+                      <Timer className="h-3.5 w-3.5" />
+                      <span>Thời gian còn lại</span>
+                    </span>
+                  </div>
+
+                  <div
+                    aria-live="off"
+                    className="font-mono text-3xl font-bold tabular-nums tracking-wider text-white"
+                  >
+                    {formatCountdown(userHoldRemainingMs)}
+                  </div>
+
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <button
+                      type="button"
+                      onClick={handleConfirmWaitlistSlot}
+                      disabled={Boolean(busyAction) || isAtGroupLimit}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-ulc-control bg-white px-3.5 py-2 text-xs font-bold text-ulc-primary transition-colors hover:bg-ulc-accent-soft disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {busyAction === 'confirm-slot' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <UserCheck className="h-3.5 w-3.5" />
+                      )}
+                      <span>Xác nhận vào phòng</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleDeclineWaitlistSlot}
+                      disabled={Boolean(busyAction)}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-ulc-control border border-white/35 bg-transparent px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {busyAction === 'decline-slot' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <XCircle className="h-3.5 w-3.5" />
+                      )}
+                      <span>Từ chối</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* Banner Phòng đang chờ phê duyệt */}
+          {isPendingApproval && (
+            <section
+              role="status"
+              className="flex items-start gap-3 rounded-ulc-card border border-ulc-warning/30 bg-ulc-warning-bg p-4 text-ulc-warning dark:border-ulc-dark-warning/30 dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning"
+            >
+              <Clock className="mt-0.5 h-4 w-4 shrink-0" />
+              <div className="flex flex-col gap-0.5">
+                <h2 className="text-sm font-bold leading-5">
+                  Phòng học đang chờ phê duyệt
+                </h2>
+                <p className="text-xs leading-[18px] opacity-90">
+                  Phòng sẽ xuất hiện trong kết quả tìm kiếm và cho phép sinh
+                  viên tham gia sau khi nhà trường phê duyệt.
+                </p>
+              </div>
+            </section>
+          )}
+
+          {/* Banner Phòng đã đủ sĩ số (mở qua link trực tiếp — OPEN-03 / OPEN-02) */}
+          {isFullState &&
+            !membership.isMember &&
+            !waitlistInfo.isUserHoldingSlot && (
+              <section
+                role="status"
+                className="flex flex-col justify-between gap-3 rounded-ulc-card border border-ulc-warning/30 bg-ulc-warning-bg px-5 py-4 text-ulc-warning dark:border-ulc-dark-warning/30 dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning sm:flex-row sm:items-center"
+              >
+                <div className="flex items-start gap-3">
+                  <Hourglass className="mt-0.5 h-4 w-4 shrink-0" />
+                  <div className="flex flex-col gap-0.5">
+                    <h2 className="text-sm font-bold leading-5">
+                      Phòng đã đủ sĩ số — bạn có thể đăng ký vào Danh sách chờ
+                    </h2>
+                    <p className="text-xs leading-[18px] opacity-90">
+                      Phòng đã đủ sĩ số sẽ được ẩn khỏi danh sách tìm kiếm chung
+                      nhưng vẫn mở được qua liên kết trực tiếp (OPEN-03). Danh
+                      sách chờ nhận tối đa{' '}
+                      {waitlistInfo.maxSize || MAX_WAITLIST_SIZE} sinh viên và
+                      tự động giữ chỗ 24 giờ cho vị trí #1 khi có thành viên rời
+                      phòng (OPEN-02).
+                    </p>
+                  </div>
+                </div>
+
+                <span className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-ulc-badge bg-white/75 px-3 py-1 text-xs font-semibold text-ulc-warning dark:bg-black/25 dark:text-ulc-dark-warning sm:self-center">
+                  <Users className="h-3.5 w-3.5" />
+                  <span>
+                    Danh sách chờ: {waitlistInfo.count}/{waitlistInfo.maxSize}
+                  </span>
+                </span>
+              </section>
+            )}
+
+          {/* Banner Cảnh báo giới hạn < 10 nhóm (BR-03 / AC-03) */}
+          {isAtGroupLimit && !membership.isMember && (
+            <section
+              role="alert"
+              className="flex items-start gap-3 rounded-ulc-card border border-ulc-danger/50 bg-ulc-danger-bg px-5 py-4 text-ulc-danger dark:border-ulc-dark-danger/45 dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger"
+            >
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+              <div className="flex flex-col gap-0.5">
+                <h2 className="text-sm font-bold leading-5">
+                  Đã đạt giới hạn tham gia nhóm học ({groupLimit.joinedCount}/
+                  {groupLimit.maxGroups} nhóm — BR-03 / AC-03)
+                </h2>
+                <p className="text-xs leading-[18px] opacity-90">
+                  Mỗi sinh viên chỉ được tham gia tối đa dưới 10 nhóm học cùng
+                  lúc. Nút tham gia phòng và đăng ký Danh sách chờ đang được tạm
+                  khóa cho đến khi bạn rời ít nhất 1 nhóm.
+                </p>
+              </div>
+            </section>
+          )}
+
+          {/* Lỗi thao tác gần nhất */}
+          {actionError && (
+            <div
+              role="alert"
+              className="flex items-start justify-between gap-3 rounded-ulc-card border border-ulc-danger/50 bg-ulc-danger-bg px-4 py-3 text-[13px] text-ulc-danger dark:border-ulc-dark-danger/45 dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{actionError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActionError('')}
+                aria-label="Đóng lỗi"
+                className="rounded-ulc-sm p-0.5 opacity-80 hover:opacity-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          {/* Bố cục chính 2 cột (Desktop: 8/12 trái - 4/12 phải) */}
+          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
         <div className="flex flex-col gap-5 lg:col-span-8">
           <RoomHeaderCard
             room={room}
@@ -1173,7 +1305,9 @@ export default function RoomDetailPage() {
             </section>
           )}
         </aside>
+        </div>
       </div>
+      )}
     </div>
   )
 }
