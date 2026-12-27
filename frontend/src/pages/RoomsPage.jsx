@@ -3,6 +3,8 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   ExternalLink,
   Globe,
@@ -18,7 +20,9 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
+  DEFAULT_ROOMS_PAGE_SIZE,
   FULL_DEMO_ROOM_ID,
+  GROUP_TYPE_OPTIONS,
   ROOM_PRIVACY,
   ROOM_STATUS,
   ROOM_TYPE_FILTER_OPTIONS,
@@ -26,17 +30,64 @@ import {
   getAuthenticatedUser,
   getAvailableFilterOptions,
   getDepartments,
+  getMajorsForDepartment,
   getMyStudyGroups,
   getPendingCreatedRooms,
   searchRooms,
 } from '../services/roomApi'
+
+const SEARCH_DEBOUNCE_MS = 350
 
 const INITIAL_FILTERS = {
   keyword: '',
   subject: '',
   faculty: '',
   major: '',
+  groupType: '',
   privacy: 'all',
+}
+
+const ROOM_STATUS_BADGE_META = {
+  [ROOM_STATUS.ACTIVE]: {
+    label: 'Hoạt động',
+    className:
+      'bg-ulc-success-bg text-ulc-success dark:bg-ulc-dark-success-bg dark:text-ulc-dark-success',
+  },
+  [ROOM_STATUS.FULL]: {
+    label: 'Đã đầy',
+    className:
+      'bg-ulc-warning-bg text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning',
+  },
+  [ROOM_STATUS.PENDING_APPROVAL]: {
+    label: 'Chờ duyệt',
+    className:
+      'bg-ulc-warning-bg text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning',
+  },
+  [ROOM_STATUS.LOCKED]: {
+    label: 'Tạm khóa',
+    className:
+      'bg-ulc-danger-bg text-ulc-danger dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger',
+  },
+  [ROOM_STATUS.ARCHIVED]: {
+    label: 'Đã lưu trữ',
+    className:
+      'bg-ulc-muted text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary',
+  },
+  [ROOM_STATUS.REJECTED]: {
+    label: 'Bị từ chối',
+    className:
+      'bg-ulc-danger-bg text-ulc-danger dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger',
+  },
+}
+
+function getRoomStatusBadgeMeta(status) {
+  return (
+    ROOM_STATUS_BADGE_META[status] || {
+      label: status || 'Hoạt động',
+      className:
+        'bg-ulc-muted text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary',
+    }
+  )
 }
 
 function formatCreatedTime(isoString) {
@@ -76,8 +127,23 @@ export default function RoomsPage() {
   const filterCatalog = useMemo(() => getAvailableFilterOptions(), [])
 
   const [departments, setDepartments] = useState([])
+  const [departmentsLoading, setDepartmentsLoading] = useState(true)
+  const [departmentsError, setDepartmentsError] = useState('')
+  const [deptReloadTick, setDeptReloadTick] = useState(0)
+
   const [filters, setFilters] = useState(INITIAL_FILTERS)
+  const [debouncedKeyword, setDebouncedKeyword] = useState('')
+  const [page, setPage] = useState(1)
+
   const [rooms, setRooms] = useState([])
+  const [discoveredSubjects, setDiscoveredSubjects] = useState([])
+  const [unfilteredActiveTotal, setUnfilteredActiveTotal] = useState(null)
+  const [pagination, setPagination] = useState({
+    page: 1,
+    limit: DEFAULT_ROOMS_PAGE_SIZE,
+    total: 0,
+    totalPages: 1,
+  })
   const [meta, setMeta] = useState({
     total: 0,
     totalActiveAvailable: 0,
@@ -91,20 +157,53 @@ export default function RoomsPage() {
   )
   const [copiedRoomId, setCopiedRoomId] = useState('')
   const copyTimerRef = useRef(null)
+  const listTopRef = useRef(null)
 
   useEffect(() => {
     let isCancelled = false
 
-    const loadCatalogAndMine = async () => {
+    const loadDepartments = async () => {
+      setDepartmentsLoading(true)
+      setDepartmentsError('')
       try {
         const deptList = await getDepartments()
-        if (!isCancelled && Array.isArray(deptList)) {
+        if (isCancelled) return
+        if (Array.isArray(deptList)) {
           setDepartments(deptList)
+        } else {
+          setDepartments([])
+          if (!USE_MOCK_API) {
+            setDepartmentsError(
+              'Không thể tải danh sách khoa từ máy chủ. Vui lòng thử lại.',
+            )
+          }
         }
-      } catch {
-        // Fallback giữ danh sách khoa mặc định nếu không tải được departments
+      } catch (error) {
+        if (isCancelled) return
+        setDepartments([])
+        if (!USE_MOCK_API) {
+          setDepartmentsError(
+            error?.message ||
+              'Không thể tải danh sách khoa từ máy chủ. Vui lòng thử lại.',
+          )
+        }
+      } finally {
+        if (!isCancelled) {
+          setDepartmentsLoading(false)
+        }
       }
+    }
 
+    loadDepartments()
+    return () => {
+      isCancelled = true
+    }
+  }, [deptReloadTick])
+
+  useEffect(() => {
+    let isCancelled = false
+
+    const loadMyPendingRooms = async () => {
       if (!USE_MOCK_API && getAuthenticatedUser()) {
         try {
           const myData = await getMyStudyGroups()
@@ -125,56 +224,86 @@ export default function RoomsPage() {
       }
     }
 
-    loadCatalogAndMine()
+    loadMyPendingRooms()
     return () => {
       isCancelled = true
     }
   }, [])
+
+  // Debounce từ khóa tìm kiếm 350ms để tránh spam API và nhấp nháy spinner khi gõ tiếng Việt
+  useEffect(() => {
+    if (filters.keyword === debouncedKeyword) {
+      return undefined
+    }
+    const timerId = window.setTimeout(() => {
+      setDebouncedKeyword(filters.keyword)
+      setPage(1)
+    }, SEARCH_DEBOUNCE_MS)
+
+    return () => {
+      window.clearTimeout(timerId)
+    }
+  }, [filters.keyword, debouncedKeyword])
 
   const facultySelectOptions = useMemo(() => {
     if (departments.length > 0) {
       return departments.map((dept) => ({
         value: USE_MOCK_API ? dept.name : dept.departmentId,
         label: dept.name,
+        code: dept.code || '',
+        department: dept,
       }))
     }
-    return filterCatalog.faculties.map((name) => ({
-      value: name,
-      label: name,
-    }))
+    if (USE_MOCK_API) {
+      return filterCatalog.faculties.map((name) => ({
+        value: name,
+        label: name,
+        code: '',
+        department: { name },
+      }))
+    }
+    return []
   }, [departments, filterCatalog.faculties])
 
-  const selectedFacultyLabel = useMemo(() => {
-    if (!filters.faculty) return ''
-    const matched = facultySelectOptions.find(
-      (opt) => opt.value === filters.faculty,
+  const selectedFacultyOption = useMemo(() => {
+    if (!filters.faculty) return null
+    return (
+      facultySelectOptions.find((opt) => opt.value === filters.faculty) || null
     )
-    return matched?.label || filters.faculty
   }, [filters.faculty, facultySelectOptions])
 
   const majorOptions = useMemo(() => {
-    if (
-      selectedFacultyLabel &&
-      filterCatalog.majorsByFaculty[selectedFacultyLabel]
-    ) {
-      return filterCatalog.majorsByFaculty[selectedFacultyLabel]
+    if (!selectedFacultyOption) {
+      return filterCatalog.allMajors
     }
-    return filterCatalog.allMajors
-  }, [selectedFacultyLabel, filterCatalog])
+    return getMajorsForDepartment(
+      selectedFacultyOption.department || selectedFacultyOption.label,
+    )
+  }, [selectedFacultyOption, filterCatalog.allMajors])
 
   const subjectOptions = useMemo(() => {
     const merged = new Set(filterCatalog.subjects)
-    rooms.forEach((room) => {
-      if (room.subject) merged.add(room.subject)
+    discoveredSubjects.forEach((subject) => {
+      if (subject) merged.add(subject)
     })
     return Array.from(merged).sort((a, b) => a.localeCompare(b, 'vi'))
-  }, [filterCatalog.subjects, rooms])
+  }, [filterCatalog.subjects, discoveredSubjects])
 
   const hasActiveFilters = Boolean(
     filters.keyword.trim() ||
       filters.subject ||
       filters.faculty ||
       filters.major ||
+      filters.groupType ||
+      filters.privacy !== 'all',
+  )
+
+  const hasAppliedFilters = Boolean(
+    debouncedKeyword.trim() ||
+      filters.subject ||
+      filters.faculty ||
+      filters.major ||
+      filters.groupType ||
       filters.privacy !== 'all',
   )
 
@@ -186,17 +315,61 @@ export default function RoomsPage() {
       setLoadError('')
       try {
         const response = await searchRooms({
-          ...filters,
+          keyword: debouncedKeyword,
+          subject: filters.subject,
+          faculty: filters.faculty,
           departmentId: !USE_MOCK_API ? filters.faculty : '',
+          major: filters.major,
+          groupType: filters.groupType,
+          privacy: filters.privacy,
+          page,
+          limit: DEFAULT_ROOMS_PAGE_SIZE,
         })
         if (isCancelled) return
         if (response?.success && response?.data) {
-          setRooms(response.data.rooms)
+          const nextRooms = response.data.rooms || []
+          const nextPagination = response.data.pagination || {
+            page,
+            limit: DEFAULT_ROOMS_PAGE_SIZE,
+            total: response.data.total ?? nextRooms.length,
+            totalPages: Math.max(
+              1,
+              Math.ceil(
+                (response.data.total ?? nextRooms.length) /
+                  DEFAULT_ROOMS_PAGE_SIZE,
+              ),
+            ),
+          }
+
+          setRooms(nextRooms)
+          setPagination(nextPagination)
           setMeta({
             total: response.data.total,
             totalActiveAvailable: response.data.totalActiveAvailable,
             hiddenFullCount: response.data.hiddenFullCount,
           })
+
+          // Giữ lại các môn học thật từng nhận từ API để không bị mất khỏi dropdown sau khi lọc
+          if (nextRooms.length > 0) {
+            setDiscoveredSubjects((prev) => {
+              const merged = new Set(prev)
+              let changed = false
+              nextRooms.forEach((room) => {
+                if (room.subject && !merged.has(room.subject)) {
+                  merged.add(room.subject)
+                  changed = true
+                }
+              })
+              return changed ? Array.from(merged) : prev
+            })
+          }
+
+          // Chỉ cập nhật tổng số phòng đang hoạt động khi chưa áp dụng bộ lọc
+          if (!hasAppliedFilters) {
+            setUnfilteredActiveTotal(
+              response.data.totalActiveAvailable ?? response.data.total,
+            )
+          }
         } else {
           setRooms([])
           setLoadError(
@@ -220,7 +393,17 @@ export default function RoomsPage() {
     return () => {
       isCancelled = true
     }
-  }, [filters, reloadTick])
+  }, [
+    debouncedKeyword,
+    filters.subject,
+    filters.faculty,
+    filters.major,
+    filters.groupType,
+    filters.privacy,
+    hasAppliedFilters,
+    page,
+    reloadTick,
+  ])
 
   useEffect(() => {
     return () => {
@@ -265,10 +448,8 @@ export default function RoomsPage() {
     setFilters((prev) => {
       if (name === 'faculty') {
         const matched = facultySelectOptions.find((opt) => opt.value === value)
-        const nextFacultyLabel = matched?.label || value
-        const validMajors = nextFacultyLabel
-          ? filterCatalog.majorsByFaculty[nextFacultyLabel] ||
-            filterCatalog.allMajors
+        const validMajors = matched
+          ? getMajorsForDepartment(matched.department || matched.label)
           : filterCatalog.allMajors
         const keepMajor = prev.major && validMajors.includes(prev.major)
         return {
@@ -279,10 +460,34 @@ export default function RoomsPage() {
       }
       return { ...prev, [name]: value }
     })
+
+    if (name !== 'keyword') {
+      setPage(1)
+    }
+  }
+
+  const handleClearKeyword = () => {
+    setFilters((prev) => ({ ...prev, keyword: '' }))
+    setDebouncedKeyword('')
+    setPage(1)
   }
 
   const handleResetFilters = () => {
     setFilters(INITIAL_FILTERS)
+    setDebouncedKeyword('')
+    setPage(1)
+  }
+
+  const handlePageChange = (nextPage) => {
+    if (nextPage < 1 || nextPage > pagination.totalPages || nextPage === page) {
+      return
+    }
+    setPage(nextPage)
+    if (listTopRef.current) {
+      listTopRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
   }
 
   const selectWrapperClass = 'relative w-full'
@@ -321,12 +526,16 @@ export default function RoomsPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-col gap-1">
             <p className="text-xl font-bold leading-[28px] text-white sm:text-2xl sm:leading-[33px]">
-              {meta.totalActiveAvailable} phòng đang hoạt động &amp; còn chỗ
+              {unfilteredActiveTotal !== null
+                ? `${unfilteredActiveTotal} phòng đang hoạt động & còn chỗ`
+                : `${meta.total} phòng phù hợp`}
             </p>
             <p className="text-sm font-medium leading-[19px] text-ulc-on-primary-soft dark:text-ulc-dark-on-primary-soft">
-              {meta.hiddenFullCount > 0
-                ? `Đã tự động ẩn ${meta.hiddenFullCount} phòng đã đủ sĩ số (Full) khỏi danh sách tìm kiếm`
-                : 'Chỉ hiển thị phòng đang hoạt động và còn chỗ'}
+              {hasAppliedFilters
+                ? `Đang hiển thị ${meta.total} phòng phù hợp với bộ lọc hiện tại`
+                : meta.hiddenFullCount > 0
+                  ? `Đã tự động ẩn ${meta.hiddenFullCount} phòng đã đủ sĩ số (Full) khỏi danh sách tìm kiếm`
+                  : 'Chỉ hiển thị phòng đang hoạt động và còn chỗ'}
             </p>
           </div>
 
@@ -465,13 +674,14 @@ export default function RoomsPage() {
         </section>
       )}
 
-      {/* Thanh tìm kiếm và bộ lọc 4 tiêu chí (Figma C01) */}
+      {/* Thanh tìm kiếm và bộ lọc 5 tiêu chí (Figma C01 + group_type FR-JOIN-01) */}
       <section
+        ref={listTopRef}
         aria-label="Tìm kiếm và bộ lọc phòng học"
-        className="flex flex-col gap-3"
+        className="flex scroll-mt-24 flex-col gap-3"
       >
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-12">
-          <div className="relative sm:col-span-2 lg:col-span-4">
+        <div className="flex flex-col gap-2">
+          <div className="relative w-full">
             <label htmlFor="room-search" className="sr-only">
               Tìm kiếm phòng học
             </label>
@@ -482,13 +692,13 @@ export default function RoomsPage() {
               type="text"
               value={filters.keyword}
               onChange={handleFilterChange}
-              placeholder="Tìm theo tên phòng hoặc môn học…"
+              placeholder="Tìm theo tên phòng, môn học hoặc mô tả…"
               className="ulc-input pl-10 pr-9"
             />
             {filters.keyword && (
               <button
                 type="button"
-                onClick={() => setFilters((prev) => ({ ...prev, keyword: '' }))}
+                onClick={handleClearKeyword}
                 aria-label="Xóa từ khóa tìm kiếm"
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-ulc-sm p-1 text-ulc-secondary transition-colors hover:bg-ulc-muted hover:text-ulc-text dark:text-ulc-dark-secondary dark:hover:bg-ulc-dark-muted dark:hover:text-ulc-dark-text"
               >
@@ -497,89 +707,151 @@ export default function RoomsPage() {
             )}
           </div>
 
-          <div className={`${selectWrapperClass} lg:col-span-2`}>
-            <label htmlFor="filter-subject" className="sr-only">
-              Môn học
-            </label>
-            <select
-              id="filter-subject"
-              name="subject"
-              value={filters.subject}
-              onChange={handleFilterChange}
-              className={selectInputClass}
-            >
-              <option value="">Môn học (Tất cả)</option>
-              {subjectOptions.map((subject) => (
-                <option key={subject} value={subject}>
-                  {subject}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ulc-secondary dark:text-ulc-dark-secondary" />
-          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
+            <div className={selectWrapperClass}>
+              <label htmlFor="filter-subject" className="sr-only">
+                Môn học
+              </label>
+              <select
+                id="filter-subject"
+                name="subject"
+                value={filters.subject}
+                onChange={handleFilterChange}
+                className={selectInputClass}
+              >
+                <option value="">Môn học (Tất cả)</option>
+                {subjectOptions.map((subject) => (
+                  <option key={subject} value={subject}>
+                    {subject}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ulc-secondary dark:text-ulc-dark-secondary" />
+            </div>
 
-          <div className={`${selectWrapperClass} lg:col-span-2`}>
-            <label htmlFor="filter-faculty" className="sr-only">
-              Khoa
-            </label>
-            <select
-              id="filter-faculty"
-              name="faculty"
-              value={filters.faculty}
-              onChange={handleFilterChange}
-              className={selectInputClass}
-            >
-              <option value="">Khoa (Tất cả)</option>
-              {facultySelectOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
+            <div className={selectWrapperClass}>
+              <label htmlFor="filter-faculty" className="sr-only">
+                Khoa
+              </label>
+              <select
+                id="filter-faculty"
+                name="faculty"
+                value={filters.faculty}
+                onChange={handleFilterChange}
+                disabled={
+                  !USE_MOCK_API &&
+                  (departmentsLoading || Boolean(departmentsError))
+                }
+                className={[
+                  selectInputClass,
+                  !USE_MOCK_API &&
+                  (departmentsLoading || Boolean(departmentsError))
+                    ? 'cursor-not-allowed opacity-70'
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+              >
+                <option value="">
+                  {!USE_MOCK_API && departmentsLoading
+                    ? 'Đang tải danh sách khoa...'
+                    : !USE_MOCK_API && departmentsError
+                      ? 'Không tải được khoa'
+                      : 'Khoa (Tất cả)'}
                 </option>
-              ))}
-            </select>
-            <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ulc-secondary dark:text-ulc-dark-secondary" />
-          </div>
+                {facultySelectOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ulc-secondary dark:text-ulc-dark-secondary" />
+            </div>
 
-          <div className={`${selectWrapperClass} lg:col-span-2`}>
-            <label htmlFor="filter-major" className="sr-only">
-              Ngành
-            </label>
-            <select
-              id="filter-major"
-              name="major"
-              value={filters.major}
-              onChange={handleFilterChange}
-              className={selectInputClass}
-            >
-              <option value="">Ngành (Tất cả)</option>
-              {majorOptions.map((major) => (
-                <option key={major} value={major}>
-                  {major}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ulc-secondary dark:text-ulc-dark-secondary" />
-          </div>
+            <div className={selectWrapperClass}>
+              <label htmlFor="filter-major" className="sr-only">
+                Ngành
+              </label>
+              <select
+                id="filter-major"
+                name="major"
+                value={filters.major}
+                onChange={handleFilterChange}
+                className={selectInputClass}
+              >
+                <option value="">Ngành (Tất cả)</option>
+                {majorOptions.map((major) => (
+                  <option key={major} value={major}>
+                    {major}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ulc-secondary dark:text-ulc-dark-secondary" />
+            </div>
 
-          <div className={`${selectWrapperClass} lg:col-span-2`}>
-            <label htmlFor="filter-privacy" className="sr-only">
-              Loại phòng
-            </label>
-            <select
-              id="filter-privacy"
-              name="privacy"
-              value={filters.privacy}
-              onChange={handleFilterChange}
-              className={selectInputClass}
-            >
-              {ROOM_TYPE_FILTER_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.value === 'all' ? 'Chế độ (Tất cả)' : option.label}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ulc-secondary dark:text-ulc-dark-secondary" />
+            <div className={selectWrapperClass}>
+              <label htmlFor="filter-group-type" className="sr-only">
+                Loại phòng
+              </label>
+              <select
+                id="filter-group-type"
+                name="groupType"
+                value={filters.groupType}
+                onChange={handleFilterChange}
+                className={selectInputClass}
+              >
+                <option value="">Loại phòng (Tất cả)</option>
+                {GROUP_TYPE_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ulc-secondary dark:text-ulc-dark-secondary" />
+            </div>
+
+            <div className={selectWrapperClass}>
+              <label htmlFor="filter-privacy" className="sr-only">
+                Chế độ phòng
+              </label>
+              <select
+                id="filter-privacy"
+                name="privacy"
+                value={filters.privacy}
+                onChange={handleFilterChange}
+                className={selectInputClass}
+              >
+                {ROOM_TYPE_FILTER_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.value === 'all' ? 'Chế độ (Tất cả)' : option.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ulc-secondary dark:text-ulc-dark-secondary" />
+            </div>
           </div>
         </div>
+
+        {/* Thông báo lỗi tải danh sách khoa ở chế độ API thật (không fallback cứng) */}
+        {!USE_MOCK_API && departmentsError && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-ulc-control border border-ulc-danger/40 bg-ulc-danger-bg px-4 py-2.5 text-xs text-ulc-danger dark:border-ulc-dark-danger/40 dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger"
+          >
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{departmentsError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDeptReloadTick((tick) => tick + 1)}
+              className="inline-flex items-center gap-1.5 rounded-ulc-sm border border-ulc-danger/40 bg-ulc-surface px-2.5 py-1 font-semibold text-ulc-danger transition-colors hover:bg-ulc-danger-bg dark:border-ulc-dark-danger/40 dark:bg-ulc-dark-surface dark:text-ulc-dark-danger dark:hover:bg-ulc-dark-danger-bg"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Thử lại</span>
+            </button>
+          </div>
+        )}
 
         {/* Hàng trạng thái kết quả & nút xóa bộ lọc */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
@@ -659,115 +931,169 @@ export default function RoomsPage() {
           </div>
         </section>
       ) : (
-        <section
-          aria-label="Kết quả danh sách phòng học"
-          className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
-        >
-          {rooms.map((room) => {
-            const isPrivate = room.privacy === ROOM_PRIVACY.PRIVATE
-            const subjectCode = getSubjectBadgeCode(room.subject)
+        <div className="flex flex-col gap-5">
+          <section
+            aria-label="Kết quả danh sách phòng học"
+            className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
+          >
+            {rooms.map((room) => {
+              const isPrivate = room.privacy === ROOM_PRIVACY.PRIVATE
+              const subjectCode = getSubjectBadgeCode(room.subject)
+              const statusMeta = getRoomStatusBadgeMeta(room.status)
 
-            return (
-              <article
-                key={room.id}
-                onClick={() => navigate(`/rooms/${room.id}`)}
-                className="ulc-card group flex cursor-pointer flex-col gap-[11px] p-[18px] transition-colors hover:border-ulc-primary dark:hover:border-ulc-dark-accent"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center rounded-ulc-sm bg-ulc-accent-soft px-[9px] py-[7px] text-xs font-bold leading-[17px] text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent">
-                    {subjectCode}
-                  </span>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span
-                      className={
-                        isPrivate
-                          ? 'inline-flex items-center gap-1 rounded-ulc-badge bg-ulc-warning-bg px-2.5 py-[5px] text-xs font-semibold leading-[17px] text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning'
-                          : 'inline-flex items-center gap-1 rounded-ulc-badge bg-ulc-accent-soft px-2.5 py-[5px] text-xs font-semibold leading-[17px] text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent'
-                      }
-                    >
-                      {isPrivate ? (
-                        <>
-                          <Lock className="h-3 w-3" />
-                          <span>Riêng tư</span>
-                        </>
-                      ) : (
-                        <span>Công khai</span>
+              return (
+                <article
+                  key={room.id}
+                  onClick={() => navigate(`/rooms/${room.id}`)}
+                  className="ulc-card group flex cursor-pointer flex-col gap-[11px] p-[18px] transition-colors hover:border-ulc-primary dark:hover:border-ulc-dark-accent"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center rounded-ulc-sm bg-ulc-accent-soft px-[9px] py-[7px] text-xs font-bold leading-[17px] text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent">
+                        {subjectCode}
+                      </span>
+                      {room.groupType && (
+                        <span className="inline-flex items-center rounded-ulc-sm bg-ulc-muted px-2 py-[5px] text-[11px] font-semibold leading-[15px] text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary">
+                          {room.groupType}
+                        </span>
                       )}
-                    </span>
+                    </div>
 
-                    <span className="inline-flex items-center rounded-ulc-badge bg-ulc-success-bg px-3 py-[5px] text-xs font-semibold leading-[17px] text-ulc-success dark:bg-ulc-dark-success-bg dark:text-ulc-dark-success">
-                      Hoạt động
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={
+                          isPrivate
+                            ? 'inline-flex items-center gap-1 rounded-ulc-badge bg-ulc-warning-bg px-2.5 py-[5px] text-xs font-semibold leading-[17px] text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning'
+                            : 'inline-flex items-center gap-1 rounded-ulc-badge bg-ulc-accent-soft px-2.5 py-[5px] text-xs font-semibold leading-[17px] text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent'
+                        }
+                      >
+                        {isPrivate ? (
+                          <>
+                            <Lock className="h-3 w-3" />
+                            <span>Riêng tư</span>
+                          </>
+                        ) : (
+                          <span>Công khai</span>
+                        )}
+                      </span>
+
+                      <span
+                        className={`inline-flex items-center rounded-ulc-badge px-3 py-[5px] text-xs font-semibold leading-[17px] ${statusMeta.className}`}
+                      >
+                        {statusMeta.label}
+                      </span>
+                    </div>
                   </div>
-                </div>
 
-                <h3 className="line-clamp-2 text-base font-bold leading-[22px] text-ulc-text transition-colors group-hover:text-ulc-primary dark:text-ulc-dark-text dark:group-hover:text-ulc-dark-accent">
-                  <Link
-                    to={`/rooms/${room.id}`}
-                    onClick={(event) => event.stopPropagation()}
-                    className="hover:underline"
-                  >
-                    {room.name}
-                  </Link>
-                </h3>
-
-                <p className="line-clamp-3 text-[13px] leading-[18px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                  {room.description}
-                </p>
-
-                <div className="flex-1" />
-
-                <p className="text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                  <span className="font-medium text-ulc-text dark:text-ulc-dark-text">
-                    {room.subject}
-                  </span>{' '}
-                  · {room.faculty} — {room.major}
-                </p>
-
-                <div className="h-px w-full bg-ulc-border dark:bg-ulc-dark-border" />
-
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[13px] leading-[18px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                    {room.currentMembers} / {room.maxMembers} thành viên
-                  </span>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={(event) => handleCopyRoomLink(event, room.id)}
-                      title="Sao chép link trực tiếp phòng học"
-                      className="inline-flex items-center gap-1 rounded-ulc-sm border border-ulc-border bg-ulc-muted px-2 py-1 text-xs font-semibold text-ulc-secondary transition-colors hover:border-ulc-primary hover:text-ulc-primary dark:border-ulc-dark-border dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary dark:hover:border-ulc-dark-accent dark:hover:text-ulc-dark-accent"
-                    >
-                      {copiedRoomId === room.id ? (
-                        <>
-                          <Check className="h-3.5 w-3.5 text-ulc-success dark:text-ulc-dark-success" />
-                          <span className="text-ulc-success dark:text-ulc-dark-success">
-                            Đã chép
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <Link2 className="h-3.5 w-3.5" />
-                          <span>Copy link</span>
-                        </>
-                      )}
-                    </button>
-
+                  <h3 className="line-clamp-2 text-base font-bold leading-[22px] text-ulc-text transition-colors group-hover:text-ulc-primary dark:text-ulc-dark-text dark:group-hover:text-ulc-dark-accent">
                     <Link
                       to={`/rooms/${room.id}`}
                       onClick={(event) => event.stopPropagation()}
-                      className="inline-flex items-center gap-1 text-[13px] font-semibold leading-[18px] text-ulc-primary transition-colors hover:underline dark:text-ulc-dark-accent"
+                      className="hover:underline"
                     >
-                      <span>Xem chi tiết</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
+                      {room.name}
                     </Link>
+                  </h3>
+
+                  <p className="line-clamp-3 text-[13px] leading-[18px] text-ulc-secondary dark:text-ulc-dark-secondary">
+                    {room.description}
+                  </p>
+
+                  <div className="flex-1" />
+
+                  <p className="text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
+                    <span className="font-medium text-ulc-text dark:text-ulc-dark-text">
+                      {room.subject}
+                    </span>{' '}
+                    · {room.faculty} — {room.major}
+                  </p>
+
+                  <div className="h-px w-full bg-ulc-border dark:bg-ulc-dark-border" />
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[13px] leading-[18px] text-ulc-secondary dark:text-ulc-dark-secondary">
+                      {room.currentMembers} / {room.maxMembers} thành viên
+                    </span>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={(event) => handleCopyRoomLink(event, room.id)}
+                        title="Sao chép link trực tiếp phòng học"
+                        className="inline-flex items-center gap-1 rounded-ulc-sm border border-ulc-border bg-ulc-muted px-2 py-1 text-xs font-semibold text-ulc-secondary transition-colors hover:border-ulc-primary hover:text-ulc-primary dark:border-ulc-dark-border dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary dark:hover:border-ulc-dark-accent dark:hover:text-ulc-dark-accent"
+                      >
+                        {copiedRoomId === room.id ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-ulc-success dark:text-ulc-dark-success" />
+                            <span className="text-ulc-success dark:text-ulc-dark-success">
+                              Đã chép
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <Link2 className="h-3.5 w-3.5" />
+                            <span>Copy link</span>
+                          </>
+                        )}
+                      </button>
+
+                      <Link
+                        to={`/rooms/${room.id}`}
+                        onClick={(event) => event.stopPropagation()}
+                        className="inline-flex items-center gap-1 text-[13px] font-semibold leading-[18px] text-ulc-primary transition-colors hover:underline dark:text-ulc-dark-accent"
+                      >
+                        <span>Xem chi tiết</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
+                    </div>
                   </div>
-                </div>
-              </article>
-            )
-          })}
-        </section>
+                </article>
+              )
+            })}
+          </section>
+
+          {/* Thanh phân trang */}
+          {pagination.totalPages > 1 && (
+            <nav
+              aria-label="Phân trang danh sách phòng học"
+              className="ulc-card flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+            >
+              <span className="text-xs font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
+                Hiển thị {(pagination.page - 1) * pagination.limit + 1}–
+                {Math.min(pagination.page * pagination.limit, pagination.total)}{' '}
+                trên tổng {pagination.total} phòng
+              </span>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handlePageChange(pagination.page - 1)}
+                  disabled={pagination.page <= 1 || isLoading}
+                  className="ulc-btn-secondary px-3 py-1.5 text-xs"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  <span>Trang trước</span>
+                </button>
+
+                <span className="px-2 text-xs font-semibold text-ulc-text dark:text-ulc-dark-text">
+                  Trang {pagination.page}/{pagination.totalPages}
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() => handlePageChange(pagination.page + 1)}
+                  disabled={
+                    pagination.page >= pagination.totalPages || isLoading
+                  }
+                  className="ulc-btn-secondary px-3 py-1.5 text-xs"
+                >
+                  <span>Trang sau</span>
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            </nav>
+          )}
+        </div>
       )}
     </div>
   )
