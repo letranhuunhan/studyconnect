@@ -37,6 +37,7 @@ export { USE_MOCK_API, FULL_DEMO_ROOM_ID, MOCK_ROOMS }
 export const MAX_WAITLIST_SIZE = 5
 export const WAITLIST_HOLD_DURATION_MS = 24 * 60 * 60 * 1000
 export const MAX_JOINED_GROUPS = 10
+export const DEFAULT_ROOMS_PAGE_SIZE = 12
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -72,40 +73,121 @@ export const WAITLIST_STATUS = {
 }
 
 export const ROOM_TYPE_FILTER_OPTIONS = [
-  { value: 'all', label: 'Tất cả loại phòng' },
+  { value: 'all', label: 'Tất cả chế độ' },
   { value: ROOM_PRIVACY.PUBLIC, label: 'Công khai' },
   { value: ROOM_PRIVACY.PRIVATE, label: 'Riêng tư' },
 ]
 
-export const FACULTY_OPTIONS = [
-  'Công nghệ Thông tin',
-  'Toán - Tin học',
-  'Điện tử - Viễn thông',
-  'Vật lý - Vật lý Kỹ thuật',
-  'Hóa học',
-  'Sinh học - Công nghệ Sinh học',
-  'Khoa học liên ngành',
+export const GROUP_TYPE_OPTIONS = [
+  { value: 'Học nhóm', label: 'Học nhóm' },
+  { value: 'Ôn thi', label: 'Ôn thi' },
+  { value: 'Đồ án', label: 'Đồ án' },
+  { value: 'Nghiên cứu', label: 'Nghiên cứu' },
 ]
 
-export const MAJORS_BY_FACULTY = {
-  'Công nghệ Thông tin': [
+// Khớp 100% 8 khoa seed trong backend/migrations/002_seed_departments.sql
+export const MAJORS_BY_DEPARTMENT_CODE = {
+  CNTT: [
     'Khoa học Máy tính',
     'Kỹ thuật Phần mềm',
     'Hệ thống Thông tin',
     'Trí tuệ Nhân tạo',
     'An toàn Thông tin',
+    'Mạng máy tính',
   ],
-  'Toán - Tin học': ['Toán học', 'Toán ứng dụng', 'Khoa học Dữ liệu'],
-  'Điện tử - Viễn thông': ['Kỹ thuật Điện tử - Viễn thông', 'Thiết kế Vi mạch'],
-  'Vật lý - Vật lý Kỹ thuật': ['Vật lý Kỹ thuật', 'Vật lý Tin học'],
-  'Hóa học': ['Hóa học', 'Công nghệ Kỹ thuật Hóa học'],
-  'Sinh học - Công nghệ Sinh học': ['Công nghệ Sinh học', 'Sinh học'],
-  'Khoa học liên ngành': ['Quản trị Công nghệ', 'Khoa học Môi trường'],
+  TOAN: ['Toán học', 'Toán ứng dụng', 'Khoa học Dữ liệu', 'Thống kê'],
+  DT: ['Kỹ thuật Điện tử - Viễn thông', 'Thiết kế Vi mạch'],
+  VL: ['Vật lý Kỹ thuật', 'Vật lý Tin học', 'Vật lý học'],
+  HOA: ['Hóa học', 'Công nghệ Kỹ thuật Hóa học'],
+  SH: ['Công nghệ Sinh học', 'Sinh học'],
+  KHVL: ['Khoa học Vật liệu', 'Công nghệ Vật liệu'],
+  MT: ['Khoa học Môi trường', 'Công nghệ Kỹ thuật Môi trường'],
+}
+
+export const FACULTY_OPTIONS = [
+  'Công nghệ thông tin',
+  'Toán - Tin học',
+  'Điện tử - Viễn thông',
+  'Vật lý - Vật lý kỹ thuật',
+  'Hóa học',
+  'Sinh học - Công nghệ sinh học',
+  'Khoa học và Công nghệ Vật liệu',
+  'Môi trường',
+]
+
+export const MAJORS_BY_FACULTY = {
+  'Công nghệ thông tin': MAJORS_BY_DEPARTMENT_CODE.CNTT,
+  'Toán - Tin học': MAJORS_BY_DEPARTMENT_CODE.TOAN,
+  'Điện tử - Viễn thông': MAJORS_BY_DEPARTMENT_CODE.DT,
+  'Vật lý - Vật lý kỹ thuật': MAJORS_BY_DEPARTMENT_CODE.VL,
+  'Hóa học': MAJORS_BY_DEPARTMENT_CODE.HOA,
+  'Sinh học - Công nghệ sinh học': MAJORS_BY_DEPARTMENT_CODE.SH,
+  'Khoa học và Công nghệ Vật liệu': MAJORS_BY_DEPARTMENT_CODE.KHVL,
+  'Môi trường': MAJORS_BY_DEPARTMENT_CODE.MT,
 }
 
 export const ALL_MAJORS = Array.from(
-  new Set(Object.values(MAJORS_BY_FACULTY).flat()),
+  new Set(Object.values(MAJORS_BY_DEPARTMENT_CODE).flat()),
 )
+
+function normalizeDepartmentKey(value) {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s*[-–—]\s*/g, ' - ')
+    .replace(/\s+/g, ' ')
+}
+
+const NORMALIZED_MAJORS_BY_NAME = Object.entries(MAJORS_BY_FACULTY).reduce(
+  (acc, [name, majors]) => {
+    acc[normalizeDepartmentKey(name)] = majors
+    return acc
+  },
+  {
+    // Tương thích dữ liệu cũ / mock nếu còn nhãn cũ
+    [normalizeDepartmentKey('Khoa học liên ngành')]: [
+      'Quản trị Công nghệ',
+      'Khoa học Môi trường',
+    ],
+  },
+)
+
+/**
+ * Tra cứu danh sách ngành theo thông tin khoa (ưu tiên dept.code từ DB thật,
+ * fallback theo tên khoa đã normalize không phân biệt hoa/thường).
+ */
+export function getMajorsForDepartment(departmentOrName) {
+  if (!departmentOrName) {
+    return ALL_MAJORS
+  }
+
+  if (typeof departmentOrName === 'object') {
+    const rawCode = String(departmentOrName.code || '')
+      .trim()
+      .toUpperCase()
+    if (rawCode && MAJORS_BY_DEPARTMENT_CODE[rawCode]) {
+      return MAJORS_BY_DEPARTMENT_CODE[rawCode]
+    }
+    const normalizedName = normalizeDepartmentKey(
+      departmentOrName.name || departmentOrName.label || '',
+    )
+    if (normalizedName && NORMALIZED_MAJORS_BY_NAME[normalizedName]) {
+      return NORMALIZED_MAJORS_BY_NAME[normalizedName]
+    }
+    return ALL_MAJORS
+  }
+
+  const rawText = String(departmentOrName).trim()
+  const upperCode = rawText.toUpperCase()
+  if (MAJORS_BY_DEPARTMENT_CODE[upperCode]) {
+    return MAJORS_BY_DEPARTMENT_CODE[upperCode]
+  }
+  const normalizedName = normalizeDepartmentKey(rawText)
+  if (normalizedName && NORMALIZED_MAJORS_BY_NAME[normalizedName]) {
+    return NORMALIZED_MAJORS_BY_NAME[normalizedName]
+  }
+  return ALL_MAJORS
+}
 
 export const SUBJECT_SUGGESTIONS = [
   'Cấu trúc Dữ liệu & Giải thuật',
@@ -172,7 +254,7 @@ function encodeId(value) {
   return encodeURIComponent(String(value || '').trim())
 }
 
-function isValidUuid(value) {
+export function isValidUuid(value) {
   return typeof value === 'string' && UUID_REGEX.test(value.trim())
 }
 
@@ -511,23 +593,59 @@ export function getAvailableFilterOptions() {
 
 /**
  * Tìm kiếm và lọc danh sách phòng học đang hoạt động & còn chỗ.
- * API thật: GET /api/study-groups?q=...&subject_name=...&department_id=...&major=...&privacy=...&page=...&limit=...
+ * API thật: GET /api/study-groups?q=...&subject_name=...&department_id=...&major=...&group_type=...&privacy=...&page=...&limit=...
  */
 export async function searchRooms(filters = {}) {
-  if (USE_MOCK_API) {
-    return mockSearchRooms(filters)
-  }
-
   const {
     keyword = '',
     subject = '',
     faculty = '',
     departmentId = '',
     major = '',
+    groupType = '',
     privacy = 'all',
     page = 1,
-    limit = 50,
+    limit = DEFAULT_ROOMS_PAGE_SIZE,
   } = filters
+
+  const safePage = Math.max(1, Number.parseInt(String(page), 10) || 1)
+  const safeLimit = Math.min(
+    50,
+    Math.max(1, Number.parseInt(String(limit), 10) || DEFAULT_ROOMS_PAGE_SIZE),
+  )
+  const resolvedGroupType = (groupType || filters.group_type || '').trim()
+
+  if (USE_MOCK_API) {
+    const mockRes = await mockSearchRooms(filters)
+    if (!mockRes?.success || !mockRes?.data) {
+      return mockRes
+    }
+    const allMatched = resolvedGroupType
+      ? mockRes.data.rooms.filter(
+          (room) => (room.groupType || 'Học nhóm') === resolvedGroupType,
+        )
+      : mockRes.data.rooms
+    const total = allMatched.length
+    const totalPages = Math.max(1, Math.ceil(total / safeLimit))
+    const clampedPage = Math.min(safePage, totalPages)
+    const startIdx = (clampedPage - 1) * safeLimit
+    const pagedRooms = allMatched.slice(startIdx, startIdx + safeLimit)
+
+    return {
+      success: true,
+      data: {
+        ...mockRes.data,
+        rooms: pagedRooms,
+        total,
+        pagination: {
+          page: clampedPage,
+          limit: safeLimit,
+          total,
+          totalPages,
+        },
+      },
+    }
+  }
 
   try {
     const resolvedDepartmentId = isValidUuid(departmentId)
@@ -544,9 +662,10 @@ export async function searchRooms(filters = {}) {
         subject_name: subject.trim() || undefined,
         department_id: resolvedDepartmentId,
         major: major.trim() || undefined,
+        group_type: resolvedGroupType || undefined,
         privacy: privacy && privacy !== 'all' ? privacy : undefined,
-        page,
-        limit,
+        page: safePage,
+        limit: safeLimit,
       },
     })
 
@@ -554,7 +673,11 @@ export async function searchRooms(filters = {}) {
       ? payload.data.items
       : []
     const rooms = rawItems.map(normalizeBackendGroup)
-    const total = Number(payload?.data?.pagination?.total ?? rooms.length)
+    const paginationRaw = payload?.data?.pagination || {}
+    const currentPage = Math.max(1, Number(paginationRaw.page ?? safePage))
+    const currentLimit = Math.max(1, Number(paginationRaw.limit ?? safeLimit))
+    const total = Math.max(0, Number(paginationRaw.total ?? rooms.length))
+    const totalPages = Math.max(1, Math.ceil(total / currentLimit))
 
     return {
       success: true,
@@ -563,6 +686,12 @@ export async function searchRooms(filters = {}) {
         total,
         totalActiveAvailable: total,
         hiddenFullCount: 0,
+        pagination: {
+          page: currentPage,
+          limit: currentLimit,
+          total,
+          totalPages,
+        },
       },
     }
   } catch (error) {
@@ -586,15 +715,24 @@ export async function createRoom(payload) {
     return mockCreateRoom(payload, currentUser)
   }
 
+  if (!isValidUuid(payload.departmentId)) {
+    return {
+      success: false,
+      status: 400,
+      code: 'INVALID_DEPARTMENT',
+      message:
+        'Vui lòng chọn khoa hợp lệ từ danh sách hệ thống trước khi gửi yêu cầu tạo phòng.',
+    }
+  }
+
   const isPrivate = payload.privacy === ROOM_PRIVACY.PRIVATE
   const trimmedInviteCode = isPrivate
     ? (payload.inviteCode ?? payload.joinCode ?? '').trim()
     : ''
+  const resolvedGroupType = (payload.groupType || 'Học nhóm').trim()
 
   try {
-    const departmentId = isValidUuid(payload.departmentId)
-      ? payload.departmentId.trim()
-      : null
+    const departmentId = payload.departmentId.trim()
     const descriptionText = (payload.description || '').trim()
 
     const apiRes = await requestRoomApi('/api/study-groups', {
@@ -604,7 +742,7 @@ export async function createRoom(payload) {
         name: payload.name.trim(),
         description: descriptionText,
         subject_name: payload.subject.trim(),
-        group_type: (payload.groupType || 'Học nhóm').trim(),
+        group_type: resolvedGroupType,
         department_id: departmentId,
         major: payload.major?.trim() || null,
         purpose: descriptionText,
@@ -627,6 +765,7 @@ export async function createRoom(payload) {
         groupId: created.groupId,
         name: created.name || payload.name.trim(),
         subject: payload.subject.trim(),
+        groupType: resolvedGroupType,
         faculty: payload.faculty?.trim() || 'Chưa phân khoa',
         major: payload.major?.trim() || '',
         privacy:
