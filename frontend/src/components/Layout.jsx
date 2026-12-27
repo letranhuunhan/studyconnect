@@ -2,6 +2,7 @@ import {
   BookOpen,
   ClipboardCheck,
   Flag,
+  FileWarning,
   HeartHandshake,
   KeyRound,
   LogIn,
@@ -22,6 +23,7 @@ const workspaceNavItems = [
   { to: '/rooms', label: 'Khám phá phòng', icon: Search, end: true },
   { to: '/rooms/create', label: 'Tạo phòng', icon: Plus, end: false },
   { to: '/contributions', label: 'Đánh giá đóng góp', icon: HeartHandshake, end: false },
+  { to: '/reports/me', label: 'Báo cáo của tôi', icon: FileWarning, end: true },
 ]
 const authNavItems = [
   { to: '/login', label: 'Đăng nhập', icon: LogIn },
@@ -62,6 +64,7 @@ const ROUTE_BREADCRUMBS = {
   '/admin/rooms/approval': 'Quản trị  /  Duyệt phòng',
   '/admin/accounts': 'Quản trị  /  Tài khoản',
   '/moderation/reports': 'Kiểm duyệt  /  Báo cáo',
+  '/reports/me': 'Tài khoản  /  Báo cáo của tôi',
 }
 
 export default function Layout() {
