@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { MessageSquare, FileText, CalendarClock, Star, ShieldCheck } from 'lucide-react'
-import { getAuthSession } from '../services/authApi'
+import { buildLoginPath, getAuthSession } from '../services/authApi'
 import {
   CONTRIBUTION_LABEL_TONE,
   GROUP_ROLE_LABELS,
@@ -453,6 +453,7 @@ function OverviewSection({ groupId, reloadKey }) {
 export default function ContributionPage() {
   const { roomId } = useParams()
   const navigate = useNavigate()
+  const location = useLocation()
   const [session] = useState(getAuthSession)
   const [groupsRetry, setGroupsRetry] = useState(0)
   const [reloadKey, setReloadKey] = useState(0)
@@ -467,7 +468,7 @@ export default function ContributionPage() {
       <div className="ulc-card mx-auto flex w-full max-w-xl flex-col items-start gap-3 p-6">
         <h1 className={`text-xl font-bold ${STRONG_TEXT_CLASS}`}>Đánh giá đóng góp</h1>
         <p className={`text-sm ${MUTED_TEXT_CLASS}`}>Bạn cần đăng nhập để xem điểm đóng góp trong nhóm.</p>
-        <Link to="/login" className="ulc-btn-primary">
+        <Link to={buildLoginPath(`${location.pathname}${location.search}`)} className="ulc-btn-primary">
           Đăng nhập
         </Link>
       </div>
