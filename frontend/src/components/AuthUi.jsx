@@ -10,7 +10,7 @@ export function AuthHeader({ eyebrow, title, description }) {
       {eyebrow && (
         <p className="text-xs font-semibold uppercase tracking-wide text-ulc-primary dark:text-ulc-dark-accent">{eyebrow}</p>
       )}
-      <h1 className="mt-4 text-[46px] font-bold leading-[1.15] tracking-tight text-ulc-text dark:text-ulc-dark-text">{title}</h1>
+      <h1 className="mt-4 break-words text-3xl font-bold sm:text-[40px] lg:text-[46px] leading-[1.15] tracking-tight text-ulc-text dark:text-ulc-dark-text">{title}</h1>
       {description && <p className={`mt-4 text-base leading-6 ${MUTED_TEXT}`}>{description}</p>}
     </header>
   )

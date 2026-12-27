@@ -44,7 +44,9 @@ export default function VerifyOtpPage() {
   const [cooldownUntil, setCooldownUntil] = useState(() =>
     location.state?.message ? Date.now() + OTP_RESEND_COOLDOWN_SECONDS * 1000 : 0,
   )
-  const [lockedUntil, setLockedUntil] = useState(0)
+  const [lockedUntil, setLockedUntil] = useState(() =>
+    location.state?.otpLocked ? Date.now() + OTP_LOCKOUT_SECONDS * 1000 : 0,
+  )
   const [isResendLimited, setIsResendLimited] = useState(Boolean(location.state?.resendLimited))
   const [hasExpired, setHasExpired] = useState(false)
 
@@ -115,6 +117,10 @@ export default function VerifyOtpPage() {
     } catch (error) {
       const code = error instanceof ApiError ? error.errorCode : ''
       if (code === 'OTP_RESEND_LIMIT_REACHED') setIsResendLimited(true)
+      else if (code === 'OTP_LOCKED' || code === 'OTP_ATTEMPTS_EXCEEDED') {
+        // BE trả 429 OTP_LOCKED khi đang bị khóa do nhập sai nhiều lần → hiện màn khóa có đếm ngược
+        setLockedUntil(Date.now() + OTP_LOCKOUT_SECONDS * 1000)
+      }
       else if (code === 'OTP_RESEND_COOLDOWN') setCooldownUntil(Date.now() + OTP_RESEND_COOLDOWN_SECONDS * 1000)
       else if (code === 'EMAIL_ALREADY_VERIFIED') {
         navigate('/login', { replace: true, state: { email, verifiedMessage: 'Email đã được xác thực. Bạn có thể đăng nhập.' } })
@@ -226,6 +232,7 @@ export default function VerifyOtpPage() {
           setOtpError('')
         }}
         error={otpError}
+        disabled={isVerifying}
         helper="Mã chỉ có hiệu lực trong thời gian quy định."
       />
 
@@ -253,7 +260,7 @@ export default function VerifyOtpPage() {
       </button>
 
       <div className="mt-5 flex flex-wrap items-center gap-3 text-sm">
-        <button type="button" className={AUTH_LINK} onClick={handleResend} disabled={isResending || cooldownLeft > 0}>
+        <button type="button" className={AUTH_LINK} onClick={handleResend} disabled={isVerifying || isResending || cooldownLeft > 0}>
           {isResending ? 'Đang gửi lại...' : cooldownLeft > 0 ? `Gửi lại mã (${cooldownLeft}s)` : 'Gửi lại mã'}
         </button>
         <span className="text-ulc-secondary dark:text-ulc-dark-secondary" aria-hidden="true">
