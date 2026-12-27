@@ -115,6 +115,7 @@ export default function RegisterPage() {
           placeholder="Nhập email trường"
           value={values.email}
           onChange={handleChange}
+          disabled={isSubmitting}
           onBlur={handleEmailBlur}
           error={fieldErrors.email}
         />
@@ -127,6 +128,7 @@ export default function RegisterPage() {
           placeholder="Nhập họ và tên"
           value={values.fullName}
           onChange={handleChange}
+          disabled={isSubmitting}
           error={fieldErrors.fullName}
         />
         <AuthField
@@ -139,6 +141,7 @@ export default function RegisterPage() {
           placeholder="Tạo mật khẩu"
           value={values.password}
           onChange={handleChange}
+          disabled={isSubmitting}
           error={fieldErrors.password}
         />
         <AuthField
@@ -151,6 +154,7 @@ export default function RegisterPage() {
           placeholder="Xác nhận mật khẩu"
           value={values.confirmPassword}
           onChange={handleChange}
+          disabled={isSubmitting}
           error={fieldErrors.confirmPassword}
         />
       </div>
