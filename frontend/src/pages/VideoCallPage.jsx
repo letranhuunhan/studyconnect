@@ -272,7 +272,11 @@ export default function VideoCallPage() {
       isSelf: true,
       ...media,
     }
-    const others = meeting ? applyMeetingScript(meeting.participants, elapsedSeconds) : []
+    const scripted = meeting ? applyMeetingScript(meeting.participants, elapsedSeconds) : []
+    // Chỉ 1 người trình chiếu: khi bạn đang chia sẻ thì bỏ trạng thái chia sẻ theo kịch bản của người khác
+    const others = media.isSharingScreen
+      ? scripted.map((participant) => ({ ...participant, isSharingScreen: false }))
+      : scripted
     return [self, ...others]
   }, [authSession, media, meeting, elapsedSeconds])
 
