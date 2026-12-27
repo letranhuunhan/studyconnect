@@ -1,135 +1,113 @@
-import { API_BASE_URL, ApiError, getAuthSession } from "./authApi";
+import {
+  API_BASE_URL,
+  ApiError,
+  buildLoginPath,
+  clearAuthSession,
+  getAuthSession,
+} from "./authApi";
 
 export const DELETE_WINDOW_MS = 15 * 60 * 1000;
 
-export const GROUP_CHAT_ENDPOINTS = {
-  messages: (groupId) =>
-    `/api/study-groups/${encodeURIComponent(groupId)}/messages`,
-  deleteMessage: (groupId, messageId) =>
-    `/api/study-groups/${encodeURIComponent(groupId)}/messages/${encodeURIComponent(messageId)}`,
-};
+const messagesPath = (groupId) =>
+  `/api/study-groups/${encodeURIComponent(groupId)}/messages`;
 
-function buildHeaders(includeJson = true) {
-  const headers = {};
-  if (includeJson) {
-    headers["Content-Type"] = "application/json";
-  }
+export function getAccessToken() {
   const session = getAuthSession?.();
-  const token = session?.accessToken || session?.token;
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-  return headers;
+  return session?.accessToken || session?.token || "";
 }
 
-function getStatusMessage(status, fallback) {
-  switch (status) {
-    case 401:
-      return "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
-    case 403:
-      return "Bạn không có quyền thực hiện thao tác này.";
-    case 404:
-      return "Không tìm thấy nhóm hoặc tin nhắn.";
-    case 409:
-    case 422:
-      return "Tin nhắn đã quá thời hạn 15 phút để xóa.";
-    default:
-      return status >= 500
-        ? "Máy chủ đang gặp sự cố. Vui lòng thử lại sau."
-        : fallback;
-  }
+export function redirectToLogin() {
+  clearAuthSession();
+  const back = window.location.pathname + window.location.search;
+  window.location.assign(buildLoginPath(back));
 }
 
-async function requestEnvelope(path, init, fallbackMessage) {
+function getStatusMessage(status, errorCode, fallback) {
+  if (errorCode === "MESSAGE_DELETE_WINDOW_EXPIRED") {
+    return "Tin nhắn đã quá thời hạn 15 phút để thu hồi.";
+  }
+  if (status === 401) return "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
+  if (status === 403) return "Bạn không có quyền thực hiện thao tác này.";
+  if (status === 404) return "Không tìm thấy nhóm hoặc tin nhắn.";
+  if (status >= 500) return "Máy chủ đang gặp sự cố. Vui lòng thử lại sau.";
+  return fallback;
+}
+
+async function request(path, { method = "GET", body, signal } = {}, fallback) {
   const baseUrl = String(API_BASE_URL || "").replace(/\/+$/, "");
+  const headers = {};
+  if (body) headers["Content-Type"] = "application/json";
+  const token = getAccessToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
 
   let res;
   try {
-    res = await fetch(`${baseUrl}${path}`, init);
+    res = await fetch(`${baseUrl}${path}`, {
+      method,
+      headers,
+      signal,
+      body: body ? JSON.stringify(body) : undefined,
+    });
   } catch (err) {
     if (err?.name === "AbortError") throw err;
-    throw new ApiError(
-      "Không có kết nối mạng hoặc không thể kết nối tới máy chủ.",
-      { status: 0, errorCode: "NETWORK_ERROR" }
-    );
-  }
-
-  let payload = null;
-  try {
-    payload = await res.json();
-  } catch (parseErr) {
-    void parseErr;
-  }
-
-  const errorCode =
-    payload?.errorCode ||
-    payload?.error_code ||
-    payload?.code ||
-    (res.ok ? undefined : `HTTP_${res.status}`);
-
-  if (!res.ok) {
-    const message =
-      payload?.message ||
-      payload?.detail ||
-      getStatusMessage(res.status, fallbackMessage);
-    throw new ApiError(message, { status: res.status, errorCode });
-  }
-
-  if (payload && typeof payload.success === "boolean" && !payload.success) {
-    throw new ApiError(payload.message || fallbackMessage, {
-      status: res.status,
-      errorCode: errorCode || "API_ERROR",
+    throw new ApiError("Không thể kết nối tới máy chủ. Vui lòng kiểm tra mạng.", {
+      status: 0,
+      errorCode: "NETWORK_ERROR",
     });
+  }
+
+  const payload = await res.json().catch(() => null);
+
+  if (!res.ok || payload?.success === false) {
+    const errorCode = payload?.errorCode || `HTTP_${res.status}`;
+    const serverMessage = payload?.message;
+
+    if (res.status === 401) redirectToLogin();
+
+    throw new ApiError(
+      serverMessage || getStatusMessage(res.status, errorCode, fallback),
+      { status: res.status, errorCode }
+    );
   }
 
   return payload?.data ?? payload;
 }
 
-export function canDeleteWithin15Minutes(createdAt, nowMs = Date.now()) {
-  if (!createdAt) return false;
-  const createdMs = new Date(createdAt).getTime();
-  if (Number.isNaN(createdMs)) return false;
-  const elapsed = nowMs - createdMs;
-  return elapsed >= 0 && elapsed <= DELETE_WINDOW_MS;
-}
-
-export function getRemainingDeleteSeconds(createdAt, nowMs = Date.now()) {
-  if (!createdAt) return 0;
-  const createdMs = new Date(createdAt).getTime();
+/** Server là nơi quyết định cuối cùng; client chỉ dùng để ẩn/hiện nút. */
+export function getRemainingDeleteSeconds(msg, nowMs = Date.now(), windowMinutes) {
+  if (msg?.canDelete === false) return 0;
+  const createdMs = new Date(msg?.createdAt ?? msg?.created_at).getTime();
   if (Number.isNaN(createdMs)) return 0;
-  const remainingMs = DELETE_WINDOW_MS - (nowMs - createdMs);
+  const windowMs = windowMinutes ? windowMinutes * 60 * 1000 : DELETE_WINDOW_MS;
+  // elapsed âm (đồng hồ client chậm) vẫn hợp lệ, và không hiển thị quá cửa sổ
+  const remainingMs = Math.min(windowMs, windowMs - (nowMs - createdMs));
   return remainingMs > 0 ? Math.ceil(remainingMs / 1000) : 0;
 }
 
-export function fetchGroupMessages(groupId, signal) {
-  return requestEnvelope(
-    GROUP_CHAT_ENDPOINTS.messages(groupId),
-    { method: "GET", headers: buildHeaders(false), signal },
-    "Không thể tải lịch sử chat nhóm."
+export function fetchGroupMessages(groupId, { before, after, signal } = {}) {
+  const query = new URLSearchParams();
+  if (before) query.set("before", before);
+  if (after) query.set("after", after);
+  const suffix = query.toString() ? `?${query}` : "";
+  return request(
+    `${messagesPath(groupId)}${suffix}`,
+    { signal },
+    "Không thể tải tin nhắn nhóm."
   );
 }
 
-export function sendGroupMessage(groupId, content, signal) {
-  return requestEnvelope(
-    GROUP_CHAT_ENDPOINTS.messages(groupId),
-    {
-      method: "POST",
-      headers: buildHeaders(true),
-      body: JSON.stringify({ content }),
-      signal,
-    },
+export function sendGroupMessage(groupId, content) {
+  return request(
+    messagesPath(groupId),
+    { method: "POST", body: { content } },
     "Gửi tin nhắn thất bại."
   );
 }
 
-export function deleteGroupMessage(groupId, messageId, signal) {
-  return requestEnvelope(
-    GROUP_CHAT_ENDPOINTS.deleteMessage(groupId, messageId),
-    {
-      method: "DELETE",
-      headers: buildHeaders(false),
-      signal,
-    },
-    "Xóa tin nhắn thất bại."
+export function deleteGroupMessage(groupId, messageId) {
+  return request(
+    `${messagesPath(groupId)}/${encodeURIComponent(messageId)}`,
+    { method: "DELETE" },
+    "Thu hồi tin nhắn thất bại."
   );
 }
