@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Clock,
   FileText,
+  MessageCircle,
   FlaskConical,
   Hourglass,
   Link2,
@@ -31,6 +32,7 @@ import {
   useParams,
   useSearchParams,
 } from 'react-router-dom'
+import GroupChatTab from '../components/GroupChatTab'
 import RoomDocumentsTab from '../components/RoomDocumentsTab'
 import LeaveRoomModal from '../components/room/LeaveRoomModal'
 import RoomActionSidebar from '../components/room/RoomActionSidebar'
@@ -90,15 +92,15 @@ export default function RoomDetailPage() {
   const [showLeaveModal, setShowLeaveModal] = useState(false)
 
   // Đồng bộ tab giữa Tổng quan/Thành viên (T-16) và Tài liệu phòng học (T-26) lên URL (?tab=documents)
-  const activeTab =
-    searchParams.get('tab') === 'documents' ? 'documents' : 'overview'
+  const tabParam = searchParams.get('tab')
+  const requestedTab = ['documents', 'chat'].includes(tabParam) ? tabParam : 'overview'
   const [documentsCount, setDocumentsCount] = useState(null)
 
   const handleTabChange = useCallback(
     (nextTab) => {
       const nextParams = new URLSearchParams(searchParams)
-      if (nextTab === 'documents') {
-        nextParams.set('tab', 'documents')
+      if (nextTab !== 'overview') {
+        nextParams.set('tab', nextTab)
       } else {
         nextParams.delete('tab')
       }
@@ -731,6 +733,9 @@ export default function RoomDetailPage() {
   }
 
   const isPendingApproval = room.status === ROOM_STATUS.PENDING_APPROVAL
+  // [OPEN-05] Chỉ thành viên đang hoạt động mới mở được tab chat, kể cả khi gõ ?tab=chat
+  const activeTab =
+    requestedTab === 'chat' && !membership.isMember ? 'overview' : requestedTab
   const isFullState =
     !isPendingApproval && (room.isEffectivelyFull || forceWaitlistMode)
   const isAtGroupLimit = Boolean(isAuthenticated && groupLimit?.isAtLimit)
@@ -921,10 +926,33 @@ export default function RoomDetailPage() {
             </span>
           )}
         </button>
+        {membership.isMember && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'chat'}
+            aria-controls="room-tabpanel-chat"
+            id="room-tab-chat"
+            onClick={() => handleTabChange('chat')}
+            className={[
+              'inline-flex items-center gap-2 rounded-ulc-control border px-4 py-2 text-xs font-semibold transition-colors',
+              activeTab === 'chat'
+                ? 'border-ulc-primary bg-ulc-primary text-white shadow-sm dark:border-ulc-dark-accent/35 dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent'
+                : 'border-ulc-border bg-ulc-surface text-ulc-secondary hover:bg-ulc-muted hover:text-ulc-text dark:border-ulc-dark-border dark:bg-ulc-dark-surface dark:text-ulc-dark-secondary dark:hover:bg-ulc-dark-muted dark:hover:text-ulc-dark-text',
+            ].join(' ')}
+          >
+            <MessageCircle className="h-3.5 w-3.5" />
+            <span>Chat nhóm</span>
+          </button>
+        )}
       </nav>
 
       {/* Nội dung theo tab đang chọn */}
-      {activeTab === 'documents' ? (
+      {activeTab === 'chat' ? (
+        <div id="room-tabpanel-chat" role="tabpanel" aria-labelledby="room-tab-chat">
+          <GroupChatTab groupId={room.id} currentUserId={currentUser?.id} />
+        </div>
+      ) : activeTab === 'documents' ? (
         <div
           id="room-tabpanel-documents"
           role="tabpanel"
