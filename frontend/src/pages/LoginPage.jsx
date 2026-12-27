@@ -7,6 +7,7 @@ import {
   ApiError,
   clearAuthSession,
   getAuthSession,
+  isSafeRedirectPath,
   loginUser,
   resendOtp,
   saveAuthSession,
@@ -20,9 +21,8 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 function resolveSafeRedirect(location) {
   const queryRedirect = new URLSearchParams(location.search).get('redirect')
   const candidate = queryRedirect || location.state?.redirectTo || location.state?.from || ''
-  return typeof candidate === 'string' && /^\/(?!\/)/.test(candidate)
-    ? candidate
-    : '/rooms'
+  // Loại trừ /login, /register, /verify-otp để không quay vòng về trang xác thực
+  return isSafeRedirectPath(candidate) ? candidate : '/rooms'
 }
 
 function validate({ email, password }) {

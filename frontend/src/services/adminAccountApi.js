@@ -1,4 +1,4 @@
-import { API_BASE_URL, ApiError, getAuthSession } from './authApi'
+import { API_BASE_URL, ApiError, clearAuthSession, getAuthSession } from './authApi'
 
 /*
  * [T-14] Gọi API Quản trị Tài khoản & Phân công Phạm vi của T-13.
@@ -87,6 +87,8 @@ async function requestApi(path, { method = 'GET', body } = {}) {
   }
 
   if (!response.ok || payload?.success === false) {
+    // [NFR-SEC-02] Xóa phiên hết hạn trước khi ném lỗi để tránh vòng lặp 401
+    if (response.status === 401) clearAuthSession()
     throw new ApiError(payload?.message || 'Yêu cầu thất bại. Vui lòng thử lại.', {
       status: response.status,
       errorCode: payload?.errorCode || 'HTTP_ERROR',
