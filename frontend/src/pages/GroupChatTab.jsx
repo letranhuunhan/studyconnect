@@ -1,377 +1,456 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import useGroupChatSocket from "../hooks/useGroupChatSocket";
 import {
-  canDeleteWithin15Minutes,
   deleteGroupMessage,
   fetchGroupMessages,
   getRemainingDeleteSeconds,
   sendGroupMessage,
 } from "../services/groupChatApi";
 
-function getMessageId(msg) {
-  return msg?.messageId ?? msg?.message_id ?? msg?.id ?? "";
-}
+const ROLE_LABELS = { Leader: "Trưởng nhóm", ViceLeader: "Phó nhóm" };
+const ACCESS_ERRORS = ["NOT_GROUP_MEMBER", "GROUP_NOT_ACCESSIBLE"];
+const STATUS_LABELS = {
+  online: "Trực tuyến",
+  connecting: "Đang kết nối...",
+  offline: "Đang kết nối lại...",
+};
 
-function getSenderId(msg) {
-  return msg?.senderId ?? msg?.sender_id ?? msg?.userId ?? "";
-}
+const getId = (m) => String(m?.messageId ?? m?.message_id ?? m?.id ?? "");
+const getSenderId = (m) => String(m?.senderId ?? m?.sender_id ?? m?.userId ?? "");
+const getSenderName = (m) =>
+  m?.senderName ?? m?.sender_name ?? m?.fullName ?? "Thành viên";
+const getTime = (m) => new Date(m?.createdAt ?? m?.created_at).getTime() || 0;
+const isDeleted = (m) =>
+  Boolean(m?.isDeleted ?? m?.is_deleted ?? m?.deletedAt ?? m?.deleted_at);
+const toList = (data) =>
+  Array.isArray(data) ? data : data?.messages ?? data?.items ?? [];
 
-function getSenderName(msg) {
-  return (
-    msg?.senderName ??
-    msg?.sender_name ??
-    msg?.fullName ??
-    msg?.full_name ??
-    "Thành viên"
-  );
-}
-
-function isMessageDeleted(msg) {
-  return Boolean(
-    msg?.isDeleted ?? msg?.is_deleted ?? msg?.deletedAt ?? msg?.deleted_at
-  );
-}
-
-function formatTime(isoString) {
-  if (!isoString) return "";
-  const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleTimeString("vi-VN", {
-    hour: "2-digit",
-    minute: "2-digit",
+// Gộp theo messageId (chống trùng), tin đã thu hồi không được "sống lại"
+function mergeMessages(prev, incoming) {
+  const map = new Map(prev.map((m) => [getId(m), m]));
+  incoming.forEach((m) => {
+    const old = map.get(getId(m));
+    const next = { ...old, ...m };
+    if (old && isDeleted(old)) {
+      Object.assign(next, { isDeleted: true, deletedAt: old.deletedAt, content: null });
+    }
+    map.set(getId(m), next);
   });
+  return [...map.values()].sort((a, b) => getTime(a) - getTime(b));
 }
 
-function formatRemainingWindow(seconds) {
-  if (seconds <= 0) return "";
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  return mins > 0 ? `${mins}p${secs > 0 ? ` ${secs}s` : ""}` : `${secs}s`;
+function formatTime(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? ""
+    : date.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
 }
 
-function normalizeMessages(payload) {
-  if (Array.isArray(payload)) return payload;
-  if (Array.isArray(payload?.messages)) return payload.messages;
-  if (Array.isArray(payload?.items)) return payload.items;
-  return [];
-}
-
-function getErrorText(err, fallback) {
-  if (err?.message && err.message !== "Failed to fetch") {
-    return err.message;
+function Avatar({ msg }) {
+  const [broken, setBroken] = useState(false);
+  const src = msg.senderAvatarUrl;
+  if (src && !broken) {
+    return (
+      <img
+        src={src}
+        alt=""
+        onError={() => setBroken(true)}
+        className="h-8 w-8 shrink-0 rounded-full object-cover"
+      />
+    );
   }
-  return fallback;
+  const initials = getSenderName(msg)
+    .trim()
+    .split(/\s+/)
+    .slice(-2)
+    .map((word) => word[0])
+    .join("")
+    .toUpperCase();
+  return (
+    <div
+      aria-hidden="true"
+      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700 dark:bg-slate-700 dark:text-slate-100"
+    >
+      {initials}
+    </div>
+  );
 }
 
-export default function GroupChatTab({
-  groupId,
-  currentUserId,
-  onOpenVideoCall,
-  pollIntervalMs = 0,
-}) {
-  const [viewState, setViewState] = useState("loading"); // loading | ready | empty | error
-  const [errorMessage, setErrorMessage] = useState("");
+// Timer riêng cho từng nút, đếm mỗi giây mà không render lại cả danh sách
+function RecallControl({ msg, busy, onRecall, windowMinutes }) {
+  const [now, setNow] = useState(() => Date.now());
+  const seconds = getRemainingDeleteSeconds(msg, now, windowMinutes);
+  const active = seconds > 0;
+
+  useEffect(() => {
+    if (!active) return undefined;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [active]);
+
+  if (!active) return null;
+  return (
+    <div className="mt-1 flex gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+      <span className="tabular-nums">
+        Còn {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
+      </span>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => onRecall(msg)}
+        className="font-medium text-rose-600 hover:underline disabled:opacity-50 dark:text-rose-400"
+      >
+        {busy ? "Đang thu hồi..." : "Thu hồi"}
+      </button>
+    </div>
+  );
+}
+
+function GroupChat({ groupId, currentUserId, onOpenVideoCall, pollIntervalMs = 5000 }) {
+  const [viewState, setViewState] = useState(groupId ? "loading" : "ready");
   const [messages, setMessages] = useState([]);
+  const [page, setPage] = useState({ hasMore: false, cursor: null });
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [deletingId, setDeletingId] = useState("");
   const [banner, setBanner] = useState(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [revoked, setRevoked] = useState(false);
+  const [typers, setTypers] = useState({});
+  const [reloadKey, setReloadKey] = useState(0);
 
-  const controllerRef = useRef(null);
-  const bottomRef = useRef(null);
+  const listRef = useRef(null);
+  const nearBottomRef = useRef(true);
+  const prependHeightRef = useRef(null);
+  const latestIdRef = useRef("");
+  const lastTypingRef = useRef(0);
+  const typingTimersRef = useRef({});
 
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 15000);
-    return () => window.clearInterval(timer);
+  const showError = useCallback(
+    (message) => setBanner({ type: "error", message: message || "Đã có lỗi xảy ra." }),
+    []
+  );
+  const add = useCallback(
+    (items) => setMessages((prev) => mergeMessages(prev, items)),
+    []
+  );
+  const block = useCallback(() => {
+    setRevoked(true);
+    setMessages([]);
+  }, []);
+  const markDeleted = useCallback((data) => {
+    const id = getId(data);
+    const deletedAt = data?.deletedAt ?? new Date().toISOString();
+    setMessages((prev) =>
+      prev.map((m) =>
+        getId(m) === id ? { ...m, isDeleted: true, content: null, deletedAt } : m
+      )
+    );
   }, []);
 
-  const loadMessages = useCallback(
-    async ({ silent = false } = {}) => {
-      if (!groupId) {
-        setMessages([]);
-        setViewState("empty");
-        return;
-      }
-
-      controllerRef.current?.abort();
-      const controller = new AbortController();
-      controllerRef.current = controller;
-
-      if (!silent) {
-        setViewState("loading");
-        setErrorMessage("");
-      }
-
+  // Tải trang mới nhất (hoặc chỉ tin sau `after`)
+  const sync = useCallback(
+    async (after) => {
       try {
-        const data = await fetchGroupMessages(groupId, controller.signal);
-        if (controller.signal.aborted) return;
-
-        const list = normalizeMessages(data);
-        setMessages(list);
-        setViewState(list.length === 0 ? "empty" : "ready");
+        add(toList(await fetchGroupMessages(groupId, { after })));
       } catch (err) {
-        if (err?.name === "AbortError") return;
-        const msg = getErrorText(err, "Không thể tải tin nhắn nhóm.");
-        if (!silent) {
-          setErrorMessage(msg);
-          setViewState("error");
-        } else {
-          setBanner({ type: "error", message: msg });
-        }
+        if (ACCESS_ERRORS.includes(err?.errorCode)) block();
+        else showError(err.message);
       }
     },
-    [groupId]
+    [groupId, add, block, showError]
   );
 
   useEffect(() => {
+    if (!groupId) return undefined;
     const controller = new AbortController();
-    controllerRef.current = controller;
-
-    Promise.resolve()
-      .then(() => {
-        if (controller.signal.aborted) return null;
-        if (!groupId) return [];
-        return fetchGroupMessages(groupId, controller.signal);
-      })
+    fetchGroupMessages(groupId, { signal: controller.signal })
       .then((data) => {
-        if (data === null || controller.signal.aborted) return;
-        const list = normalizeMessages(data);
-        setMessages(list);
-        setViewState(list.length === 0 ? "empty" : "ready");
+        add(toList(data));
+        setPage({
+          hasMore: Boolean(data?.hasMore),
+          cursor: data?.nextBeforeCursor,
+          windowMinutes: data?.deleteWindowMinutes,
+        });
+        setViewState("ready");
       })
       .catch((err) => {
         if (err?.name === "AbortError") return;
-        setErrorMessage(getErrorText(err, "Không thể tải tin nhắn nhóm."));
-        setViewState("error");
+        if (ACCESS_ERRORS.includes(err?.errorCode)) block();
+        else {
+          showError(err.message);
+          setViewState("error");
+        }
       });
-
     return () => controller.abort();
-  }, [groupId]);
+  }, [groupId, reloadKey, add, block, showError]);
+
+  const { status, emitTyping } = useGroupChatSocket(groupId, {
+    // joined_room trả lịch sử mới nhất: bù tin mới và tin bị thu hồi lúc mất kết nối
+    onJoined: (history) => add(history),
+    onMessage: (msg) => {
+      add([msg]);
+      clearTyper(getSenderId(msg));
+    },
+    onDeleted: markDeleted,
+    onRevoked: block,
+    onError: (data) => {
+      if (ACCESS_ERRORS.includes(data?.errorCode)) block();
+      else showError(data?.message);
+    },
+    onTyping: (data) => {
+      const id = String(data?.senderId ?? "");
+      if (!id || id === String(currentUserId)) return;
+      clearTyper(id);
+      const name = data.senderName ?? "Một thành viên";
+      setTypers((prev) => ({ ...prev, [id]: name }));
+      typingTimersRef.current[id] = window.setTimeout(() => clearTyper(id), 3000);
+    },
+  });
+
+  function clearTyper(id) {
+    window.clearTimeout(typingTimersRef.current[id]);
+    setTypers((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }
 
   useEffect(() => {
-    if (!pollIntervalMs || pollIntervalMs <= 0 || !groupId) return undefined;
-    const timer = window.setInterval(() => {
-      void loadMessages({ silent: true });
-    }, pollIntervalMs);
+    const timers = typingTimersRef.current;
+    return () => Object.values(timers).forEach(window.clearTimeout);
+  }, []);
+
+  useEffect(() => {
+    latestIdRef.current = messages.length ? getId(messages[messages.length - 1]) : "";
+  }, [messages]);
+
+  // Fallback polling: chỉ chạy khi socket chưa online
+  useEffect(() => {
+    if (status === "online" || revoked || viewState !== "ready" || !pollIntervalMs) {
+      return undefined;
+    }
+    const timer = window.setInterval(
+      () => void sync(latestIdRef.current),
+      pollIntervalMs
+    );
     return () => window.clearInterval(timer);
-  }, [groupId, loadMessages, pollIntervalMs]);
+  }, [status, revoked, viewState, pollIntervalMs, sync]);
 
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length]);
+  // Giữ vị trí khi chèn tin cũ; chỉ cuộn xuống đáy nếu đang ở gần đáy
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    if (prependHeightRef.current !== null) {
+      el.scrollTop += el.scrollHeight - prependHeightRef.current;
+      prependHeightRef.current = null;
+    } else if (nearBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [messages]);
+
+  const loadOlder = async () => {
+    setLoadingOlder(true);
+    try {
+      const data = await fetchGroupMessages(groupId, { before: page.cursor });
+      prependHeightRef.current = listRef.current?.scrollHeight ?? null;
+      add(toList(data));
+      setPage((prev) => ({
+        ...prev,
+        hasMore: Boolean(data?.hasMore),
+        cursor: data?.nextBeforeCursor,
+      }));
+    } catch (err) {
+      showError(err.message);
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
 
   const handleSend = async (e) => {
     e.preventDefault();
     const content = draft.trim();
     if (!content || sending || !groupId) return;
-
     setSending(true);
     setBanner(null);
-
     try {
       const created = await sendGroupMessage(groupId, content);
       setDraft("");
-      setNowMs(Date.now());
-      if (created && getMessageId(created)) {
-        setMessages((prev) => [...prev, created]);
-        setViewState("ready");
-      } else {
-        await loadMessages({ silent: true });
-      }
+      nearBottomRef.current = true;
+      if (getId(created)) add([created]);
+      else await sync();
     } catch (err) {
-      setBanner({
-        type: "error",
-        message: getErrorText(err, "Gửi tin nhắn thất bại."),
-      });
+      showError(err.message);
     } finally {
       setSending(false);
     }
   };
 
-  const handleDelete = async (msg) => {
-    const messageId = getMessageId(msg);
-    if (!messageId || deletingId || !groupId) return;
-
-    setDeletingId(String(messageId));
+  const handleRecall = async (msg) => {
+    if (deletingId || !window.confirm("Thu hồi tin nhắn này?")) return;
+    setDeletingId(getId(msg));
     setBanner(null);
-
     try {
-      await deleteGroupMessage(groupId, messageId);
-      const deletedAt = new Date().toISOString();
-      setMessages((prev) =>
-        prev.map((item) =>
-          String(getMessageId(item)) === String(messageId)
-            ? { ...item, isDeleted: true, deletedAt, content: "" }
-            : item
-        )
-      );
-      setBanner({ type: "success", message: "Đã xóa tin nhắn." });
+      await deleteGroupMessage(groupId, getId(msg));
+      markDeleted({ messageId: getId(msg) });
     } catch (err) {
-      setBanner({
-        type: "error",
-        message: getErrorText(err, "Xóa tin nhắn thất bại."),
-      });
+      showError(err.message);
     } finally {
       setDeletingId("");
     }
   };
 
+  const openVideoCall = () => {
+    if (onOpenVideoCall) onOpenVideoCall(groupId);
+    else setBanner({ type: "info", message: "Video call của nhóm chưa sẵn sàng." });
+  };
+
+  if (revoked) {
+    return (
+      <div className="ulc-card rounded-xl border border-ulc-border p-6 text-center text-sm">
+        Bạn không còn quyền truy cập cuộc trò chuyện của nhóm này.
+      </div>
+    );
+  }
+
+  const typingNames = Object.values(typers);
+
   return (
-    <div className="ulc-card flex flex-col space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3 dark:border-slate-800">
+    <div className="ulc-card flex flex-col gap-3 rounded-xl border border-ulc-border p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ulc-border pb-3">
         <div>
-          <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-            Chat nhóm
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Có thể xóa tin nhắn của bạn trong vòng 15 phút đầu.
+          <h2 className="text-base font-semibold">Chat nhóm</h2>
+          <p role="status" className="text-xs text-slate-500 dark:text-slate-400">
+            {STATUS_LABELS[status]}
           </p>
         </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void loadMessages({ silent: true })}
-            className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-          >
-            Làm mới
-          </button>
-          <button
-            type="button"
-            onClick={() => onOpenVideoCall?.(groupId)}
-            className="rounded-md bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
-          >
-            Video call
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={openVideoCall}
+          className="rounded-md bg-ulc-primary px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-90"
+        >
+          Video call
+        </button>
       </div>
 
       {banner && (
-        <div
-          role="alert"
-          className={`rounded-md border px-3 py-2 text-sm ${
-            banner.type === "error"
-              ? "border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/60 dark:text-red-300"
-              : "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
-          }`}
-        >
-          {banner.message}
+        <div role="alert" className="flex justify-between gap-3 rounded-md border border-ulc-border px-3 py-2 text-sm">
+          <span className={banner.type === "error" ? "text-red-600 dark:text-red-400" : ""}>
+            {banner.message}
+          </span>
+          <button type="button" onClick={() => setBanner(null)}>Đóng</button>
         </div>
       )}
 
-      <div className="min-h-[260px] max-h-[460px] space-y-3 overflow-y-auto pr-1">
+      <div
+        ref={listRef}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        }}
+        className="max-h-[460px] min-h-[260px] space-y-3 overflow-y-auto pr-1"
+      >
         {viewState === "loading" && (
-          <div className="space-y-2.5 py-2">
-            {[0, 1, 2].map((i) => (
-              <div
-                key={i}
-                className="h-14 animate-pulse rounded-lg bg-slate-100 dark:bg-slate-800"
-              />
-            ))}
-          </div>
+          <p className="py-10 text-center text-sm text-slate-500">Đang tải tin nhắn...</p>
         )}
-
         {viewState === "error" && (
-          <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/50 dark:text-red-300">
-            <p>{errorMessage}</p>
-            <button
-              type="button"
-              onClick={() => void loadMessages({ silent: false })}
-              className="mt-3 rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700"
-            >
-              Thử lại
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setBanner(null);
+              setViewState("loading");
+              setReloadKey((k) => k + 1);
+            }}
+            className="mx-auto block rounded-md bg-ulc-primary px-3 py-1.5 text-xs text-white"
+          >
+            Thử lại
+          </button>
         )}
-
-        {viewState === "empty" && (
-          <p className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">
-            Chưa có tin nhắn nào trong nhóm. Bắt đầu cuộc trò chuyện ngay.
+        {page.hasMore && (
+          <button
+            type="button"
+            disabled={loadingOlder}
+            onClick={() => void loadOlder()}
+            className="mx-auto block text-xs font-medium hover:underline disabled:opacity-50"
+          >
+            {loadingOlder ? "Đang tải..." : "Tải tin nhắn cũ hơn"}
+          </button>
+        )}
+        {viewState === "ready" && messages.length === 0 && (
+          <p className="py-10 text-center text-sm text-slate-500">
+            Chưa có tin nhắn nào. Hãy bắt đầu cuộc trò chuyện.
           </p>
         )}
 
-        {viewState === "ready" &&
-          messages.map((msg, idx) => {
-            const msgId = getMessageId(msg) || `msg-${idx}`;
-            const isMine =
-              currentUserId !== undefined &&
-              currentUserId !== null &&
-              String(getSenderId(msg)) === String(currentUserId);
-            const deleted = isMessageDeleted(msg);
-            const createdAt = msg?.createdAt ?? msg?.created_at;
-            const allowDelete =
-              isMine && !deleted && canDeleteWithin15Minutes(createdAt, nowMs);
-            const remainingSecs = allowDelete
-              ? getRemainingDeleteSeconds(createdAt, nowMs)
-              : 0;
-
-            return (
-              <div
-                key={String(msgId)}
-                className={`flex flex-col ${
-                  isMine ? "items-end" : "items-start"
-                }`}
-              >
+        {messages.map((msg) => {
+          const mine = currentUserId != null && getSenderId(msg) === String(currentUserId);
+          const deleted = isDeleted(msg);
+          const role = ROLE_LABELS[msg.senderGroupRole];
+          return (
+            <div key={getId(msg)} className={`flex gap-2 ${mine ? "flex-row-reverse" : ""}`}>
+              <Avatar msg={msg} />
+              <div className={`flex max-w-[78%] flex-col ${mine ? "items-end" : "items-start"}`}>
                 <div className="mb-1 flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
                   <span className="font-medium">{getSenderName(msg)}</span>
-                  <span>{formatTime(createdAt)}</span>
+                  {role && (
+                    <span className="rounded border border-ulc-border px-1.5">{role}</span>
+                  )}
+                  <span>{formatTime(msg.createdAt ?? msg.created_at)}</span>
                 </div>
-
                 <div
-                  className={`max-w-[78%] rounded-xl px-3.5 py-2 text-sm ${
+                  className={`whitespace-pre-wrap break-words rounded-xl px-3.5 py-2 text-sm [overflow-wrap:anywhere] ${
                     deleted
-                      ? "border border-dashed border-slate-300 italic text-slate-400 dark:border-slate-700 dark:text-slate-500"
-                      : isMine
-                        ? "bg-blue-600 text-white"
-                        : "bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-slate-100"
+                      ? "border border-dashed border-ulc-border italic text-slate-500"
+                      : mine
+                        ? "bg-ulc-primary text-white"
+                        : "bg-slate-100 dark:bg-slate-800"
                   }`}
                 >
-                  {deleted ? "Tin nhắn đã bị xóa" : msg?.content ?? ""}
+                  {deleted ? "Tin nhắn đã được thu hồi" : msg.content}
                 </div>
-
-                {allowDelete && (
-                  <div className="mt-1 flex items-center gap-2 text-[11px]">
-                    <span className="text-slate-400 dark:text-slate-500">
-                      Còn {formatRemainingWindow(remainingSecs)}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={deletingId === String(msgId)}
-                      onClick={() => void handleDelete(msg)}
-                      className="font-medium text-rose-600 hover:underline disabled:opacity-50 dark:text-rose-400"
-                    >
-                      {deletingId === String(msgId) ? "Đang xóa..." : "Xóa"}
-                    </button>
-                  </div>
+                {mine && !deleted && (
+                  <RecallControl windowMinutes={page.windowMinutes} msg={msg} busy={deletingId === getId(msg)} onRecall={handleRecall} />
                 )}
               </div>
-            );
-          })}
-
-        <div ref={bottomRef} />
+            </div>
+          );
+        })}
       </div>
 
-      <form
-        onSubmit={handleSend}
-        className="flex items-center gap-2 border-t border-slate-200 pt-3 dark:border-slate-800"
-      >
+      <p className="h-4 text-xs italic text-slate-500">
+        {typingNames.length > 0 && `${typingNames.join(", ")} đang nhập...`}
+      </p>
+
+      <form onSubmit={handleSend} className="flex gap-2 border-t border-ulc-border pt-3">
         <input
           type="text"
+          aria-label="Tin nhắn"
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          maxLength={2000}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            if (Date.now() - lastTypingRef.current > 2000) {
+              lastTypingRef.current = Date.now();
+              emitTyping();
+            }
+          }}
           placeholder="Nhập tin nhắn gửi nhóm..."
-          className="flex-1 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+          className="ulc-input min-w-0 flex-1"
         />
         <button
           type="submit"
           disabled={sending || !draft.trim() || !groupId}
-          className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+          className="rounded-md bg-ulc-primary px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
         >
           {sending ? "Đang gửi..." : "Gửi"}
         </button>
       </form>
     </div>
   );
+}
+
+// key theo groupId: đổi phòng là reset toàn bộ state
+export default function GroupChatTab(props) {
+  return <GroupChat key={props.groupId} {...props} />;
 }
