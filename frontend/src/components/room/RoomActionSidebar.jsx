@@ -1,4 +1,5 @@
 import {
+  CalendarDays,
   CheckCircle2,
   Clock,
   KeyRound,
@@ -6,8 +7,10 @@ import {
   LogIn,
   LogOut,
   Send,
+  Video,
   XCircle,
 } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { ROOM_PRIVACY, formatGroupRoleLabel } from '../../services/roomApi'
 import { OUTLINE_DANGER_BTN_CLASS, formatDateTime } from './roomUtils'
 
@@ -85,6 +88,22 @@ export default function RoomActionSidebar({
                   Nếu rời phòng khi có người chờ, suất trống sẽ tự động giữ chỗ 24 giờ cho vị trí #1 (OPEN-02).
                 </span>
               </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <Link
+                to={`/rooms/${room.id}/schedule`}
+                className="ulc-btn-secondary px-3 py-2.5 text-xs"
+              >
+                <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Lịch rảnh</span>
+              </Link>
+              <Link
+                to={`/rooms/${room.id}/call`}
+                className="ulc-btn-primary px-3 py-2.5 text-xs"
+              >
+                <Video className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Video call</span>
+              </Link>
             </div>
 
             <button
