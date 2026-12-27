@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { getAuthSession } from '../../services/authApi'
+import { buildLoginPath, getAuthSession } from '../../services/authApi'
 import {
   ACCOUNT_STATUS,
   ACCOUNT_STATUS_LABELS,
@@ -126,12 +126,20 @@ function ReasonDialog({
   danger,
   reasonRequired,
   isSubmitting,
-  errorMessage,
+  error,
   onCancel,
   onConfirm,
 }) {
   const [reason, setReason] = useState('')
   const trimmed = reason.trim()
+
+  useEffect(() => {
+    function handleKeyDown(event) {
+      if (event.key === 'Escape' && !isSubmitting) onCancel()
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [isSubmitting, onCancel])
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="reason-dialog-title">
@@ -139,10 +147,21 @@ function ReasonDialog({
         className="absolute inset-0 bg-[rgba(5,9,18,0.48)] dark:bg-[rgba(5,9,18,0.72)]"
         onClick={isSubmitting ? undefined : onCancel}
       />
-      <div className="ulc-card relative z-10 flex w-full max-w-md flex-col gap-4 p-6">
-        <h2 id="reason-dialog-title" className={`text-lg font-semibold ${STRONG_TEXT_CLASS}`}>
-          {title}
-        </h2>
+      <div className="ulc-card relative z-10 flex max-h-[90vh] w-full max-w-md flex-col gap-4 overflow-y-auto p-6">
+        <div className="flex items-start justify-between gap-3">
+          <h2 id="reason-dialog-title" className={`text-lg font-semibold ${STRONG_TEXT_CLASS}`}>
+            {title}
+          </h2>
+          <button
+            type="button"
+            className={`-mr-2 -mt-1 rounded-ulc-control px-2 text-xl leading-none ${MUTED_TEXT_CLASS} hover:text-ulc-text disabled:opacity-50 dark:hover:text-ulc-dark-text`}
+            onClick={onCancel}
+            disabled={isSubmitting}
+            aria-label="Đóng"
+          >
+            ×
+          </button>
+        </div>
         <p className={`text-sm ${MUTED_TEXT_CLASS}`}>
           <strong className={STRONG_TEXT_CLASS}>{subject}</strong>
           {hint ? <><br />{hint}</> : null}
@@ -157,13 +176,13 @@ function ReasonDialog({
           value={reason}
           onChange={(event) => setReason(event.target.value)}
           placeholder="Lý do được lưu vào nhật ký quản trị."
-          className="ulc-input resize-y"
+          className="ulc-input resize-y disabled:opacity-60"
+          disabled={isSubmitting}
         />
-        {errorMessage && (
-          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-            {errorMessage}
-          </p>
-        )}
+        <span className={`-mt-2 self-end text-xs tabular-nums ${MUTED_TEXT_CLASS}`}>
+          {reason.length}/{MAX_REASON_LENGTH}
+        </span>
+        <InlineError error={error} />
         <div className="flex justify-end gap-2">
           <button type="button" className="ulc-btn-secondary" onClick={onCancel} disabled={isSubmitting}>
             Hủy
@@ -180,6 +199,29 @@ function ReasonDialog({
       </div>
     </div>
   )
+}
+
+// 401 ở bất kỳ đâu (dialog, form phân công, ô tìm tài khoản) → cùng một link đăng nhập lại kèm ?redirect
+function LoginAgainLink({ className = 'ulc-btn-secondary' }) {
+  return (
+    <Link to={buildLoginPath('/admin/accounts')} className={className}>
+      Đăng nhập lại
+    </Link>
+  )
+}
+
+function InlineError({ error }) {
+  if (!error) return null
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-red-600 dark:text-red-400">
+      <span>{error.message}</span>
+      {error.status === 401 && <LoginAgainLink className="font-semibold underline" />}
+    </div>
+  )
+}
+
+function toUiError(error, fallback) {
+  return { message: error?.message || fallback, status: error?.status }
 }
 
 function ListSkeleton() {
@@ -200,11 +242,7 @@ function ErrorCard({ error, onRetry }) {
         <button type="button" className="ulc-btn-primary" onClick={onRetry}>
           Thử lại
         </button>
-        {error?.status === 401 && (
-          <Link to="/login" className="ulc-btn-secondary">
-            Đăng nhập lại
-          </Link>
-        )}
+        {error?.status === 401 && <LoginAgainLink />}
       </div>
     </div>
   )
@@ -242,7 +280,14 @@ function AccountsTab({ currentEmail, reloadKey, onAction, onForbidden }) {
     let isCancelled = false
     fetchAdminUsers({ q, status, role, page })
       .then((data) => {
-        if (!isCancelled) setResponse({ key: requestKey, data, error: null })
+        if (isCancelled) return
+        const lastPage = Math.max(1, Math.ceil((data.total || 0) / (data.limit || PAGE_LIMIT)))
+        // Trang hiện tại rỗng (vd. vừa khóa/lọc làm giảm tổng) → lùi về trang cuối còn dữ liệu
+        if (data.items.length === 0 && page > lastPage) {
+          setPage(lastPage)
+          return
+        }
+        setResponse({ key: requestKey, data, error: null })
       })
       .catch((error) => {
         if (isCancelled) return
@@ -391,9 +436,9 @@ function AccountsTab({ currentEmail, reloadKey, onAction, onForbidden }) {
 // Tab 2: Phân công phạm vi (PUT /roles thay thế cả bộ phạm vi của một vai trò)
 // ---------------------------------------------------------------------------
 
-function UserPicker({ selectedUser, onSelect }) {
+function UserPicker({ selectedUser, onSelect, disabled }) {
   const [keyword, setKeyword] = useState('')
-  const [response, setResponse] = useState({ q: '', items: [], error: '' })
+  const [response, setResponse] = useState({ q: '', items: [], error: null })
   const q = useDebouncedValue(keyword)
 
   useEffect(() => {
@@ -402,12 +447,10 @@ function UserPicker({ selectedUser, onSelect }) {
     // Chỉ tài khoản Active mới được phân công (USER_NOT_ACTIVE)
     fetchAdminUsers({ q, status: ACCOUNT_STATUS.ACTIVE, limit: 10 })
       .then((data) => {
-        if (!isCancelled) setResponse({ q, items: data.items, error: '' })
+        if (!isCancelled) setResponse({ q, items: data.items, error: null })
       })
       .catch((searchError) => {
-        if (!isCancelled) {
-          setResponse({ q, items: [], error: searchError?.message || 'Không tìm được tài khoản.' })
-        }
+        if (!isCancelled) setResponse({ q, items: [], error: toUiError(searchError, 'Không tìm được tài khoản.') })
       })
     return () => {
       isCancelled = true
@@ -417,7 +460,7 @@ function UserPicker({ selectedUser, onSelect }) {
   const isCurrent = Boolean(q.trim()) && response.q === q
   const isSearching = Boolean(q.trim()) && !isCurrent
   const results = isCurrent ? response.items : []
-  const error = isCurrent ? response.error : ''
+  const error = isCurrent ? response.error : null
 
   if (selectedUser) {
     return (
@@ -425,7 +468,7 @@ function UserPicker({ selectedUser, onSelect }) {
         <span className={`text-sm ${STRONG_TEXT_CLASS}`}>
           <strong>{selectedUser.fullName}</strong> — {selectedUser.email}
         </span>
-        <button type="button" className={SMALL_BUTTON_CLASS} onClick={() => onSelect(null)}>
+        <button type="button" className={SMALL_BUTTON_CLASS} onClick={() => onSelect(null)} disabled={disabled}>
           Đổi tài khoản
         </button>
       </div>
@@ -443,7 +486,7 @@ function UserPicker({ selectedUser, onSelect }) {
         aria-label="Tìm tài khoản để phân công"
       />
       {isSearching && <span className={`text-xs ${MUTED_TEXT_CLASS}`}>Đang tìm...</span>}
-      {error && <span className="text-xs text-red-600 dark:text-red-400">{error}</span>}
+      <InlineError error={error} />
       {results.length > 0 && (
         <ul className="flex max-h-56 flex-col overflow-auto rounded-ulc-control border border-ulc-border dark:border-ulc-dark-border">
           {results.map((user) => (
@@ -476,7 +519,7 @@ function currentScope(user, role) {
 }
 
 // Bấm "Sửa phạm vi" ở danh sách -> form được dựng lại (key) với tài khoản và phạm vi hiện tại
-function ScopeForm({ departments, editTarget, onSaved }) {
+function ScopeForm({ departments, departmentsError, onRetryDepartments, editTarget, onSaved }) {
   const initialRole = editTarget?.role || SYSTEM_ROLE.DEPARTMENT_ADMIN
   const initialScope = currentScope(editTarget?.user, initialRole)
   const [user, setUser] = useState(editTarget?.user || null)
@@ -484,7 +527,7 @@ function ScopeForm({ departments, editTarget, onSaved }) {
   const [departmentIds, setDepartmentIds] = useState(initialScope.departmentIds)
   const [assignedCategory, setAssignedCategory] = useState(initialScope.assignedCategory)
   const [reason, setReason] = useState('')
-  const [error, setError] = useState('')
+  const [error, setError] = useState(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   const loadScope = useCallback((nextUser, nextRole) => {
@@ -498,18 +541,18 @@ function ScopeForm({ departments, editTarget, onSaved }) {
 
   function selectUser(nextUser) {
     setUser(nextUser)
-    setError('')
+    setError(null)
     loadScope(nextUser, role)
   }
 
   function selectRole(nextRole) {
     setRole(nextRole)
-    setError('')
+    setError(null)
     loadScope(user, nextRole)
   }
 
   function toggleDepartment(departmentId) {
-    setError('')
+    setError(null)
     setDepartmentIds((current) =>
       current.includes(departmentId) ? current.filter((id) => id !== departmentId) : [...current, departmentId],
     )
@@ -517,12 +560,12 @@ function ScopeForm({ departments, editTarget, onSaved }) {
 
   async function handleSubmit(event) {
     event.preventDefault()
-    if (!user) return setError('Vui lòng chọn tài khoản.')
+    if (!user) return setError({ message: 'Vui lòng chọn tài khoản.' })
     if (role === SYSTEM_ROLE.DEPARTMENT_ADMIN && departmentIds.length === 0) {
-      return setError('Admin khoa bắt buộc phải chọn ít nhất một khoa phụ trách.')
+      return setError({ message: 'Admin khoa bắt buộc phải chọn ít nhất một khoa phụ trách.' })
     }
     setIsSubmitting(true)
-    setError('')
+    setError(null)
     try {
       const updated = await updateUserRoleScope({
         userId: user.userId,
@@ -537,7 +580,7 @@ function ScopeForm({ departments, editTarget, onSaved }) {
       setAssignedCategory('')
       setReason('')
     } catch (submitError) {
-      setError(submitError?.message || 'Không thể phân công. Vui lòng thử lại.')
+      setError(toUiError(submitError, 'Không thể phân công. Vui lòng thử lại.'))
     } finally {
       setIsSubmitting(false)
     }
@@ -552,42 +595,55 @@ function ScopeForm({ departments, editTarget, onSaved }) {
         </p>
       </div>
 
-      <div className="flex flex-col gap-1.5">
-        <span className={`text-sm font-semibold ${STRONG_TEXT_CLASS}`}>Tài khoản</span>
-        <UserPicker selectedUser={user} onSelect={selectUser} />
-      </div>
+      {/* Khóa toàn bộ ô nhập trong lúc đang lưu để không sửa dữ liệu giữa chừng */}
+      <fieldset disabled={isSubmitting} className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0 disabled:opacity-70">
+        <div className="flex flex-col gap-1.5">
+          <span className={`text-sm font-semibold ${STRONG_TEXT_CLASS}`}>Tài khoản</span>
+          <UserPicker selectedUser={user} onSelect={selectUser} disabled={isSubmitting} />
+        </div>
 
-      <label className="flex flex-col gap-1.5">
-        <span className={`text-sm font-semibold ${STRONG_TEXT_CLASS}`}>Vai trò</span>
-        <select className="ulc-input" value={role} onChange={(event) => selectRole(event.target.value)}>
-          {ASSIGNABLE_ROLES.map((value) => (
-            <option key={value} value={value}>
-              {SYSTEM_ROLE_LABELS[value]}
-            </option>
-          ))}
-        </select>
-      </label>
-
-      <fieldset className="flex flex-col gap-2">
-        <legend className={`mb-1 text-sm font-semibold ${STRONG_TEXT_CLASS}`}>
-          Khoa phụ trách {isModerator ? '(bỏ trống = hàng đợi chung toàn trường)' : '(chọn ít nhất 1)'}
-        </legend>
-        {departments.length === 0 ? (
-          <span className={`text-sm ${MUTED_TEXT_CLASS}`}>Chưa tải được danh sách khoa.</span>
-        ) : (
-          <div className="grid gap-2 sm:grid-cols-2">
-            {departments.map((item) => (
-              <label key={item.departmentId} className={`flex items-center gap-2 text-sm ${STRONG_TEXT_CLASS}`}>
-                <input
-                  type="checkbox"
-                  checked={departmentIds.includes(item.departmentId)}
-                  onChange={() => toggleDepartment(item.departmentId)}
-                />
-                {item.name}
-              </label>
+        <label className="flex flex-col gap-1.5">
+          <span className={`text-sm font-semibold ${STRONG_TEXT_CLASS}`}>Vai trò</span>
+          <select className="ulc-input" value={role} onChange={(event) => selectRole(event.target.value)}>
+            {ASSIGNABLE_ROLES.map((value) => (
+              <option key={value} value={value}>
+                {SYSTEM_ROLE_LABELS[value]}
+              </option>
             ))}
-          </div>
-        )}
+          </select>
+        </label>
+
+        <fieldset className="flex flex-col gap-2">
+          <legend className={`mb-1 text-sm font-semibold ${STRONG_TEXT_CLASS}`}>
+            Khoa phụ trách {isModerator ? '(bỏ trống = hàng đợi chung toàn trường)' : '(chọn ít nhất 1)'}
+          </legend>
+          {departmentsError ? (
+            <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-red-600 dark:text-red-400">
+              <span>{departmentsError.message}</span>
+              {departmentsError.status === 401 ? (
+                <LoginAgainLink className="font-semibold underline" />
+              ) : (
+                <button type="button" className={SMALL_BUTTON_CLASS} onClick={onRetryDepartments}>
+                  Thử lại
+                </button>
+              )}
+            </div>
+          ) : departments.length === 0 ? (
+            <span className={`text-sm ${MUTED_TEXT_CLASS}`}>Đang tải danh sách khoa...</span>
+          ) : (
+            <div className="grid gap-2 sm:grid-cols-2">
+              {departments.map((item) => (
+                <label key={item.departmentId} className={`flex items-center gap-2 text-sm ${STRONG_TEXT_CLASS}`}>
+                  <input
+                    type="checkbox"
+                    checked={departmentIds.includes(item.departmentId)}
+                    onChange={() => toggleDepartment(item.departmentId)}
+                  />
+                  {item.name}
+                </label>
+              ))}
+            </div>
+          )}
       </fieldset>
 
       {isModerator && (
@@ -616,11 +672,9 @@ function ScopeForm({ departments, editTarget, onSaved }) {
         />
       </label>
 
-      {error && (
-        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-          {error}
-        </p>
-      )}
+      </fieldset>
+
+      <InlineError error={error} />
 
       <div className="flex justify-end">
         <button type="submit" className="ulc-btn-primary" disabled={isSubmitting}>
@@ -631,7 +685,7 @@ function ScopeForm({ departments, editTarget, onSaved }) {
   )
 }
 
-function ScopesTab({ departments, reloadKey, onEdit, onRevoke, onSaved, editTarget, onForbidden }) {
+function ScopesTab({ departments, departmentsError, onRetryDepartments, reloadKey, onEdit, onRevoke, onSaved, editTarget, onForbidden }) {
   const [retryKey, setRetryKey] = useState(0)
   const [response, setResponse] = useState({ key: null, staff: [], error: null })
   const requestKey = `${reloadKey}-${retryKey}`
@@ -666,7 +720,14 @@ function ScopesTab({ departments, reloadKey, onEdit, onRevoke, onSaved, editTarg
 
   return (
     <div className="flex flex-col gap-4">
-      <ScopeForm key={editTarget?.at || `new-${reloadKey}`} departments={departments} editTarget={editTarget} onSaved={onSaved} />
+      <ScopeForm
+        key={editTarget?.at || `new-${reloadKey}`}
+        departments={departments}
+        departmentsError={departmentsError}
+        onRetryDepartments={onRetryDepartments}
+        editTarget={editTarget}
+        onSaved={onSaved}
+      />
 
       <h2 className={`text-lg font-semibold ${STRONG_TEXT_CLASS}`}>Phân công hiện tại</h2>
       {loadState === 'loading' && <ListSkeleton />}
@@ -717,12 +778,13 @@ function ScopesTab({ departments, reloadKey, onEdit, onRevoke, onSaved, editTarg
 export default function AccountManagementPage() {
   const [session] = useState(getAuthSession)
   const [activeTab, setActiveTab] = useState('accounts')
-  const [departments, setDepartments] = useState([])
+  const [departmentsRetry, setDepartmentsRetry] = useState(0)
+  const [departmentsResponse, setDepartmentsResponse] = useState({ key: null, items: [], error: null })
   const [reloadKey, setReloadKey] = useState(0)
   const [isForbidden, setIsForbidden] = useState(false)
   const [dialog, setDialog] = useState(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [actionError, setActionError] = useState('')
+  const [actionError, setActionError] = useState(null)
   const [notice, setNotice] = useState('')
   const [editTarget, setEditTarget] = useState(null)
 
@@ -730,12 +792,30 @@ export default function AccountManagementPage() {
   const currentEmail = session?.user?.email?.toLowerCase()
   const markForbidden = useCallback(() => setIsForbidden(true), [])
 
+  // Chỉ Admin trường mới cần (và được phép) tải danh sách khoa cho form phân công
+  const canManage = Boolean(session) && currentRole === SYSTEM_ROLE.SCHOOL_ADMIN
   useEffect(() => {
-    if (!session) return
+    if (!canManage) return undefined
+    let isCancelled = false
     fetchDepartments()
-      .then(setDepartments)
-      .catch(() => setDepartments([]))
-  }, [session])
+      .then((items) => {
+        if (!isCancelled) setDepartmentsResponse({ key: departmentsRetry, items, error: null })
+      })
+      .catch((error) => {
+        if (isCancelled) return
+        if (error?.status === 403) markForbidden()
+        setDepartmentsResponse({
+          key: departmentsRetry,
+          items: [],
+          error: toUiError(error, 'Không tải được danh sách khoa.'),
+        })
+      })
+    return () => {
+      isCancelled = true
+    }
+  }, [canManage, departmentsRetry, markForbidden])
+  const departments = departmentsResponse.key === departmentsRetry ? departmentsResponse.items : []
+  const departmentsError = departmentsResponse.key === departmentsRetry ? departmentsResponse.error : null
 
   function refresh() {
     setReloadKey((key) => key + 1)
@@ -743,7 +823,7 @@ export default function AccountManagementPage() {
 
   async function runDialogAction(reason) {
     setIsSubmitting(true)
-    setActionError('')
+    setActionError(null)
     try {
       if (dialog.kind === 'status') {
         const { action, user } = dialog
@@ -757,11 +837,13 @@ export default function AccountManagementPage() {
       setDialog(null)
       refresh()
     } catch (error) {
-      setActionError(error?.message || 'Có lỗi xảy ra, vui lòng thử lại.')
+      setActionError(toUiError(error, 'Có lỗi xảy ra, vui lòng thử lại.'))
     } finally {
       setIsSubmitting(false)
     }
   }
+
+  const closeDialog = useCallback(() => setDialog(null), [])
 
   function handleScopeSaved(_updatedUser, message) {
     setNotice(message)
@@ -774,7 +856,7 @@ export default function AccountManagementPage() {
       <div className="ulc-card mx-auto flex w-full max-w-xl flex-col items-start gap-3 p-6">
         <h1 className={`text-xl font-bold ${STRONG_TEXT_CLASS}`}>Quản lý tài khoản</h1>
         <p className={`text-sm ${MUTED_TEXT_CLASS}`}>Bạn cần đăng nhập bằng tài khoản Admin trường.</p>
-        <Link to="/login" className="ulc-btn-primary">
+        <Link to={buildLoginPath('/admin/accounts')} className="ulc-btn-primary">
           Đăng nhập
         </Link>
       </div>
@@ -859,20 +941,22 @@ export default function AccountManagementPage() {
           reloadKey={reloadKey}
           onForbidden={markForbidden}
           onAction={(actionKey, user) => {
-            setActionError('')
+            setActionError(null)
             setDialog({ kind: 'status', action: STATUS_ACTIONS[actionKey], user })
           }}
         />
       ) : (
         <ScopesTab
           departments={departments}
+          departmentsError={departmentsError}
+          onRetryDepartments={() => setDepartmentsRetry((key) => key + 1)}
           reloadKey={reloadKey}
           editTarget={editTarget}
           onForbidden={markForbidden}
           onSaved={handleScopeSaved}
           onEdit={(user, role) => setEditTarget({ user, role, at: Date.now() })}
           onRevoke={(user, assignment) => {
-            setActionError('')
+            setActionError(null)
             setDialog({ kind: 'revoke', user, assignment })
           }}
         />
@@ -883,8 +967,8 @@ export default function AccountManagementPage() {
           key={dialog.kind + dialog.user.userId + (dialog.assignment?.assignmentId || '')}
           {...dialogProps}
           isSubmitting={isSubmitting}
-          errorMessage={actionError}
-          onCancel={() => setDialog(null)}
+          error={actionError}
+          onCancel={closeDialog}
           onConfirm={runDialogAction}
         />
       )}

@@ -48,6 +48,11 @@ class Settings(BaseSettings):
     waitlist_cron_enabled: bool = True
     waitlist_cron_interval_seconds: int = Field(default=60, ge=5, le=86400)
 
+
+    # Cấu hình TV-05 (T-35): Cron vòng đời phòng (cảnh báo 14 ngày, Archived sau +7 ngày)
+    room_lifecycle_cron_enabled: bool = True
+    room_lifecycle_cron_interval_seconds: int = Field(default=3600, ge=5, le=86400)
+
     # Cấu hình TV-03 (T-23 & T-33): Đánh giá đóng góp 50/50, chống trả đũa & giới hạn gửi báo cáo
     review_cooldown_days: int = Field(default=7, ge=1, le=90)
     review_min_membership_hours: int = Field(default=0, ge=0, le=720)

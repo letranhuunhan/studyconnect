@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { MessageSquare, FileText, CalendarClock, Star, ShieldCheck } from 'lucide-react'
-import { getAuthSession } from '../services/authApi'
+import ReportButton from '../components/ReportModal'
+import { buildLoginPath, getAuthSession } from '../services/authApi'
 import {
   CONTRIBUTION_LABEL_TONE,
   GROUP_ROLE_LABELS,
@@ -292,7 +293,8 @@ function ReviewDialog({ groupId, member, onClose, onSubmitted }) {
       })
       onSubmitted(message, member)
     } catch (error) {
-      setErrorMessage(REVIEW_ERROR_MESSAGES[error?.errorCode] || error?.message || 'Gửi đánh giá thất bại.')
+      // Ưu tiên thông báo của Backend (vd. thời gian chờ cooldown còn lại), mã lỗi chỉ là dự phòng
+      setErrorMessage(error?.message || REVIEW_ERROR_MESSAGES[error?.errorCode] || 'Gửi đánh giá thất bại.')
       setIsSubmitting(false)
     }
   }
@@ -389,6 +391,7 @@ function MembersSection({ groupId, currentUserId, reloadKey, onReview }) {
                   <button type="button" className={SMALL_BUTTON_CLASS} onClick={() => onReview(member)}>
                     Đánh giá
                   </button>
+                  <ReportButton targetType="User" targetId={member.userId} targetLabel={member.fullName} />
                 </div>
               </li>
             ))}
@@ -408,7 +411,9 @@ function OverviewSection({ groupId, reloadKey }) {
       {status === 'loading' && <LoadingBlock />}
       {status === 'error' &&
         (error?.status === 403 ? (
-          <p className={`text-sm ${MUTED_TEXT_CLASS}`}>Bạn không có quyền xem bảng tổng quan của nhóm này.</p>
+          <p className={`text-sm ${MUTED_TEXT_CLASS}`}>
+            {error?.message || 'Bạn không có quyền xem bảng tổng quan của nhóm này.'}
+          </p>
         ) : (
           <ErrorText error={error} onRetry={() => setRetryKey((key) => key + 1)} />
         ))}
@@ -453,6 +458,7 @@ function OverviewSection({ groupId, reloadKey }) {
 export default function ContributionPage() {
   const { roomId } = useParams()
   const navigate = useNavigate()
+  const location = useLocation()
   const [session] = useState(getAuthSession)
   const [groupsRetry, setGroupsRetry] = useState(0)
   const [reloadKey, setReloadKey] = useState(0)
@@ -467,7 +473,7 @@ export default function ContributionPage() {
       <div className="ulc-card mx-auto flex w-full max-w-xl flex-col items-start gap-3 p-6">
         <h1 className={`text-xl font-bold ${STRONG_TEXT_CLASS}`}>Đánh giá đóng góp</h1>
         <p className={`text-sm ${MUTED_TEXT_CLASS}`}>Bạn cần đăng nhập để xem điểm đóng góp trong nhóm.</p>
-        <Link to="/login" className="ulc-btn-primary">
+        <Link to={buildLoginPath(`${location.pathname}${location.search}`)} className="ulc-btn-primary">
           Đăng nhập
         </Link>
       </div>
@@ -477,8 +483,10 @@ export default function ContributionPage() {
   const currentUserId = getCurrentUserId(session)
   const groupList = groups.data || []
   const selectedGroup = groupList.find((group) => String(group.groupId) === String(roomId))
-  const canViewOverview =
-    selectedGroup?.groupRole === 'Leader' || OVERVIEW_SYSTEM_ROLES.includes(session?.user?.role)
+  const isSystemAdmin = OVERVIEW_SYSTEM_ROLES.includes(session?.user?.role)
+  const canViewOverview = selectedGroup?.groupRole === 'Leader' || isSystemAdmin
+  // Admin trường/khoa không phải thành viên nhóm vẫn xem được Tổng quan qua /rooms/:roomId/contributions (BE T-23)
+  const isAdminOutsideGroup = Boolean(roomId) && !selectedGroup && isSystemAdmin
 
   function handleReviewed(message, member) {
     setReviewTarget(null)
@@ -533,7 +541,7 @@ export default function ContributionPage() {
           <ErrorText error={groups.error} onRetry={() => setGroupsRetry((key) => key + 1)} />
         </div>
       )}
-      {groups.status === 'ready' && groupList.length === 0 && (
+      {groups.status === 'ready' && groupList.length === 0 && !isAdminOutsideGroup && (
         <div className="ulc-card flex flex-col items-start gap-3 p-6">
           <p className={`text-sm ${MUTED_TEXT_CLASS}`}>Bạn chưa tham gia nhóm học nào.</p>
           <Link to="/rooms" className="ulc-btn-primary">
@@ -541,7 +549,7 @@ export default function ContributionPage() {
           </Link>
         </div>
       )}
-      {groups.status === 'ready' && groupList.length > 0 && !selectedGroup && (
+      {groups.status === 'ready' && groupList.length > 0 && !selectedGroup && !isAdminOutsideGroup && (
         <div className="ulc-card p-6">
           <p className={`text-sm ${MUTED_TEXT_CLASS}`}>
             {roomId ? 'Bạn không phải thành viên đang hoạt động của nhóm này.' : 'Chọn một nhóm để xem điểm đóng góp.'}
@@ -559,6 +567,15 @@ export default function ContributionPage() {
             onReview={setReviewTarget}
           />
           {canViewOverview && <OverviewSection groupId={selectedGroup.groupId} reloadKey={reloadKey} />}
+        </>
+      )}
+
+      {isAdminOutsideGroup && groups.status !== 'loading' && (
+        <>
+          <p className={`text-sm ${MUTED_TEXT_CLASS}`}>
+            Bạn đang xem với quyền quản trị, không phải thành viên nhóm nên chỉ thấy bảng tổng quan.
+          </p>
+          <OverviewSection groupId={roomId} reloadKey={reloadKey} />
         </>
       )}
 

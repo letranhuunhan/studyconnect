@@ -7,6 +7,7 @@ import {
   ApiError,
   clearAuthSession,
   getAuthSession,
+  isSafeRedirectPath,
   loginUser,
   resendOtp,
   saveAuthSession,
@@ -16,6 +17,13 @@ import {
 // [T-04] Màn Đăng nhập theo Figma A01, trạng thái tài khoản A09 (chưa xác thực) và A10 (bị khóa)
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+function resolveSafeRedirect(location) {
+  const queryRedirect = new URLSearchParams(location.search).get('redirect')
+  const candidate = queryRedirect || location.state?.redirectTo || location.state?.from || ''
+  // Loại trừ /login, /register, /verify-otp để không quay vòng về trang xác thực
+  return isSafeRedirectPath(candidate) ? candidate : '/rooms'
+}
 
 function validate({ email, password }) {
   const errors = {}
@@ -42,6 +50,10 @@ function PendingVerificationView({ email, onBack }) {
       // Mã cũ có thể vẫn còn hiệu lực (đang trong thời gian chờ gửi lại) → vẫn cho sang màn nhập mã
       if (error instanceof ApiError && error.errorCode === 'OTP_RESEND_COOLDOWN') {
         navigate('/verify-otp', { state: { email } })
+        return
+      }
+      if (error instanceof ApiError && error.errorCode === 'OTP_LOCKED') {
+        navigate('/verify-otp', { state: { email, otpLocked: true } })
         return
       }
       if (error instanceof ApiError && error.errorCode === 'OTP_RESEND_LIMIT_REACHED') {
@@ -92,7 +104,8 @@ function LockedAccountView({ onBack }) {
   )
 }
 
-function SignedInView({ session, onLogout }) {
+function SignedInView({ session, redirectTo = '/rooms', onLogout }) {
+  const hasCustomRedirect = redirectTo !== '/rooms'
   return (
     <div className="flex flex-col gap-6">
       <AuthHeader
@@ -100,8 +113,8 @@ function SignedInView({ session, onLogout }) {
         title="Bạn đã đăng nhập"
         description={`Đang đăng nhập với ${session.user?.email || session.user?.fullName || 'tài khoản của bạn'}.`}
       />
-      <Link to="/rooms" className={AUTH_PRIMARY_BUTTON}>
-        Vào khám phá phòng
+      <Link to={redirectTo} className={AUTH_PRIMARY_BUTTON}>
+        {hasCustomRedirect ? 'Quay lại trang trước' : 'Vào khám phá phòng'}
       </Link>
       <div>
         <button type="button" className={AUTH_LINK} onClick={onLogout}>
@@ -143,7 +156,7 @@ export default function LoginPage() {
     try {
       const result = await loginUser({ email: values.email, password: values.password })
       saveAuthSession({ accessToken: result.accessToken, user: result.user })
-      navigate('/rooms', { replace: true })
+      navigate(resolveSafeRedirect(location), { replace: true })
     } catch (error) {
       const code = error instanceof ApiError ? error.errorCode : ''
       if (code === 'ACCOUNT_NOT_VERIFIED') setAccountState('pending')
@@ -168,6 +181,7 @@ export default function LoginPage() {
     return (
       <SignedInView
         session={session}
+        redirectTo={resolveSafeRedirect(location)}
         onLogout={() => {
           clearAuthSession()
           setSession(null)
@@ -197,6 +211,7 @@ export default function LoginPage() {
           value={values.email}
           onChange={handleChange}
           error={fieldErrors.email}
+          disabled={isSubmitting}
         />
         <AuthField
           id="login-password"
@@ -208,6 +223,7 @@ export default function LoginPage() {
           value={values.password}
           onChange={handleChange}
           error={fieldErrors.password}
+          disabled={isSubmitting}
         />
       </div>
 
