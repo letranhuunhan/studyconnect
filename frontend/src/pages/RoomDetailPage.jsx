@@ -24,7 +24,13 @@ import {
   XCircle,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from 'react-router-dom'
 import RoomDocumentsTab from '../components/RoomDocumentsTab'
 import LeaveRoomModal from '../components/room/LeaveRoomModal'
 import RoomActionSidebar from '../components/room/RoomActionSidebar'
@@ -65,6 +71,7 @@ export default function RoomDetailPage() {
   const { roomId } = useParams()
   const location = useLocation()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
 
   const [detail, setDetail] = useState(null)
   const [isLoading, setIsLoading] = useState(true)
@@ -82,9 +89,23 @@ export default function RoomDetailPage() {
   // Modal xác nhận rời phòng
   const [showLeaveModal, setShowLeaveModal] = useState(false)
 
-  // Chuyển đổi tab giữa Tổng quan/Thành viên (T-16) và Tài liệu phòng học (T-26)
-  const [activeTab, setActiveTab] = useState('overview')
+  // Đồng bộ tab giữa Tổng quan/Thành viên (T-16) và Tài liệu phòng học (T-26) lên URL (?tab=documents)
+  const activeTab =
+    searchParams.get('tab') === 'documents' ? 'documents' : 'overview'
   const [documentsCount, setDocumentsCount] = useState(null)
+
+  const handleTabChange = useCallback(
+    (nextTab) => {
+      const nextParams = new URLSearchParams(searchParams)
+      if (nextTab === 'documents') {
+        nextParams.set('tab', 'documents')
+      } else {
+        nextParams.delete('tab')
+      }
+      setSearchParams(nextParams, { replace: true })
+    },
+    [searchParams, setSearchParams],
+  )
 
   // Thông báo Toast & trạng thái copy link
   const [toast, setToast] = useState(null)
@@ -126,11 +147,11 @@ export default function RoomDetailPage() {
 
   // Chặn thao tác khi chưa đăng nhập (NFR-SEC-02) và điều hướng sang /login kèm đường dẫn quay lại
   const redirectToLogin = useCallback(() => {
-    const returnPath = `/rooms/${roomId}`
+    const returnPath = `/rooms/${roomId}${location.search || ''}`
     navigate(`/login?redirect=${encodeURIComponent(returnPath)}`, {
       state: { from: returnPath, redirectTo: returnPath },
     })
-  }, [navigate, roomId])
+  }, [navigate, roomId, location.search])
 
   const applyLoadFailure = useCallback((response) => {
     const code = response?.code || ''
@@ -201,7 +222,6 @@ export default function RoomDetailPage() {
       setIsLoading(true)
       setLoadError(null)
       setActionError('')
-      setActiveTab('overview')
       setDocumentsCount(null)
       setJoinInviteError('')
       setWaitlistInviteError('')
@@ -850,7 +870,7 @@ export default function RoomDetailPage() {
           aria-selected={activeTab === 'overview'}
           aria-controls="room-tabpanel-overview"
           id="room-tab-overview"
-          onClick={() => setActiveTab('overview')}
+          onClick={() => handleTabChange('overview')}
           className={[
             'inline-flex items-center gap-2 rounded-ulc-control border px-4 py-2 text-xs font-semibold transition-colors',
             activeTab === 'overview'
@@ -878,7 +898,7 @@ export default function RoomDetailPage() {
           aria-selected={activeTab === 'documents'}
           aria-controls="room-tabpanel-documents"
           id="room-tab-documents"
-          onClick={() => setActiveTab('documents')}
+          onClick={() => handleTabChange('documents')}
           className={[
             'inline-flex items-center gap-2 rounded-ulc-control border px-4 py-2 text-xs font-semibold transition-colors',
             activeTab === 'documents'
@@ -918,7 +938,7 @@ export default function RoomDetailPage() {
             isMember={membership.isMember}
             isPendingApproval={isPendingApproval}
             onNotify={showToast}
-            onNavigateOverview={() => setActiveTab('overview')}
+            onNavigateOverview={() => handleTabChange('overview')}
             onRequireLogin={redirectToLogin}
             onDocumentCountChange={setDocumentsCount}
           />

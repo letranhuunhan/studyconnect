@@ -110,6 +110,17 @@ function isSafePreviewUrl(rawUrl) {
   return /^(https?:\/\/|blob:|\/(?!\/))/i.test(value)
 }
 
+function isSafeHttpUrl(rawUrl) {
+  const value = String(rawUrl || '').trim()
+  if (!value) return false
+  try {
+    const parsed = new URL(value)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
 function extractFileNameFromDisposition(dispositionHeader) {
   if (!dispositionHeader) return ''
 
@@ -541,6 +552,19 @@ function triggerBrowserBlobDownload(blob, fileName) {
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
 }
 
+function triggerBrowserUrlDownload(downloadUrl, fileName) {
+  const anchor = document.createElement('a')
+  anchor.href = downloadUrl
+  anchor.rel = 'noopener noreferrer'
+  anchor.target = '_blank'
+  if (fileName) {
+    anchor.download = fileName
+  }
+  document.body.appendChild(anchor)
+  anchor.click()
+  document.body.removeChild(anchor)
+}
+
 // =============================================================================
 // PUBLIC API TÀI LIỆU PHÒNG HỌC (THẬT 100% KHI VITE_USE_MOCK_API !== 'true')
 // =============================================================================
@@ -867,6 +891,45 @@ export async function downloadRoomDocument(groupId, fileId, options = {}) {
       response,
       'Bạn chưa được cấp quyền tải tệp này.',
     )
+  }
+
+  const contentType = (response.headers.get('content-type') || '').toLowerCase()
+  if (contentType.includes('application/json')) {
+    const payload = await response.json()
+    if (payload?.success === false) {
+      throw new ApiError(
+        payload?.message || 'Bạn chưa được cấp quyền tải tệp này.',
+        {
+          status: response.status,
+          errorCode: payload?.errorCode || 'HTTP_ERROR',
+        },
+      )
+    }
+
+    const rawDownloadUrl =
+      payload?.data?.downloadUrl ||
+      payload?.data?.download_url ||
+      payload?.data?.url ||
+      payload?.downloadUrl ||
+      payload?.download_url ||
+      ''
+    const trimmedUrl = String(rawDownloadUrl || '').trim()
+
+    if (!isSafeHttpUrl(trimmedUrl)) {
+      throw new ApiError(
+        'Liên kết tải tài liệu từ máy chủ không hợp lệ hoặc không an toàn.',
+        { status: 502, errorCode: 'INVALID_DOWNLOAD_URL' },
+      )
+    }
+
+    const resolvedName =
+      payload?.data?.fileName || payload?.data?.file_name || fallbackFileName
+    triggerBrowserUrlDownload(trimmedUrl, resolvedName)
+    return {
+      success: true,
+      isMockMode: false,
+      message: payload?.message || `Đang tải xuống "${resolvedName}".`,
+    }
   }
 
   const dispositionName = extractFileNameFromDisposition(

@@ -1167,12 +1167,11 @@ export default function RoomDocumentsTab({
                                   <>
                                     <Clock className="h-3.5 w-3.5 shrink-0" />
                                     <span>
-                                      Còn{' '}
-                                      {formatRemainingHours(
-                                        deleteCheck.remainingMs,
-                                      )}{' '}
-                                      để xóa tài liệu (chưa có thành viên nào
-                                      được duyệt tải).
+                                      {deleteCheck.remainingMs <= 0
+                                        ? 'Đủ điều kiện xóa tài liệu'
+                                        : deleteCheck.remainingMs < 60000
+                                          ? 'Còn dưới 1 phút để xóa tài liệu (chưa có thành viên nào được duyệt tải).'
+                                          : `Còn ${formatRemainingHours(deleteCheck.remainingMs)} để xóa tài liệu (chưa có thành viên nào được duyệt tải).`}
                                     </span>
                                   </>
                                 ) : (
