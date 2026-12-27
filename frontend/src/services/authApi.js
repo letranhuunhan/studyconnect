@@ -230,11 +230,46 @@ export function saveAuthSession({ accessToken, user }) {
   }
 }
 
+// [NFR-SEC-02] Các trang xác thực không bao giờ là đích quay lại sau khi đăng nhập
+export const AUTH_PAGE_PATHS = ['/login', '/register', '/verify-otp']
+
+// Đọc `exp` (giây) trong payload JWT; token không phải JWT (mock) thì coi như chưa hết hạn
+export function isAccessTokenExpired(accessToken, skewSeconds = 30) {
+  try {
+    const payloadPart = String(accessToken).split('.')[1]
+    if (!payloadPart) return false
+    const base64 = payloadPart.replace(/-/g, '+').replace(/_/g, '/')
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4)
+    const payload = JSON.parse(window.atob(padded))
+    if (typeof payload?.exp !== 'number') return false
+    return payload.exp * 1000 <= Date.now() + skewSeconds * 1000
+  } catch {
+    return false
+  }
+}
+
+// Chỉ chấp nhận đường dẫn nội bộ (bắt đầu bằng một dấu /) và không phải trang xác thực
+export function isSafeRedirectPath(candidate) {
+  if (typeof candidate !== 'string' || !/^\/(?!\/)/.test(candidate)) return false
+  const pathname = candidate.split(/[?#]/)[0]
+  return !AUTH_PAGE_PATHS.includes(pathname)
+}
+
+// Đường dẫn tới trang đăng nhập kèm ?redirect=... để quay lại đúng trang sau khi đăng nhập
+export function buildLoginPath(redirectTo) {
+  return isSafeRedirectPath(redirectTo) ? `/login?redirect=${encodeURIComponent(redirectTo)}` : '/login'
+}
+
 export function getAuthSession() {
   if (typeof window === 'undefined') return null
   const accessToken = window.localStorage.getItem(AUTH_TOKEN_KEY)
   const rawUser = window.localStorage.getItem(AUTH_USER_KEY)
   if (!accessToken || !rawUser) return null
+  // Token hết hạn (mặc định 60 phút) thì xóa luôn để không kẹt màn "Bạn đã đăng nhập"
+  if (isAccessTokenExpired(accessToken)) {
+    clearAuthSession()
+    return null
+  }
   try {
     return {
       accessToken,
