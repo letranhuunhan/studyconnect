@@ -6,8 +6,10 @@ from app.config.env import Settings
 from app.main import fastapi_app
 
 
-def test_settings_requires_jwt_secret_key() -> None:
+def test_settings_requires_jwt_secret_key(monkeypatch: pytest.MonkeyPatch) -> None:
     """Bắt buộc phải cấu hình JWT_SECRET_KEY hợp lệ ở mọi môi trường."""
+    monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
+    monkeypatch.delenv("JWT_SECRET", raising=False)
     with pytest.raises(ValidationError):
         Settings(
             _env_file=None,
