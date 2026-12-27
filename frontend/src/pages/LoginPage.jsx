@@ -52,6 +52,10 @@ function PendingVerificationView({ email, onBack }) {
         navigate('/verify-otp', { state: { email } })
         return
       }
+      if (error instanceof ApiError && error.errorCode === 'OTP_LOCKED') {
+        navigate('/verify-otp', { state: { email, otpLocked: true } })
+        return
+      }
       if (error instanceof ApiError && error.errorCode === 'OTP_RESEND_LIMIT_REACHED') {
         navigate('/verify-otp', { state: { email, resendLimited: true } })
         return
@@ -207,6 +211,7 @@ export default function LoginPage() {
           value={values.email}
           onChange={handleChange}
           error={fieldErrors.email}
+          disabled={isSubmitting}
         />
         <AuthField
           id="login-password"
@@ -218,6 +223,7 @@ export default function LoginPage() {
           value={values.password}
           onChange={handleChange}
           error={fieldErrors.password}
+          disabled={isSubmitting}
         />
       </div>
 
