@@ -12,6 +12,7 @@ import VerifyOtpPage from './pages/VerifyOtpPage'
 import RoomApprovalPage from './pages/admin/RoomApprovalPage'
 import AccountManagementPage from './pages/admin/AccountManagementPage'
 import ModerationQueuePage from './pages/moderation/ModerationQueuePage'
+import MyReportsPage from './pages/reports/MyReportsPage'
 
 export default function App() {
   return (
@@ -33,6 +34,7 @@ export default function App() {
             <Route path="/admin/rooms/approval" element={<RoomApprovalPage />} />
             <Route path="/admin/accounts" element={<AccountManagementPage />} />
             <Route path="/moderation/reports" element={<ModerationQueuePage />} />
+            <Route path="/reports/me" element={<MyReportsPage />} />
             <Route path="*" element={<Navigate to="/rooms" replace />} />
           </Route>
         </Routes>
