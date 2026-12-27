@@ -1,4 +1,4 @@
-import { API_BASE_URL, ApiError, getAuthSession } from './authApi'
+import { API_BASE_URL, ApiError, clearAuthSession, getAuthSession } from './authApi'
 
 /*
  * Hàm gọi API dùng chung (envelope chuẩn docs/api-contract/API_Contract_4_Squads.md mục 1.2):
@@ -44,7 +44,13 @@ export async function requestApi(path, { method = 'GET', body, query } = {}) {
   }
 
   if (!response.ok || payload?.success === false) {
-    throw new ApiError(payload?.message || 'Yêu cầu thất bại. Vui lòng thử lại.', {
+    // [NFR-SEC-02] Token hết hạn/không hợp lệ: xóa ngay để /login không kẹt màn "Bạn đã đăng nhập"
+    if (response.status === 401) clearAuthSession()
+    const fallbackMessage =
+      response.status === 401
+        ? 'Phiên đăng nhập đã hết hạn hoặc bạn chưa đăng nhập.'
+        : 'Yêu cầu thất bại. Vui lòng thử lại.'
+    throw new ApiError(payload?.message || fallbackMessage, {
       status: response.status,
       errorCode: payload?.errorCode || 'HTTP_ERROR',
     })

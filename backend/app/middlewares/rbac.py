@@ -12,11 +12,14 @@ from dataclasses import dataclass
 from typing import Any
 
 from fastapi import Depends, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg_pool import ConnectionPool
 
 from app.config.db import get_db_pool
 from app.config.env import settings
 from app.exceptions import AppError
+
+_bearer_scheme = HTTPBearer(auto_error=False)
 
 
 @dataclass(frozen=True)
@@ -205,6 +208,7 @@ def _load_user_and_roles(
 def get_current_user(
     request: Request,
     pool: ConnectionPool = Depends(get_db_pool),
+    _credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
 ) -> CurrentUser:
     user_id = extract_user_id_from_request(request)
     user_row, role_rows = _load_user_and_roles(pool, user_id)

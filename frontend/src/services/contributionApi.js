@@ -42,7 +42,15 @@ export const REVIEW_ERROR_MESSAGES = {
   NOT_GROUP_MEMBER: 'Bạn không còn là thành viên của nhóm này.',
   REVIEWEE_NOT_IN_GROUP: 'Thành viên này không còn ở trong nhóm.',
   REVIEW_COOLDOWN_ACTIVE: 'Bạn đã đánh giá thành viên này trong chu kỳ 7 ngày hiện tại.',
+  INCONSISTENT_REVIEW_SCORE: 'Điểm tổng thể không được lệch quá 1 điểm so với trung bình các tiêu chí.',
+  REVIEW_RATE_LIMIT_EXCEEDED: 'Bạn đang gửi đánh giá quá nhanh. Vui lòng thử lại sau ít phút.',
+  REVIEW_UNDER_MODERATION: 'Đánh giá này đang được kiểm duyệt khiếu nại nên chưa thể chỉnh sửa.',
+  REVIEW_BLOCKED_AFTER_MODERATION: 'Bạn không thể đánh giá lại thành viên này sau kết luận kiểm duyệt.',
+  REVIEW_MIN_MEMBERSHIP_NOT_MET: 'Bạn cần tham gia nhóm đủ thời gian tối thiểu trước khi đánh giá thành viên.',
 }
+
+// Backend từ chối nếu điểm tổng thể lệch quá 1.0 so với trung bình tiêu chí (INCONSISTENT_REVIEW_SCORE)
+export const MAX_CRITERIA_SCORE_DEVIATION = 1
 
 function toNumber(value) {
   const number = Number(value)
@@ -93,6 +101,7 @@ export async function fetchMyContribution(groupId) {
     finalScore: toNumber(data.finalScore),
     contributionLabel: data.contributionLabel || 'Thành viên mới',
     reviewCount: toNumber(data.reviewCount) ?? 0,
+    feedbackHiddenForAnonymity: Boolean(data.feedbackHiddenForAnonymity),
     anonymousFeedbacks: (data.anonymousFeedbacks ?? []).map((feedback) => ({
       score: toNumber(feedback.score),
       criteriaDetail: feedback.criteriaDetail || {},

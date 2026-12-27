@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { MessageSquare, FileText, CalendarClock, Star, ShieldCheck } from 'lucide-react'
 import ReportButton from '../components/ReportModal'
-import { getAuthSession } from '../services/authApi'
+import { buildLoginPath, getAuthSession } from '../services/authApi'
 import {
   CONTRIBUTION_LABEL_TONE,
   GROUP_ROLE_LABELS,
   MAX_COMMENT_LENGTH,
   REVIEW_CRITERIA,
+  MAX_CRITERIA_SCORE_DEVIATION,
   REVIEW_ERROR_MESSAGES,
   SCORE_MAX,
   SCORE_MIN,
@@ -202,7 +203,11 @@ function MyScoreSection({ groupId, reloadKey }) {
           <div className="flex flex-col gap-3">
             <h3 className={`text-sm font-semibold ${STRONG_TEXT_CLASS}`}>Nhận xét ẩn danh</h3>
             {data.anonymousFeedbacks.length === 0 ? (
-              <p className={`text-sm ${MUTED_TEXT_CLASS}`}>Chưa có nhận xét nào.</p>
+              <p className={`text-sm ${MUTED_TEXT_CLASS}`}>
+                {data.feedbackHiddenForAnonymity
+                  ? 'Đã có đánh giá nhưng nhận xét tạm ẩn cho tới khi đủ số lượt, để bảo vệ tính ẩn danh.'
+                  : 'Chưa có nhận xét nào.'}
+              </p>
             ) : (
               <ul className="flex flex-col gap-2">
                 {data.anonymousFeedbacks.map((feedback, index) => (
@@ -266,7 +271,13 @@ function ReviewDialog({ groupId, member, onClose, onSubmitted }) {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
 
-  const isComplete = score !== null && REVIEW_CRITERIA.every((criterion) => criteria[criterion.key])
+  const allCriteriaFilled = REVIEW_CRITERIA.every((criterion) => criteria[criterion.key])
+  const criteriaAverage = allCriteriaFilled
+    ? REVIEW_CRITERIA.reduce((sum, criterion) => sum + criteria[criterion.key], 0) / REVIEW_CRITERIA.length
+    : null
+  const isInconsistent =
+    score !== null && criteriaAverage !== null && Math.abs(score - criteriaAverage) > MAX_CRITERIA_SCORE_DEVIATION
+  const isComplete = score !== null && allCriteriaFilled && !isInconsistent
 
   async function handleSubmit(event) {
     event.preventDefault()
@@ -313,6 +324,12 @@ function ReviewDialog({ groupId, member, onClose, onSubmitted }) {
             />
           ))}
         </div>
+
+        {isInconsistent && (
+          <p role="status" className="text-xs text-red-600 dark:text-red-400">
+            Điểm tổng thể ({score}) đang lệch quá 1 điểm so với trung bình các tiêu chí ({criteriaAverage.toFixed(1)}). Hãy chỉnh lại cho khớp.
+          </p>
+        )}
 
         <label htmlFor="review-comment" className={`text-sm font-semibold ${STRONG_TEXT_CLASS}`}>
           Nhận xét (không bắt buộc)
@@ -438,6 +455,7 @@ function OverviewSection({ groupId, reloadKey }) {
 export default function ContributionPage() {
   const { roomId } = useParams()
   const navigate = useNavigate()
+  const location = useLocation()
   const [session] = useState(getAuthSession)
   const [groupsRetry, setGroupsRetry] = useState(0)
   const [reloadKey, setReloadKey] = useState(0)
@@ -452,7 +470,7 @@ export default function ContributionPage() {
       <div className="ulc-card mx-auto flex w-full max-w-xl flex-col items-start gap-3 p-6">
         <h1 className={`text-xl font-bold ${STRONG_TEXT_CLASS}`}>Đánh giá đóng góp</h1>
         <p className={`text-sm ${MUTED_TEXT_CLASS}`}>Bạn cần đăng nhập để xem điểm đóng góp trong nhóm.</p>
-        <Link to="/login" className="ulc-btn-primary">
+        <Link to={buildLoginPath(`${location.pathname}${location.search}`)} className="ulc-btn-primary">
           Đăng nhập
         </Link>
       </div>

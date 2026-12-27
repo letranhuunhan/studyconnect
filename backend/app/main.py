@@ -12,16 +12,22 @@ import socketio
 from app.config.db import check_database_connection, create_pool
 from app.config.env import settings
 from app.middlewares.error_handler import register_error_handlers
+from app.modules.admin_analytics.routes import router as admin_analytics_router
 from app.modules.admin_groups.controller import router as admin_groups_router
 from app.modules.admin_users.routes import router as admin_users_router
 from app.modules.auth.routes import router as auth_router
+from app.modules.chat.routes import router as chat_router
 from app.modules.chat.socket_service import sio
+from app.modules.contributions.routes import router as contributions_router
 from app.modules.group_members.routes import router as group_members_router
 from app.modules.notifications.controller import router as notifications_router
+from app.modules.reports.routes import moderation_router, reports_router
+from app.modules.schedule.controller import router as schedule_router
 from app.modules.storage.routes import router as storage_router
 from app.modules.students.routes import router as students_router
 from app.modules.study_groups.routes import router as study_groups_router
 from app.modules.waitlist.controller import router as internal_cron_router
+from app.modules.documents.routes import router as documents_router
 from app.modules.waitlist.cron import run_waitlist_cron_loop
 
 logger = logging.getLogger(__name__)
@@ -108,12 +114,19 @@ register_error_handlers(fastapi_app)
 fastapi_app.include_router(auth_router, prefix="/api/auth")
 fastapi_app.include_router(admin_groups_router, prefix="/api/admin/study-groups")
 fastapi_app.include_router(admin_users_router, prefix="/api/admin/users")
+fastapi_app.include_router(admin_analytics_router, prefix="/api/admin")
 fastapi_app.include_router(internal_cron_router, prefix="/api/internal/cron")
 fastapi_app.include_router(notifications_router, prefix="/api/notifications")
+fastapi_app.include_router(reports_router, prefix="/api/reports")
+fastapi_app.include_router(moderation_router, prefix="/api/moderation/reports")
 fastapi_app.include_router(storage_router, prefix="/api/upload")
 fastapi_app.include_router(students_router, prefix="/api/students")
 fastapi_app.include_router(study_groups_router, prefix="/api/study-groups")
+fastapi_app.include_router(documents_router, prefix="/api/study-groups")
 fastapi_app.include_router(group_members_router, prefix="/api/study-groups")
+fastapi_app.include_router(chat_router, prefix="/api/study-groups")
+fastapi_app.include_router(contributions_router, prefix="/api/study-groups")
+fastapi_app.include_router(schedule_router, prefix="/api/study-groups")
 
 
 @fastapi_app.get("/health")

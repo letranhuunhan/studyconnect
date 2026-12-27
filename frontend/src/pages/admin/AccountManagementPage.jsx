@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { getAuthSession } from '../../services/authApi'
+import { buildLoginPath, getAuthSession } from '../../services/authApi'
 import {
   ACCOUNT_STATUS,
   ACCOUNT_STATUS_LABELS,
@@ -201,7 +201,7 @@ function ErrorCard({ error, onRetry }) {
           Thử lại
         </button>
         {error?.status === 401 && (
-          <Link to="/login" className="ulc-btn-secondary">
+          <Link to={buildLoginPath('/admin/accounts')} className="ulc-btn-secondary">
             Đăng nhập lại
           </Link>
         )}
@@ -774,7 +774,7 @@ export default function AccountManagementPage() {
       <div className="ulc-card mx-auto flex w-full max-w-xl flex-col items-start gap-3 p-6">
         <h1 className={`text-xl font-bold ${STRONG_TEXT_CLASS}`}>Quản lý tài khoản</h1>
         <p className={`text-sm ${MUTED_TEXT_CLASS}`}>Bạn cần đăng nhập bằng tài khoản Admin trường.</p>
-        <Link to="/login" className="ulc-btn-primary">
+        <Link to={buildLoginPath('/admin/accounts')} className="ulc-btn-primary">
           Đăng nhập
         </Link>
       </div>
