@@ -17,6 +17,14 @@ import {
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
+function resolveSafeRedirect(location) {
+  const queryRedirect = new URLSearchParams(location.search).get('redirect')
+  const candidate = queryRedirect || location.state?.redirectTo || location.state?.from || ''
+  return typeof candidate === 'string' && /^\/(?!\/)/.test(candidate)
+    ? candidate
+    : '/rooms'
+}
+
 function validate({ email, password }) {
   const errors = {}
   const normalized = email.trim()
@@ -92,7 +100,8 @@ function LockedAccountView({ onBack }) {
   )
 }
 
-function SignedInView({ session, onLogout }) {
+function SignedInView({ session, redirectTo = '/rooms', onLogout }) {
+  const hasCustomRedirect = redirectTo !== '/rooms'
   return (
     <div className="flex flex-col gap-6">
       <AuthHeader
@@ -100,8 +109,8 @@ function SignedInView({ session, onLogout }) {
         title="Bạn đã đăng nhập"
         description={`Đang đăng nhập với ${session.user?.email || session.user?.fullName || 'tài khoản của bạn'}.`}
       />
-      <Link to="/rooms" className={AUTH_PRIMARY_BUTTON}>
-        Vào khám phá phòng
+      <Link to={redirectTo} className={AUTH_PRIMARY_BUTTON}>
+        {hasCustomRedirect ? 'Quay lại trang trước' : 'Vào khám phá phòng'}
       </Link>
       <div>
         <button type="button" className={AUTH_LINK} onClick={onLogout}>
@@ -143,7 +152,7 @@ export default function LoginPage() {
     try {
       const result = await loginUser({ email: values.email, password: values.password })
       saveAuthSession({ accessToken: result.accessToken, user: result.user })
-      navigate('/rooms', { replace: true })
+      navigate(resolveSafeRedirect(location), { replace: true })
     } catch (error) {
       const code = error instanceof ApiError ? error.errorCode : ''
       if (code === 'ACCOUNT_NOT_VERIFIED') setAccountState('pending')
@@ -168,6 +177,7 @@ export default function LoginPage() {
     return (
       <SignedInView
         session={session}
+        redirectTo={resolveSafeRedirect(location)}
         onLogout={() => {
           clearAuthSession()
           setSession(null)

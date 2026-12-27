@@ -1,6 +1,7 @@
 import {
   AlertCircle,
   AlertTriangle,
+  Archive,
   ArrowLeft,
   BellRing,
   Check,
@@ -8,35 +9,40 @@ import {
   Clock,
   FileText,
   FlaskConical,
-  Globe,
   Hourglass,
-  KeyRound,
   Link2,
   Loader2,
   Lock,
-  LogIn,
-  LogOut,
   RotateCcw,
-  Send,
   ShieldAlert,
   ShieldCheck,
   Timer,
   UserCheck,
   UserMinus,
-  UserPlus,
   Users,
   X,
   XCircle,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import RoomDocumentsTab from '../components/RoomDocumentsTab'
+import LeaveRoomModal from '../components/room/LeaveRoomModal'
+import RoomActionSidebar from '../components/room/RoomActionSidebar'
+import RoomHeaderCard from '../components/room/RoomHeaderCard'
+import RoomMemberList from '../components/room/RoomMemberList'
+import WaitlistPanel from '../components/room/WaitlistPanel'
+import {
+  BLOCKED_ROOM_STATUS_META,
+  OUTLINE_NEUTRAL_BTN_CLASS,
+  copyTextToClipboard,
+  formatCountdown,
+} from '../components/room/roomUtils'
 import { revokeMemberDocumentAccess } from '../services/documentApi'
 import {
-  MAX_JOINED_GROUPS,
   MAX_WAITLIST_SIZE,
   ROOM_PRIVACY,
   ROOM_STATUS,
+  USE_MOCK_API,
   WAITLIST_STATUS,
   cancelJoinRequest,
   confirmWaitlistSlot,
@@ -52,69 +58,28 @@ import {
   simulateMemberLeave,
 } from '../services/roomApi'
 
-function formatDateTime(isoString) {
-  if (!isoString) return '—'
-  try {
-    return new Intl.DateTimeFormat('vi-VN', {
-      hour: '2-digit',
-      minute: '2-digit',
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-    }).format(new Date(isoString))
-  } catch {
-    return '—'
-  }
-}
-
-function formatCountdown(remainingMs) {
-  const safeSeconds = Math.max(0, Math.floor(remainingMs / 1000))
-  const hours = Math.floor(safeSeconds / 3600)
-  const minutes = Math.floor((safeSeconds % 3600) / 60)
-  const seconds = safeSeconds % 60
-  return [hours, minutes, seconds]
-    .map((unit) => String(unit).padStart(2, '0'))
-    .join(':')
-}
-
-function getInitials(fullName) {
-  const parts = (fullName || 'SV').trim().split(/\s+/).filter(Boolean)
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
-}
-
-async function copyTextToClipboard(text) {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text)
-    return true
-  }
-  const textarea = document.createElement('textarea')
-  textarea.value = text
-  textarea.setAttribute('readonly', '')
-  textarea.style.position = 'fixed'
-  textarea.style.opacity = '0'
-  document.body.appendChild(textarea)
-  textarea.select()
-  const ok = document.execCommand('copy')
-  document.body.removeChild(textarea)
-  return ok
-}
+const MAX_EXPIRED_REFRESH_ATTEMPTS = 2
+const EXPIRED_REFRESH_COOLDOWN_MS = 5000
 
 export default function RoomDetailPage() {
   const { roomId } = useParams()
+  const location = useLocation()
+  const navigate = useNavigate()
 
   const [detail, setDetail] = useState(null)
   const [isLoading, setIsLoading] = useState(true)
-  const [notFoundError, setNotFoundError] = useState('')
+  const [loadError, setLoadError] = useState(null)
   const [busyAction, setBusyAction] = useState('')
+  const [forceWaitlistMode, setForceWaitlistMode] = useState(false)
 
-  // Trạng thái thao tác phòng Riêng tư (Join Code / Gửi yêu cầu duyệt)
-  const [privateJoinTab, setPrivateJoinTab] = useState('code')
-  const [joinCodeInput, setJoinCodeInput] = useState('')
-  const [joinNoteInput, setJoinNoteInput] = useState('')
+  // Mã mời khi tham gia phòng Riêng tư còn chỗ hoặc đăng ký Waitlist phòng Riêng tư đã đầy
+  const [joinInviteCode, setJoinInviteCode] = useState('')
+  const [joinInviteError, setJoinInviteError] = useState('')
+  const [waitlistInviteCode, setWaitlistInviteCode] = useState('')
+  const [waitlistInviteError, setWaitlistInviteError] = useState('')
   const [actionError, setActionError] = useState('')
 
-  // Modal xác nhận rời phòng theo mẫu thiết kế Figma (UI-only)
+  // Modal xác nhận rời phòng
   const [showLeaveModal, setShowLeaveModal] = useState(false)
 
   // Chuyển đổi tab giữa Tổng quan/Thành viên (T-16) và Tài liệu phòng học (T-26)
@@ -125,8 +90,17 @@ export default function RoomDetailPage() {
   const [toast, setToast] = useState(null)
   const [copiedLink, setCopiedLink] = useState(false)
   const toastTimerRef = useRef(null)
+  const copyLinkTimerRef = useRef(null)
 
-  // Đồng hồ thời gian thực phục vụ đếm ngược 24:00:00 (OPEN-03)
+  // Khóa giới hạn tải lại khi suất giữ chỗ 24h vừa hết hạn (tránh spam API mỗi giây do lệch đồng hồ)
+  const expiredRefreshKeyRef = useRef('')
+  const expiredRefreshStateRef = useRef({
+    attempts: 0,
+    lastTriggeredAt: 0,
+    inFlight: false,
+  })
+
+  // Đồng hồ thời gian thực phục vụ đếm ngược 24:00:00 (OPEN-02)
   const [nowMs, setNowMs] = useState(() => Date.now())
 
   const showToast = useCallback((type, message) => {
@@ -144,50 +118,80 @@ export default function RoomDetailPage() {
       if (toastTimerRef.current) {
         window.clearTimeout(toastTimerRef.current)
       }
+      if (copyLinkTimerRef.current) {
+        window.clearTimeout(copyLinkTimerRef.current)
+      }
     }
   }, [])
 
-  useEffect(() => {
-    if (!showLeaveModal) return undefined
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape' && busyAction !== 'leave-room') {
-        setShowLeaveModal(false)
-      }
+  // Chặn thao tác khi chưa đăng nhập (NFR-SEC-02) và điều hướng sang /login kèm đường dẫn quay lại
+  const redirectToLogin = useCallback(() => {
+    const returnPath = `/rooms/${roomId}`
+    navigate(`/login?redirect=${encodeURIComponent(returnPath)}`, {
+      state: { from: returnPath, redirectTo: returnPath },
+    })
+  }, [navigate, roomId])
+
+  const applyLoadFailure = useCallback((response) => {
+    const code = response?.code || ''
+    const status = response?.status || 0
+
+    if (status === 403 || code === 'GROUP_NOT_ACCESSIBLE') {
+      setLoadError({
+        type: 'inaccessible',
+        code,
+        message:
+          response?.message ||
+          'Phòng học chưa được phê duyệt hoặc đã bị khóa / lưu trữ.',
+      })
+      return
     }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [showLeaveModal, busyAction])
+
+    if (status === 404 || code === 'GROUP_NOT_FOUND') {
+      setLoadError({
+        type: 'not_found',
+        code,
+        message:
+          response?.message ||
+          'Không tìm thấy phòng học theo đường dẫn này.',
+      })
+      return
+    }
+
+    setLoadError({
+      type: 'error',
+      code,
+      message:
+        response?.message ||
+        'Không thể tải chi tiết phòng học. Vui lòng thử lại.',
+    })
+  }, [])
 
   const loadRoomDetail = useCallback(
     async ({ silent = false } = {}) => {
       if (!silent) {
         setIsLoading(true)
+        setForceWaitlistMode(false)
       }
-      setNotFoundError('')
+      setLoadError(null)
       try {
         const response = await getRoomById(roomId)
         if (response?.success && response?.data) {
           setDetail(response.data)
-          const roomObj = response.data.room
-          if (roomObj.privacy === ROOM_PRIVACY.PRIVATE) {
-            setPrivateJoinTab(roomObj.hasJoinCode ? 'code' : 'request')
-          }
         } else {
           setDetail(null)
-          setNotFoundError(
-            response?.message || 'Không tìm thấy phòng học theo đường dẫn này.',
-          )
+          applyLoadFailure(response)
         }
       } catch {
         setDetail(null)
-        setNotFoundError('Không thể tải chi tiết phòng học. Vui lòng thử lại.')
+        applyLoadFailure(null)
       } finally {
         if (!silent) {
           setIsLoading(false)
         }
       }
     },
-    [roomId],
+    [roomId, applyLoadFailure],
   )
 
   useEffect(() => {
@@ -195,29 +199,26 @@ export default function RoomDetailPage() {
 
     const fetchInitial = async () => {
       setIsLoading(true)
-      setNotFoundError('')
+      setLoadError(null)
       setActionError('')
       setActiveTab('overview')
       setDocumentsCount(null)
+      setJoinInviteError('')
+      setWaitlistInviteError('')
+      setForceWaitlistMode(false)
       try {
         const response = await getRoomById(roomId)
         if (isCancelled) return
         if (response?.success && response?.data) {
           setDetail(response.data)
-          const roomObj = response.data.room
-          if (roomObj.privacy === ROOM_PRIVACY.PRIVATE) {
-            setPrivateJoinTab(roomObj.hasJoinCode ? 'code' : 'request')
-          }
         } else {
           setDetail(null)
-          setNotFoundError(
-            response?.message || 'Không tìm thấy phòng học theo đường dẫn này.',
-          )
+          applyLoadFailure(response)
         }
       } catch {
         if (!isCancelled) {
           setDetail(null)
-          setNotFoundError('Không thể tải chi tiết phòng học. Vui lòng thử lại.')
+          applyLoadFailure(null)
         }
       } finally {
         if (!isCancelled) {
@@ -230,34 +231,93 @@ export default function RoomDetailPage() {
     return () => {
       isCancelled = true
     }
-  }, [roomId])
+  }, [roomId, applyLoadFailure])
 
   const hasAnyHoldingSlot = useMemo(() => {
+    if (detail?.waitlistInfo?.isUserHoldingSlot) return true
     const entries = detail?.waitlistInfo?.entries || []
     return entries.some((entry) => entry.status === WAITLIST_STATUS.HOLDING)
   }, [detail])
 
+  const expirySignature = useMemo(() => {
+    const expiries = []
+    if (
+      detail?.waitlistInfo?.isUserHoldingSlot &&
+      detail?.waitlistInfo?.holdExpiresAt
+    ) {
+      expiries.push(String(detail.waitlistInfo.holdExpiresAt))
+    }
+    const entries = detail?.waitlistInfo?.entries || []
+    entries.forEach((entry) => {
+      if (entry.status === WAITLIST_STATUS.HOLDING && entry.holdExpiresAt) {
+        expiries.push(String(entry.holdExpiresAt))
+      }
+    })
+    return Array.from(new Set(expiries)).sort().join('|')
+  }, [detail])
+
+  useEffect(() => {
+    expiredRefreshKeyRef.current = ''
+    expiredRefreshStateRef.current = {
+      attempts: 0,
+      lastTriggeredAt: 0,
+      inFlight: false,
+    }
+  }, [roomId, expirySignature])
+
   useEffect(() => {
     if (!hasAnyHoldingSlot) return undefined
+
+    const expiryList = expirySignature
+      ? expirySignature.split('|').filter(Boolean)
+      : []
 
     const intervalId = window.setInterval(() => {
       const current = Date.now()
       setNowMs(current)
 
-      const entries = detail?.waitlistInfo?.entries || []
-      const hasExpired = entries.some(
-        (entry) =>
-          entry.status === WAITLIST_STATUS.HOLDING &&
-          entry.holdExpiresAt &&
-          new Date(entry.holdExpiresAt).getTime() <= current,
-      )
-      if (hasExpired) {
-        loadRoomDetail({ silent: true })
+      if (expiryList.length === 0) return
+
+      const expiredValues = expiryList.filter((iso) => {
+        const ts = new Date(iso).getTime()
+        return !Number.isNaN(ts) && ts <= current
+      })
+
+      if (expiredValues.length === 0) return
+
+      const expiredKey = `${roomId}::${expiredValues.join('|')}`
+      if (expiredRefreshKeyRef.current !== expiredKey) {
+        expiredRefreshKeyRef.current = expiredKey
+        expiredRefreshStateRef.current = {
+          attempts: 0,
+          lastTriggeredAt: 0,
+          inFlight: false,
+        }
       }
+
+      const refreshState = expiredRefreshStateRef.current
+      if (refreshState.inFlight) return
+      if (refreshState.attempts >= MAX_EXPIRED_REFRESH_ATTEMPTS) return
+      if (
+        refreshState.lastTriggeredAt > 0 &&
+        current - refreshState.lastTriggeredAt < EXPIRED_REFRESH_COOLDOWN_MS
+      ) {
+        return
+      }
+
+      refreshState.attempts += 1
+      refreshState.lastTriggeredAt = current
+      refreshState.inFlight = true
+
+      Promise.resolve(loadRoomDetail({ silent: true })).finally(() => {
+        if (expiredRefreshKeyRef.current === expiredKey) {
+          expiredRefreshStateRef.current.inFlight = false
+        }
+      })
     }, 1000)
 
     return () => window.clearInterval(intervalId)
-  }, [hasAnyHoldingSlot, detail, loadRoomDetail])
+  }, [hasAnyHoldingSlot, roomId, expirySignature, loadRoomDetail])
 
   const directRoomUrl = useMemo(() => {
     if (typeof window === 'undefined') return `/rooms/${roomId}`
@@ -269,9 +329,18 @@ export default function RoomDetailPage() {
       await copyTextToClipboard(directRoomUrl)
       setCopiedLink(true)
       showToast('success', 'Đã sao chép link trực tiếp phòng học vào bộ nhớ tạm.')
-      window.setTimeout(() => setCopiedLink(false), 2200)
+      if (copyLinkTimerRef.current) {
+        window.clearTimeout(copyLinkTimerRef.current)
+      }
+      copyLinkTimerRef.current = window.setTimeout(() => {
+        setCopiedLink(false)
+        copyLinkTimerRef.current = null
+      }, 2200)
     } catch {
-      showToast('error', 'Không thể sao chép link. Vui lòng chép thủ công từ thanh địa chỉ.')
+      showToast(
+        'error',
+        'Không thể sao chép link. Vui lòng chép thủ công từ thanh địa chỉ.',
+      )
     }
   }
 
@@ -280,14 +349,38 @@ export default function RoomDetailPage() {
     setActionError('')
     try {
       const response = await fn()
-      if (response?.success && response?.data) {
-        setDetail(response.data)
+      if (response?.requiresAuth || response?.status === 401) {
+        showToast(
+          'warning',
+          response?.message || 'Vui lòng đăng nhập để tiếp tục thao tác.',
+        )
+        redirectToLogin()
+        return response
+      }
+
+      if (response?.success) {
+        setForceWaitlistMode(false)
+        if (response.data) {
+          setDetail(response.data)
+        }
         setNowMs(Date.now())
         if (response.message) {
           showToast('success', response.message)
         }
         return response
       }
+
+      // Tự đồng bộ lại state phòng khi server trả mã lỗi trạng thái đã thay đổi (phòng vừa đầy / giữ chỗ 24h)
+      if (response?.data) {
+        setDetail(response.data)
+        setNowMs(Date.now())
+      }
+      if (response?.forceWaitlistMode) {
+        setForceWaitlistMode(true)
+      } else if (response?.code === 'GROUP_NOT_FULL') {
+        setForceWaitlistMode(false)
+      }
+
       const message = response?.message || 'Thao tác chưa thể hoàn tất.'
       setActionError(message)
       showToast('error', message)
@@ -302,42 +395,110 @@ export default function RoomDetailPage() {
     }
   }
 
-  const handleJoinRoom = async (event) => {
-    if (event) event.preventDefault()
+  const handleJoinRoom = async () => {
     const room = detail?.room
     if (!room) return
 
-    const options =
-      room.privacy === ROOM_PRIVACY.PRIVATE
-        ? {
-            mode: privateJoinTab,
-            joinCode: joinCodeInput,
-            note: joinNoteInput,
-          }
-        : {}
+    if (!detail.isAuthenticated) {
+      redirectToLogin()
+      return
+    }
 
-    const result = await runAction('join-room', () => joinRoom(roomId, options))
+    const isPrivate = room.privacy === ROOM_PRIVACY.PRIVATE
+    const cleanedCode = joinInviteCode.trim()
+    if (isPrivate && !cleanedCode) {
+      setJoinInviteError(
+        'Vui lòng nhập mã mời phòng riêng tư do Trưởng nhóm cung cấp.',
+      )
+      return
+    }
+
+    setJoinInviteError('')
+    const result = await runAction('join-room', () =>
+      joinRoom(roomId, {
+        inviteCode: isPrivate ? cleanedCode : undefined,
+        requireApproval: room.requireApproval,
+      }),
+    )
+
     if (result?.success) {
-      setJoinCodeInput('')
-      setJoinNoteInput('')
+      setJoinInviteCode('')
+      setJoinInviteError('')
+    } else if (result?.code === 'INVALID_INVITE_CODE') {
+      setJoinInviteError(
+        result.message ||
+          'Mã mời phòng riêng tư không chính xác. Vui lòng kiểm tra lại.',
+      )
+    } else if (
+      result?.forceWaitlistMode &&
+      isPrivate &&
+      cleanedCode &&
+      !waitlistInviteCode
+    ) {
+      setWaitlistInviteCode(cleanedCode)
     }
   }
 
   const handleLeaveRoom = async () => {
+    const currentRoomName = detail?.room?.name || ''
     const leavingUserId = detail?.currentUser?.id
     const result = await runAction('leave-room', () => leaveRoom(roomId))
     if (result?.success) {
-      // [OPEN-05 / FR-FILE-07] Thu hồi ngay quyền tải tài liệu trong phòng khi thành viên rời nhóm
-      revokeMemberDocumentAccess(roomId, leavingUserId)
+      // [OPEN-05 / FR-FILE-07] Chỉ dọn state mock cục bộ khi VITE_USE_MOCK_API === 'true';
+      // ở chế độ API thật, Backend tự thu hồi quyền tải trong POST /leave.
+      if (USE_MOCK_API) {
+        revokeMemberDocumentAccess(roomId, leavingUserId)
+      }
+      setDocumentsCount(null)
       setShowLeaveModal(false)
+      if (result.archivedAfterLeave) {
+        setDetail(null)
+        setLoadError({
+          type: 'blocked_status',
+          roomStatus: ROOM_STATUS.ARCHIVED,
+          roomName: currentRoomName,
+          message: result.message,
+        })
+      }
     }
   }
 
   const handleCancelJoinRequest = () =>
     runAction('cancel-request', () => cancelJoinRequest(roomId))
 
-  const handleJoinWaitlist = () =>
-    runAction('join-waitlist', () => joinWaitlist(roomId))
+  const handleJoinWaitlist = async () => {
+    const room = detail?.room
+    if (!room) return
+
+    if (!detail.isAuthenticated) {
+      redirectToLogin()
+      return
+    }
+
+    const isPrivate = room.privacy === ROOM_PRIVACY.PRIVATE
+    const cleanedCode = waitlistInviteCode.trim()
+    if (isPrivate && !cleanedCode) {
+      setWaitlistInviteError(
+        'Vui lòng nhập mã mời phòng riêng tư để đăng ký Danh sách chờ.',
+      )
+      return
+    }
+
+    setWaitlistInviteError('')
+    const result = await runAction('join-waitlist', () =>
+      joinWaitlist(roomId, isPrivate ? { inviteCode: cleanedCode } : {}),
+    )
+
+    if (result?.success) {
+      setWaitlistInviteCode('')
+      setWaitlistInviteError('')
+    } else if (result?.code === 'INVALID_INVITE_CODE') {
+      setWaitlistInviteError(
+        result.message ||
+          'Mã mời phòng riêng tư không chính xác. Vui lòng kiểm tra lại.',
+      )
+    }
+  }
 
   const handleLeaveWaitlist = () =>
     runAction('leave-waitlist', () => leaveWaitlist(roomId))
@@ -348,6 +509,7 @@ export default function RoomDetailPage() {
   const handleDeclineWaitlistSlot = () =>
     runAction('decline-slot', () => declineWaitlistSlot(roomId))
 
+  // Công cụ mô phỏng chỉ dùng khi VITE_USE_MOCK_API === 'true'
   const handleSimulateMemberLeave = (promoteCurrentUser = false) =>
     runAction(
       promoteCurrentUser ? 'simulate-user-turn' : 'simulate-leave',
@@ -365,7 +527,7 @@ export default function RoomDetailPage() {
         showToast(
           nextReached ? 'warning' : 'success',
           nextReached
-            ? 'Đã bật chế độ mô phỏng đạt giới hạn 10/10 nhóm (OPEN-04).'
+            ? 'Đã bật chế độ mô phỏng đạt giới hạn 10/10 nhóm (BR-03 / AC-03).'
             : 'Đã tắt mô phỏng giới hạn nhóm — trở về số nhóm thực tế.',
         )
       }
@@ -380,39 +542,165 @@ export default function RoomDetailPage() {
   const handleResetDemo = () =>
     runAction('reset-demo', () => resetMockRoomState(roomId))
 
-  // Nút viền mảnh theo hệ thiết kế ULC
-  const outlineDangerBtnClass =
-    'inline-flex items-center justify-center gap-1.5 rounded-ulc-control border border-ulc-danger/75 bg-ulc-surface px-3.5 py-2 text-xs font-semibold leading-4 text-ulc-danger transition-colors hover:bg-ulc-danger-bg focus:outline-none focus:ring-2 focus:ring-ulc-danger/25 disabled:cursor-not-allowed disabled:opacity-60 dark:border-ulc-dark-danger/60 dark:bg-transparent dark:text-ulc-dark-danger dark:hover:bg-ulc-dark-danger-bg/55 dark:focus:ring-ulc-dark-danger/25'
-
-  const outlineNeutralBtnClass =
-    'inline-flex items-center justify-center gap-1.5 rounded-ulc-control border border-ulc-border bg-ulc-surface px-3.5 py-2 text-xs font-semibold leading-4 text-ulc-text transition-colors hover:bg-ulc-muted focus:outline-none focus:ring-2 focus:ring-ulc-primary/20 disabled:cursor-not-allowed disabled:opacity-60 dark:border-ulc-dark-border dark:bg-ulc-dark-surface dark:text-ulc-dark-text dark:hover:bg-ulc-dark-muted dark:focus:ring-ulc-dark-accent/20'
-
   // Trạng thái đang tải
   if (isLoading) {
     return (
       <div className="ulc-card flex min-h-[320px] flex-col items-center justify-center gap-3 p-10 text-ulc-secondary dark:text-ulc-dark-secondary">
         <Loader2 className="h-7 w-7 animate-spin text-ulc-primary dark:text-ulc-dark-accent" />
-        <p className="text-sm font-medium">Đang tải thông tin chi tiết phòng học...</p>
+        <p className="text-sm font-medium">
+          Đang tải thông tin chi tiết phòng học...
+        </p>
       </div>
     )
   }
 
-  // Trạng thái không tìm thấy phòng
-  if (notFoundError || !detail) {
+  // Trạng thái lỗi 403 GROUP_NOT_ACCESSIBLE / 404 / Archived sau khi rời phòng / lỗi mạng (AC-09, OPEN-12)
+  if (loadError || !detail) {
+    const blockedMeta =
+      loadError?.type === 'blocked_status'
+        ? BLOCKED_ROOM_STATUS_META[loadError.roomStatus]
+        : null
+
+    const isInaccessible = loadError?.type === 'inaccessible'
+    const isNetworkError = loadError?.type === 'error'
+
     return (
       <div className="flex w-full flex-col gap-5">
         <section className="ulc-card flex flex-col items-start gap-4 p-8">
-          <span className="inline-flex items-center gap-1.5 rounded-ulc-badge bg-ulc-danger-bg px-3 py-1 text-xs font-semibold text-ulc-danger dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger">
-            <AlertCircle className="h-3.5 w-3.5" />
-            <span>Không tìm thấy phòng học</span>
+          <span
+            className={[
+              'inline-flex items-center gap-1.5 rounded-ulc-badge px-3 py-1 text-xs font-semibold',
+              blockedMeta?.tone === 'neutral'
+                ? 'bg-ulc-muted text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary'
+                : isInaccessible || blockedMeta?.tone === 'warning'
+                  ? 'bg-ulc-warning-bg text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning'
+                  : 'bg-ulc-danger-bg text-ulc-danger dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger',
+            ].join(' ')}
+          >
+            {blockedMeta?.tone === 'neutral' ? (
+              <Archive className="h-3.5 w-3.5" />
+            ) : isInaccessible ? (
+              <Lock className="h-3.5 w-3.5" />
+            ) : (
+              <AlertCircle className="h-3.5 w-3.5" />
+            )}
+            <span>
+              {blockedMeta?.badge ||
+                (isInaccessible
+                  ? 'Phòng không khả dụng'
+                  : isNetworkError
+                    ? 'Không thể tải dữ liệu'
+                    : 'Không tìm thấy phòng học')}
+            </span>
           </span>
+
           <h1 className="text-2xl font-bold leading-8 text-ulc-text dark:text-ulc-dark-text">
-            Đường dẫn phòng học không tồn tại
+            {blockedMeta?.title ||
+              (isInaccessible
+                ? 'Phòng học chưa được phê duyệt hoặc đã bị khóa / lưu trữ'
+                : isNetworkError
+                  ? 'Không thể kết nối tới máy chủ phòng học'
+                  : 'Đường dẫn phòng học không tồn tại')}
           </h1>
+
+          {loadError?.roomName && (
+            <p className="text-sm font-semibold text-ulc-text dark:text-ulc-dark-text">
+              Phòng: {loadError.roomName}
+            </p>
+          )}
+
           <p className="max-w-xl text-sm leading-[21px] text-ulc-secondary dark:text-ulc-dark-secondary">
-            {notFoundError ||
+            {loadError?.message ||
+              blockedMeta?.description ||
               'Phòng học có thể đã bị xóa hoặc mã phòng trong đường dẫn không hợp lệ.'}
           </p>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Link to="/rooms" className="ulc-btn-primary py-2.5 text-xs">
+              <ArrowLeft className="h-4 w-4" />
+              <span>Quay lại danh sách phòng</span>
+            </Link>
+
+            {isNetworkError && (
+              <button
+                type="button"
+                onClick={() => loadRoomDetail()}
+                className="ulc-btn-secondary py-2.5 text-xs"
+              >
+                <RotateCcw className="h-4 w-4" />
+                <span>Thử tải lại</span>
+              </button>
+            )}
+          </div>
+        </section>
+      </div>
+    )
+  }
+
+  const {
+    room,
+    currentUser,
+    isAuthenticated,
+    membersAccess,
+    membership,
+    waitlistInfo,
+    groupLimit,
+  } = detail
+
+  // Xử lý rõ ràng trạng thái phòng Locked / Archived / Rejected khi mở trực tiếp (AC-09, OPEN-12)
+  const blockedStatusMeta = BLOCKED_ROOM_STATUS_META[room.status]
+  if (blockedStatusMeta) {
+    const StatusIcon =
+      room.status === ROOM_STATUS.ARCHIVED
+        ? Archive
+        : room.status === ROOM_STATUS.LOCKED
+          ? Lock
+          : AlertCircle
+    const rejectionReason =
+      room.status === ROOM_STATUS.REJECTED
+        ? room.rejectionReason || location.state?.rejectionReason || ''
+        : ''
+
+    return (
+      <div className="flex w-full flex-col gap-5">
+        <section className="ulc-card flex flex-col items-start gap-4 p-8">
+          <span
+            className={[
+              'inline-flex items-center gap-1.5 rounded-ulc-badge px-3 py-1 text-xs font-semibold',
+              blockedStatusMeta.tone === 'neutral'
+                ? 'bg-ulc-muted text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary'
+                : blockedStatusMeta.tone === 'warning'
+                  ? 'bg-ulc-warning-bg text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning'
+                  : 'bg-ulc-danger-bg text-ulc-danger dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger',
+            ].join(' ')}
+          >
+            <StatusIcon className="h-3.5 w-3.5" />
+            <span>
+              {blockedStatusMeta.badge} ({room.status})
+            </span>
+          </span>
+
+          <h1 className="text-2xl font-bold leading-8 text-ulc-text dark:text-ulc-dark-text">
+            {room.name}
+          </h1>
+
+          <p className="text-sm font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
+            {room.subject} · {room.faculty} — {room.major}
+          </p>
+
+          <div className="max-w-2xl rounded-ulc-md border border-ulc-border bg-ulc-muted/70 px-4 py-3 text-sm leading-[21px] text-ulc-secondary dark:border-ulc-dark-border dark:bg-ulc-dark-muted/70 dark:text-ulc-dark-secondary">
+            <p className="font-semibold text-ulc-text dark:text-ulc-dark-text">
+              {blockedStatusMeta.title}
+            </p>
+            <p className="mt-1">{blockedStatusMeta.description}</p>
+            {rejectionReason && (
+              <div className="mt-3 rounded-ulc-sm border border-ulc-danger/35 bg-ulc-danger-bg px-3 py-2 text-xs leading-[18px] text-ulc-danger dark:border-ulc-dark-danger/35 dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger">
+                <span className="font-bold">Lý do từ chối:</span>{' '}
+                {rejectionReason}
+              </div>
+            )}
+          </div>
+
           <Link to="/rooms" className="ulc-btn-primary py-2.5 text-xs">
             <ArrowLeft className="h-4 w-4" />
             <span>Quay lại danh sách phòng</span>
@@ -422,19 +710,16 @@ export default function RoomDetailPage() {
     )
   }
 
-  const { room, currentUser, membership, waitlistInfo, groupLimit } = detail
-  const isPrivate = room.privacy === ROOM_PRIVACY.PRIVATE
   const isPendingApproval = room.status === ROOM_STATUS.PENDING_APPROVAL
-  const isFullState = !isPendingApproval && room.isEffectivelyFull
-  const capacityPercent = Math.min(
-    100,
-    Math.round((room.currentMembers / Math.max(1, room.maxMembers)) * 100),
-  )
+  const isFullState =
+    !isPendingApproval && (room.isEffectivelyFull || forceWaitlistMode)
+  const isAtGroupLimit = Boolean(isAuthenticated && groupLimit?.isAtLimit)
 
   const userHoldRemainingMs = waitlistInfo.holdExpiresAt
     ? Math.max(0, new Date(waitlistInfo.holdExpiresAt).getTime() - nowMs)
     : 0
 
+  // Ẩn card Tham gia phòng khi phòng đã đầy & người xem không phải thành viên / không có đơn pending để tránh lặp thao tác
   const showJoinCard =
     isPendingApproval ||
     membership.isMember ||
@@ -444,22 +729,6 @@ export default function RoomDetailPage() {
   const showWaitlistSection =
     !isPendingApproval &&
     (isFullState || waitlistInfo.count > 0 || waitlistInfo.isUserInWaitlist)
-
-  const isWaitlistJoinDisabled =
-    Boolean(busyAction) ||
-    waitlistInfo.isFull ||
-    groupLimit.isAtLimit ||
-    membership.isMember ||
-    waitlistInfo.isUserInWaitlist ||
-    !isFullState
-
-  const waitlistDisableReason = membership.isMember
-    ? 'Bạn đã là thành viên của phòng này.'
-    : waitlistInfo.isFull
-      ? `Danh sách chờ đã đủ tối đa ${MAX_WAITLIST_SIZE}/${MAX_WAITLIST_SIZE} sinh viên.`
-      : groupLimit.isAtLimit
-        ? `Bạn đã tham gia ${groupLimit.joinedCount}/${MAX_JOINED_GROUPS} nhóm (đạt giới hạn tối đa ${MAX_JOINED_GROUPS} nhóm).`
-        : ''
 
   return (
     <div className="flex w-full flex-col gap-6">
@@ -498,77 +767,18 @@ export default function RoomDetailPage() {
         </div>
       )}
 
-      {/* Modal xác nhận Rời phòng học (ULC / Dialog) */}
-      {showLeaveModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="leave-room-modal-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(17,29,53,0.45)] p-4 backdrop-blur-[1px] dark:bg-[rgba(5,9,18,0.72)]"
-          onClick={() => {
-            if (busyAction !== 'leave-room') setShowLeaveModal(false)
-          }}
-        >
-          <div
-            className="w-full max-w-[440px] rounded-ulc-md border border-ulc-border bg-ulc-surface p-6 shadow-2xl dark:border-ulc-dark-border dark:bg-ulc-dark-surface"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <h2
-                id="leave-room-modal-title"
-                className="text-lg font-bold leading-6 text-ulc-text dark:text-ulc-dark-text"
-              >
-                Rời phòng học
-              </h2>
-              <button
-                type="button"
-                onClick={() => setShowLeaveModal(false)}
-                disabled={busyAction === 'leave-room'}
-                aria-label="Đóng hộp thoại rời phòng"
-                className="rounded-ulc-sm p-1 text-ulc-secondary transition-colors hover:bg-ulc-muted hover:text-ulc-text disabled:cursor-not-allowed disabled:opacity-60 dark:text-ulc-dark-secondary dark:hover:bg-ulc-dark-muted dark:hover:text-ulc-dark-text"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <p className="mt-2 text-sm leading-[21px] text-ulc-secondary dark:text-ulc-dark-secondary">
-              Bạn có chắc chắn muốn rời khỏi phòng{' '}
-              <strong className="font-semibold text-ulc-text dark:text-ulc-dark-text">
-                {room.name}
-              </strong>
-              ?{' '}
-              {waitlistInfo.count > 0
-                ? 'Suất trống sẽ được tự động giữ chỗ 24 giờ cho sinh viên vị trí #1 trong danh sách chờ.'
-                : 'Bạn có thể tham gia lại phòng bất kỳ lúc nào khi phòng còn chỗ trống.'}
-            </p>
+      {/* Modal xác nhận Rời phòng học */}
+      <LeaveRoomModal
+        isOpen={showLeaveModal}
+        room={room}
+        membership={membership}
+        waitlistCount={waitlistInfo.count}
+        isLeaving={busyAction === 'leave-room'}
+        onClose={() => setShowLeaveModal(false)}
+        onConfirm={handleLeaveRoom}
+      />
 
-            <div className="mt-6 flex items-center justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={() => setShowLeaveModal(false)}
-                disabled={busyAction === 'leave-room'}
-                className="ulc-btn-secondary py-2.5 text-xs"
-              >
-                Hủy
-              </button>
-              <button
-                type="button"
-                onClick={handleLeaveRoom}
-                disabled={Boolean(busyAction)}
-                className="inline-flex items-center justify-center gap-1.5 rounded-ulc-control bg-ulc-danger-solid px-4 py-2.5 text-xs font-semibold leading-4 text-white transition-colors hover:bg-ulc-danger focus:outline-none focus:ring-2 focus:ring-ulc-danger/35 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {busyAction === 'leave-room' ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <LogOut className="h-3.5 w-3.5" />
-                )}
-                <span>Xác nhận rời phòng</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Header trang Chi tiết phòng theo hệ typography Figma C02 / ULC */}
+      {/* Header trang Chi tiết phòng (Figma C02 / ULC) */}
       <section className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
         <div className="flex min-w-0 flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -603,7 +813,7 @@ export default function RoomDetailPage() {
             </span>
           )}
 
-          <Link to="/rooms" className={outlineNeutralBtnClass}>
+          <Link to="/rooms" className={OUTLINE_NEUTRAL_BTN_CLASS}>
             <ArrowLeft className="h-3.5 w-3.5" />
             <span>Quay lại</span>
           </Link>
@@ -704,802 +914,265 @@ export default function RoomDetailPage() {
             key={room.id}
             room={room}
             currentUser={currentUser}
+            isAuthenticated={isAuthenticated}
             isMember={membership.isMember}
             isPendingApproval={isPendingApproval}
             onNotify={showToast}
             onNavigateOverview={() => setActiveTab('overview')}
+            onRequireLogin={redirectToLogin}
             onDocumentCountChange={setDocumentsCount}
           />
         </div>
       ) : (
-      <div
-        id="room-tabpanel-overview"
-        role="tabpanel"
-        aria-labelledby="room-tab-overview"
-        className="flex flex-col gap-6"
-      >
-        {/* Banner nổi bật: Giữ chỗ 24 giờ khi tới lượt người dùng */}
-        {waitlistInfo.isUserHoldingSlot && (
-          <section
-            aria-label="Thông báo suất giữ chỗ 24 giờ"
-            className="rounded-ulc-card border border-ulc-primary/30 bg-ulc-primary p-5 text-white dark:border-ulc-dark-accent/30 dark:bg-ulc-primary-dark"
-          >
-            <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
-              <div className="flex flex-col gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-ulc-badge bg-ulc-warning-bg px-2.5 py-1 text-[11px] font-bold text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning">
-                    <BellRing className="h-3.5 w-3.5" />
-                    <span>Đang giữ chỗ 24 giờ</span>
-                  </span>
-                  <span className="text-xs font-medium text-ulc-on-primary-soft dark:text-ulc-dark-on-primary-soft">
-                    Ưu tiên vị trí #1 trong hàng chờ
-                  </span>
-                </div>
-
-                <h2 className="text-lg font-bold leading-6 text-white sm:text-xl">
-                  Phòng đã có 1 suất trống dành riêng cho bạn!
-                </h2>
-                <p className="max-w-2xl text-[13px] leading-[19px] text-ulc-on-primary-soft dark:text-ulc-dark-on-primary-soft">
-                  Hệ thống đang giữ chỗ cho bạn trong vòng 24 giờ. Hãy bấm{' '}
-                  <strong className="text-white">Xác nhận vào phòng</strong> trước khi đồng hồ đếm về{' '}
-                  <code className="font-mono">00:00:00</code>, hoặc chọn{' '}
-                  <strong className="text-white">Từ chối</strong> để nhường ngay cho sinh viên tiếp theo.
-                </p>
-              </div>
-
-              <div className="flex shrink-0 flex-col gap-3 rounded-ulc-md border border-white/20 bg-white/10 p-4 sm:min-w-[280px]">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ulc-on-primary-soft dark:text-ulc-dark-on-primary-soft">
-                    <Timer className="h-3.5 w-3.5" />
-                    <span>Thời gian còn lại</span>
-                  </span>
-                </div>
-
-                <div
-                  aria-live="off"
-                  className="font-mono text-3xl font-bold tabular-nums tracking-wider text-white"
-                >
-                  {formatCountdown(userHoldRemainingMs)}
-                </div>
-
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <button
-                    type="button"
-                    onClick={handleConfirmWaitlistSlot}
-                    disabled={Boolean(busyAction) || groupLimit.isAtLimit}
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-ulc-control bg-white px-3.5 py-2 text-xs font-bold text-ulc-primary transition-colors hover:bg-ulc-accent-soft disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {busyAction === 'confirm-slot' ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <UserCheck className="h-3.5 w-3.5" />
-                    )}
-                    <span>Xác nhận vào phòng</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleDeclineWaitlistSlot}
-                    disabled={Boolean(busyAction)}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-ulc-control border border-white/35 bg-transparent px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {busyAction === 'decline-slot' ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <XCircle className="h-3.5 w-3.5" />
-                    )}
-                    <span>Từ chối</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </section>
-        )}
-
-        {/* Banner Phòng đang chờ phê duyệt */}
-        {isPendingApproval && (
-          <section
-            role="status"
-            className="flex items-start gap-3 rounded-ulc-card border border-ulc-warning/30 bg-ulc-warning-bg p-4 text-ulc-warning dark:border-ulc-dark-warning/30 dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning"
-          >
-            <Clock className="mt-0.5 h-4 w-4 shrink-0" />
-            <div className="flex flex-col gap-0.5">
-              <h2 className="text-sm font-bold leading-5">
-                Phòng học đang chờ phê duyệt
-              </h2>
-              <p className="text-xs leading-[18px] opacity-90">
-                Phòng sẽ xuất hiện trong kết quả tìm kiếm và cho phép sinh viên tham gia sau khi nhà trường phê duyệt.
-              </p>
-            </div>
-          </section>
-        )}
-
-        {/* Banner Phòng đã đủ sĩ số (mở qua link trực tiếp) */}
-        {isFullState && !membership.isMember && !waitlistInfo.isUserHoldingSlot && (
-          <section
-            role="status"
-            className="flex flex-col justify-between gap-3 rounded-ulc-card border border-ulc-warning/30 bg-ulc-warning-bg px-5 py-4 text-ulc-warning dark:border-ulc-dark-warning/30 dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning sm:flex-row sm:items-center"
-          >
-            <div className="flex items-start gap-3">
-              <Hourglass className="mt-0.5 h-4 w-4 shrink-0" />
-              <div className="flex flex-col gap-0.5">
-                <h2 className="text-sm font-bold leading-5">
-                  Phòng đã đủ sĩ số — bạn có thể đăng ký vào Danh sách chờ
-                </h2>
-                <p className="text-xs leading-[18px] opacity-90">
-                  Phòng đã đủ sĩ số sẽ được ẩn khỏi danh sách tìm kiếm chung nhưng vẫn mở được qua liên kết trực tiếp. Danh sách chờ nhận tối đa {MAX_WAITLIST_SIZE} sinh viên và tự động giữ chỗ 24 giờ cho vị trí #1 khi có thành viên rời phòng.
-                </p>
-              </div>
-            </div>
-
-            <span className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-ulc-badge bg-white/75 px-3 py-1 text-xs font-semibold text-ulc-warning dark:bg-black/25 dark:text-ulc-dark-warning sm:self-center">
-              <Users className="h-3.5 w-3.5" />
-              <span>
-                Danh sách chờ: {waitlistInfo.count}/{waitlistInfo.maxSize}
-              </span>
-            </span>
-          </section>
-        )}
-
-        {/* Banner Cảnh báo giới hạn < 10 nhóm */}
-        {groupLimit.isAtLimit && !membership.isMember && (
-          <section
-            role="alert"
-            className="flex items-start gap-3 rounded-ulc-card border border-ulc-danger/50 bg-ulc-danger-bg px-5 py-4 text-ulc-danger dark:border-ulc-dark-danger/45 dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger"
-          >
-            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
-            <div className="flex flex-col gap-0.5">
-              <h2 className="text-sm font-bold leading-5">
-                Đã đạt giới hạn tham gia nhóm học ({groupLimit.joinedCount}/{groupLimit.maxGroups} nhóm)
-              </h2>
-              <p className="text-xs leading-[18px] opacity-90">
-                Mỗi sinh viên chỉ được tham gia tối đa dưới 10 nhóm học cùng lúc. Nút tham gia phòng và đăng ký Danh sách chờ đang được tạm khóa cho đến khi bạn rời ít nhất 1 nhóm.
-              </p>
-            </div>
-          </section>
-        )}
-
-        {/* Lỗi thao tác gần nhất */}
-        {actionError && (
-          <div
-            role="alert"
-            className="flex items-start justify-between gap-3 rounded-ulc-card border border-ulc-danger/50 bg-ulc-danger-bg px-4 py-3 text-[13px] text-ulc-danger dark:border-ulc-dark-danger/45 dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger"
-          >
-            <div className="flex items-start gap-2.5">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{actionError}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setActionError('')}
-              aria-label="Đóng lỗi"
-              className="rounded-ulc-sm p-0.5 opacity-80 hover:opacity-100"
+        <div
+          id="room-tabpanel-overview"
+          role="tabpanel"
+          aria-labelledby="room-tab-overview"
+          className="flex flex-col gap-6"
+        >
+          {/* Banner nổi bật: Giữ chỗ 24 giờ khi tới lượt người dùng (OPEN-02) */}
+          {waitlistInfo.isUserHoldingSlot && (
+            <section
+              aria-label="Thông báo suất giữ chỗ 24 giờ"
+              className="rounded-ulc-card border border-ulc-primary/30 bg-ulc-primary p-5 text-white dark:border-ulc-dark-accent/30 dark:bg-ulc-primary-dark"
             >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        )}
-
-        {/* Bố cục chính 2 cột theo Figma T-16 (Desktop: 8/12 trái - 4/12 phải) */}
-        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
-        {/* Cột trái: Thông tin phòng & Danh sách thành viên */}
-        <div className="flex flex-col gap-5 lg:col-span-8">
-          {/* 1. Card Thông tin chi tiết & Mô tả mục tiêu học tập */}
-          <section className="ulc-card overflow-hidden">
-            {/* Header card + badges */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-ulc-border px-5 py-4 dark:border-ulc-dark-border">
-              <h2 className="text-base font-bold leading-[22px] text-ulc-text dark:text-ulc-dark-text xl:text-lg xl:leading-7">
-                Thông tin phòng học
-              </h2>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                {isPendingApproval ? (
-                  <span className="inline-flex items-center gap-1 rounded-ulc-badge bg-ulc-warning-bg px-2.5 py-1 text-xs font-semibold leading-4 text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning">
-                    <Clock className="h-3 w-3" />
-                    <span>Chờ phê duyệt</span>
-                  </span>
-                ) : isFullState ? (
-                  <span className="inline-flex items-center gap-1 rounded-ulc-badge bg-ulc-danger-bg px-2.5 py-1 text-xs font-semibold leading-4 text-ulc-danger dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger">
-                    <Users className="h-3 w-3" />
-                    <span>Đã đầy</span>
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 rounded-ulc-badge bg-ulc-success-bg px-2.5 py-1 text-xs font-semibold leading-4 text-ulc-success dark:bg-ulc-dark-success-bg dark:text-ulc-dark-success">
-                    <CheckCircle2 className="h-3 w-3" />
-                    <span>Đang hoạt động · Còn {room.openUnreservedSlots} chỗ</span>
-                  </span>
-                )}
-
-                <span
-                  className={
-                    isPrivate
-                      ? 'inline-flex items-center gap-1 rounded-ulc-badge bg-ulc-warning-bg px-2.5 py-1 text-xs font-semibold leading-4 text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning'
-                      : 'inline-flex items-center gap-1 rounded-ulc-badge bg-ulc-accent-soft px-2.5 py-1 text-xs font-semibold leading-4 text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent'
-                  }
-                >
-                  {isPrivate ? (
-                    <>
-                      <Lock className="h-3 w-3" />
-                      <span>Riêng tư</span>
-                    </>
-                  ) : (
-                    <>
-                      <Globe className="h-3 w-3" />
-                      <span>Công khai</span>
-                    </>
-                  )}
-                </span>
-
-                {room.requireApproval && (
-                  <span className="inline-flex items-center gap-1 rounded-ulc-badge bg-ulc-muted px-2.5 py-1 text-xs font-semibold leading-4 text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary">
-                    <ShieldCheck className="h-3 w-3 text-ulc-primary dark:text-ulc-dark-accent" />
-                    <span>Cần duyệt</span>
-                  </span>
-                )}
-
-                {room.hasJoinCode && (
-                  <span className="inline-flex items-center gap-1 rounded-ulc-badge bg-ulc-muted px-2.5 py-1 text-xs font-semibold leading-4 text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary">
-                    <KeyRound className="h-3 w-3 text-ulc-primary dark:text-ulc-dark-accent" />
-                    <span>Có Join Code</span>
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-4 p-5">
-              {/* Mô tả & Mục tiêu học tập */}
-              <div className="flex flex-col gap-1.5 rounded-ulc-md bg-ulc-muted/70 px-4 py-3.5 dark:bg-ulc-dark-muted/70">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-ulc-secondary dark:text-ulc-dark-secondary">
-                  Mục tiêu học tập
-                </span>
-                <p className="text-sm leading-[21px] text-ulc-text dark:text-ulc-dark-text">
-                  {room.description}
-                </p>
-              </div>
-
-              {/* Thông số phòng gọn gàng 4 cột trên desktop */}
-              <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <div className="rounded-ulc-sm border border-ulc-border/80 bg-ulc-surface px-3 py-2.5 dark:border-ulc-dark-border dark:bg-ulc-dark-bg/40">
-                  <dt className="text-[11px] font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
-                    Môn học
-                  </dt>
-                  <dd className="mt-0.5 text-[13px] font-semibold leading-[18px] text-ulc-text dark:text-ulc-dark-text">
-                    {room.subject}
-                  </dd>
-                </div>
-
-                <div className="rounded-ulc-sm border border-ulc-border/80 bg-ulc-surface px-3 py-2.5 dark:border-ulc-dark-border dark:bg-ulc-dark-bg/40">
-                  <dt className="text-[11px] font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
-                    Khoa / Ngành
-                  </dt>
-                  <dd className="mt-0.5 text-[13px] font-semibold leading-[18px] text-ulc-text dark:text-ulc-dark-text">
-                    {room.faculty} · {room.major}
-                  </dd>
-                </div>
-
-                <div className="rounded-ulc-sm border border-ulc-border/80 bg-ulc-surface px-3 py-2.5 dark:border-ulc-dark-border dark:bg-ulc-dark-bg/40">
-                  <dt className="text-[11px] font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
-                    Trưởng nhóm
-                  </dt>
-                  <dd className="mt-0.5 text-[13px] font-semibold leading-[18px] text-ulc-text dark:text-ulc-dark-text">
-                    {room.leaderName}
-                  </dd>
-                </div>
-
-                <div className="rounded-ulc-sm border border-ulc-border/80 bg-ulc-surface px-3 py-2.5 dark:border-ulc-dark-border dark:bg-ulc-dark-bg/40">
-                  <dt className="text-[11px] font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
-                    Ngày thành lập
-                  </dt>
-                  <dd className="mt-0.5 text-[13px] font-semibold leading-[18px] text-ulc-text dark:text-ulc-dark-text">
-                    {formatDateTime(room.createdAt)}
-                  </dd>
-                </div>
-              </dl>
-
-              {/* Thanh tiến độ sĩ số */}
-              <div className="flex flex-col gap-2 border-t border-ulc-border pt-3.5 dark:border-ulc-dark-border">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="font-semibold text-ulc-secondary dark:text-ulc-dark-secondary">
-                    Sĩ số phòng học
-                  </span>
+              <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+                <div className="flex flex-col gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-bold text-ulc-text dark:text-ulc-dark-text">
-                      {room.currentMembers} / {room.maxMembers} thành viên
+                    <span className="inline-flex items-center gap-1.5 rounded-ulc-badge bg-ulc-warning-bg px-2.5 py-1 text-[11px] font-bold text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning">
+                      <BellRing className="h-3.5 w-3.5" />
+                      <span>Đang giữ chỗ 24 giờ</span>
                     </span>
-                    {room.holdingSlotsCount > 0 && (
-                      <span className="rounded-ulc-badge bg-ulc-warning-bg px-2 py-0.5 text-[11px] font-semibold text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning">
-                        +{room.holdingSlotsCount} giữ chỗ 24h
-                      </span>
-                    )}
+                    <span className="text-xs font-medium text-ulc-on-primary-soft dark:text-ulc-dark-on-primary-soft">
+                      Ưu tiên vị trí #1 trong hàng chờ (OPEN-02)
+                    </span>
                   </div>
+
+                  <h2 className="text-lg font-bold leading-6 text-white sm:text-xl">
+                    Phòng đã có 1 suất trống dành riêng cho bạn!
+                  </h2>
+                  <p className="max-w-2xl text-[13px] leading-[19px] text-ulc-on-primary-soft dark:text-ulc-dark-on-primary-soft">
+                    Hệ thống đang giữ chỗ cho bạn trong vòng 24 giờ. Hãy bấm{' '}
+                    <strong className="text-white">Xác nhận vào phòng</strong>{' '}
+                    trước khi đồng hồ đếm về{' '}
+                    <code className="font-mono">00:00:00</code>, hoặc chọn{' '}
+                    <strong className="text-white">Từ chối</strong> để nhường
+                    ngay cho sinh viên tiếp theo.
+                  </p>
                 </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-ulc-muted dark:bg-ulc-dark-muted">
+
+                <div className="flex shrink-0 flex-col gap-3 rounded-ulc-md border border-white/20 bg-white/10 p-4 sm:min-w-[280px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ulc-on-primary-soft dark:text-ulc-dark-on-primary-soft">
+                      <Timer className="h-3.5 w-3.5" />
+                      <span>Thời gian còn lại</span>
+                    </span>
+                  </div>
+
                   <div
-                    className={[
-                      'h-full rounded-full transition-all duration-300',
-                      isFullState
-                        ? 'bg-ulc-danger dark:bg-ulc-dark-danger'
-                        : 'bg-ulc-primary dark:bg-ulc-dark-accent',
-                    ].join(' ')}
-                    style={{ width: `${capacityPercent}%` }}
-                  />
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {/* 2. Danh sách thành viên hiện tại */}
-          <section
-            aria-label="Danh sách thành viên hiện tại"
-            className="ulc-card overflow-hidden"
-          >
-            <div className="flex items-center justify-between gap-2 border-b border-ulc-border px-5 py-4 dark:border-ulc-dark-border">
-              <h2 className="text-base font-bold leading-[22px] text-ulc-text dark:text-ulc-dark-text xl:text-lg xl:leading-7">
-                Danh sách thành viên ({room.currentMembers}/{room.maxMembers})
-              </h2>
-              <span className="text-xs text-ulc-secondary dark:text-ulc-dark-secondary">
-                Đang hoạt động trong phòng
-              </span>
-            </div>
-
-            <ul className="divide-y divide-ulc-border dark:divide-ulc-dark-border">
-              {(room.members || []).map((member) => {
-                const isMe = member.id === currentUser.id
-                const isLeader = member.role.includes('Trưởng nhóm')
-                return (
-                  <li
-                    key={member.id}
-                    className={[
-                      'flex items-center justify-between gap-3 px-5 py-3.5 transition-colors',
-                      isMe
-                        ? 'bg-ulc-accent-soft/35 dark:bg-ulc-dark-accent-soft/25'
-                        : 'hover:bg-ulc-muted/50 dark:hover:bg-ulc-dark-muted/35',
-                    ].join(' ')}
+                    aria-live="off"
+                    className="font-mono text-3xl font-bold tabular-nums tracking-wider text-white"
                   >
-                    <div className="flex min-w-0 items-center gap-3">
-                      {/* Avatar tròn mềm đồng bộ Figma */}
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-ulc-accent-soft text-xs font-bold text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent">
-                        {getInitials(member.fullName)}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate text-sm font-bold leading-[19px] text-ulc-text dark:text-ulc-dark-text">
-                            {member.fullName}
-                          </span>
-                          {isMe && (
-                            <span className="rounded-ulc-badge bg-ulc-primary px-2 py-0.5 text-[10px] font-bold leading-3 text-white dark:bg-ulc-dark-accent dark:text-ulc-dark-bg">
-                              Bạn
-                            </span>
-                          )}
-                        </div>
-                        <p className="truncate text-xs leading-4 text-ulc-secondary dark:text-ulc-dark-secondary">
-                          {member.studentId}
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Role Pill Badge chuẩn Figma */}
-                    <span
-                      className={[
-                        'shrink-0 rounded-ulc-badge px-3 py-1 text-xs font-semibold leading-4',
-                        isLeader
-                          ? 'bg-ulc-accent-soft text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent'
-                          : 'bg-ulc-muted text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary',
-                      ].join(' ')}
-                    >
-                      {member.role}
-                    </span>
-                  </li>
-                )
-              })}
-            </ul>
-          </section>
-        </div>
-
-        {/* Cột phải: Tham gia phòng học, Danh sách chờ, Bảng mô phỏng */}
-        <aside className="flex flex-col gap-5 lg:col-span-4">
-          {/* 1. Card Tham gia phòng học (ẩn khi phòng đầy để tránh lặp thao tác với Card Danh sách chờ) */}
-          {showJoinCard && (
-            <section className="ulc-card overflow-hidden">
-              <div className="flex items-center justify-between gap-2 border-b border-ulc-border px-5 py-4 dark:border-ulc-dark-border">
-                <h2 className="text-base font-bold leading-[22px] text-ulc-text dark:text-ulc-dark-text xl:text-lg xl:leading-7">
-                  Tham gia phòng học
-                </h2>
-                <span
-                  className={[
-                    'rounded-ulc-badge px-2.5 py-0.5 text-[11px] font-semibold leading-4',
-                    groupLimit.isAtLimit
-                      ? 'bg-ulc-danger-bg text-ulc-danger dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger'
-                      : 'bg-ulc-muted text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary',
-                  ].join(' ')}
-                >
-                  {groupLimit.joinedCount}/{groupLimit.maxGroups} nhóm
-                </span>
-              </div>
-
-              <div className="flex flex-col gap-4 p-5">
-                {/* Trường hợp 1: Phòng đang chờ phê duyệt */}
-                {isPendingApproval && (
-                  <div className="flex flex-col gap-1.5 rounded-ulc-md bg-ulc-muted p-3.5 text-xs leading-[18px] text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary">
-                    <p className="font-semibold text-ulc-text dark:text-ulc-dark-text">
-                      Chưa mở đăng ký tham gia
-                    </p>
-                    <p>
-                      Phòng này đang chờ phê duyệt. Bạn có thể sao chép liên kết ở đầu trang để theo dõi trạng thái phê duyệt.
-                    </p>
+                    {formatCountdown(userHoldRemainingMs)}
                   </div>
-                )}
 
-                {/* Trường hợp 2: Người dùng đã là thành viên (duy nhất 1 nút Rời phòng) */}
-                {!isPendingApproval && membership.isMember && (
-                  <div className="flex flex-col gap-3">
-                    <div className="flex items-start gap-2.5 rounded-ulc-md border border-ulc-success/30 bg-ulc-success-bg p-3.5 text-ulc-success dark:border-ulc-dark-success/30 dark:bg-ulc-dark-success-bg dark:text-ulc-dark-success">
-                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-                      <div className="flex flex-col gap-0.5">
-                        <span className="text-[13px] font-bold leading-[18px]">
-                          Bạn đang là thành viên phòng này
-                        </span>
-                        <span className="text-xs leading-[17px] opacity-90">
-                          Nếu rời phòng khi có người chờ, suất trống sẽ tự động giữ chỗ 24 giờ cho vị trí #1.
-                        </span>
-                      </div>
-                    </div>
-
+                  <div className="flex flex-col gap-2 sm:flex-row">
                     <button
                       type="button"
-                      onClick={() => setShowLeaveModal(true)}
-                      disabled={Boolean(busyAction)}
-                      className={`${outlineDangerBtnClass} w-full py-2.5`}
+                      onClick={handleConfirmWaitlistSlot}
+                      disabled={Boolean(busyAction) || isAtGroupLimit}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-ulc-control bg-white px-3.5 py-2 text-xs font-bold text-ulc-primary transition-colors hover:bg-ulc-accent-soft disabled:cursor-not-allowed disabled:opacity-60"
                     >
-                      {busyAction === 'leave-room' ? (
+                      {busyAction === 'confirm-slot' ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       ) : (
-                        <LogOut className="h-3.5 w-3.5" />
+                        <UserCheck className="h-3.5 w-3.5" />
                       )}
-                      <span>Rời phòng</span>
+                      <span>Xác nhận vào phòng</span>
                     </button>
-                  </div>
-                )}
 
-                {/* Trường hợp 3: Đã gửi yêu cầu duyệt phòng Riêng tư */}
-                {!isPendingApproval &&
-                  !membership.isMember &&
-                  membership.hasPendingRequest && (
-                    <div className="flex flex-col gap-3">
-                      <div className="flex items-start gap-2.5 rounded-ulc-md border border-ulc-warning/30 bg-ulc-warning-bg p-3.5 text-ulc-warning dark:border-ulc-dark-warning/30 dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning">
-                        <Clock className="mt-0.5 h-4 w-4 shrink-0" />
-                        <div className="flex flex-col gap-0.5">
-                          <span className="text-[13px] font-bold leading-[18px]">
-                            Đang chờ Trưởng nhóm duyệt
-                          </span>
-                          <span className="text-xs leading-[17px] opacity-90">
-                            Gửi lúc {formatDateTime(membership.pendingRequest?.requestedAt)}
-                          </span>
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={handleCancelJoinRequest}
-                        disabled={Boolean(busyAction)}
-                        className={`${outlineDangerBtnClass} w-full py-2.5`}
-                      >
-                        {busyAction === 'cancel-request' ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <XCircle className="h-3.5 w-3.5" />
-                        )}
-                        <span>Hủy yêu cầu tham gia</span>
-                      </button>
-                    </div>
-                  )}
-
-                {/* Trường hợp 4: Phòng còn chỗ (Đang hoạt động) */}
-                {!isPendingApproval &&
-                  !membership.isMember &&
-                  !membership.hasPendingRequest &&
-                  !isFullState && (
-                    <form onSubmit={handleJoinRoom} className="flex flex-col gap-3.5">
-                      <div className="rounded-ulc-md bg-ulc-muted/80 p-3.5 text-xs leading-[18px] text-ulc-secondary dark:bg-ulc-dark-muted/80 dark:text-ulc-dark-secondary">
-                        Phòng hiện còn{' '}
-                        <strong className="text-ulc-text dark:text-ulc-dark-text">
-                          {room.openUnreservedSlots} chỗ trống
-                        </strong>
-                        .{' '}
-                        {isPrivate
-                          ? 'Đây là phòng Riêng tư, bạn cần nhập mã tham gia hoặc gửi yêu cầu để Trưởng nhóm duyệt.'
-                          : 'Đây là phòng Công khai, bạn có thể tham gia ngay lập tức.'}
-                      </div>
-
-                      {/* Cơ chế phòng Riêng tư */}
-                      {isPrivate && (
-                        <div className="flex flex-col gap-3">
-                          {room.hasJoinCode && room.requireApproval && (
-                            <div className="grid grid-cols-2 gap-1 rounded-ulc-sm border border-ulc-border bg-ulc-muted p-1 dark:border-ulc-dark-border dark:bg-ulc-dark-muted">
-                              <button
-                                type="button"
-                                onClick={() => setPrivateJoinTab('code')}
-                                className={[
-                                  'rounded-[6px] px-2.5 py-1.5 text-xs font-semibold transition-colors',
-                                  privateJoinTab === 'code'
-                                    ? 'bg-ulc-accent-soft text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent'
-                                    : 'text-ulc-secondary hover:text-ulc-text dark:text-ulc-dark-secondary dark:hover:text-ulc-dark-text',
-                                ].join(' ')}
-                              >
-                                Nhập Join Code
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setPrivateJoinTab('request')}
-                                className={[
-                                  'rounded-[6px] px-2.5 py-1.5 text-xs font-semibold transition-colors',
-                                  privateJoinTab === 'request'
-                                    ? 'bg-ulc-accent-soft text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent'
-                                    : 'text-ulc-secondary hover:text-ulc-text dark:text-ulc-dark-secondary dark:hover:text-ulc-dark-text',
-                                ].join(' ')}
-                              >
-                                Gửi yêu cầu duyệt
-                              </button>
-                            </div>
-                          )}
-
-                          {privateJoinTab === 'code' && room.hasJoinCode ? (
-                            <div className="flex flex-col gap-1.5">
-                              <label
-                                htmlFor="detail-join-code"
-                                className="text-xs font-semibold text-ulc-text dark:text-ulc-dark-text"
-                              >
-                                Mã tham gia (Join Code)
-                              </label>
-                              <div className="relative">
-                                <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ulc-secondary dark:text-ulc-dark-secondary" />
-                                <input
-                                  id="detail-join-code"
-                                  type="text"
-                                  value={joinCodeInput}
-                                  onChange={(event) =>
-                                    setJoinCodeInput(event.target.value)
-                                  }
-                                  placeholder="Nhập mã mời (VD: CNPM2026)"
-                                  disabled={Boolean(busyAction) || groupLimit.isAtLimit}
-                                  className="ulc-input py-2.5 pl-9 text-xs uppercase"
-                                />
-                              </div>
-                              {room.joinCode && (
-                                <p className="text-[11px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                                  Gợi ý test mock: mã phòng này là{' '}
-                                  <code className="rounded bg-ulc-muted px-1.5 py-0.5 font-mono font-bold text-ulc-primary dark:bg-ulc-dark-muted dark:text-ulc-dark-accent">
-                                    {room.joinCode}
-                                  </code>
-                                </p>
-                              )}
-                            </div>
-                          ) : (
-                            <div className="flex flex-col gap-1.5">
-                              <label
-                                htmlFor="detail-join-note"
-                                className="text-xs font-semibold text-ulc-text dark:text-ulc-dark-text"
-                              >
-                                Lời nhắn gửi Trưởng nhóm (không bắt buộc)
-                              </label>
-                              <textarea
-                                id="detail-join-note"
-                                rows={2}
-                                value={joinNoteInput}
-                                onChange={(event) =>
-                                  setJoinNoteInput(event.target.value)
-                                }
-                                placeholder="Giới thiệu ngắn về mục tiêu học tập của bạn..."
-                                disabled={Boolean(busyAction) || groupLimit.isAtLimit}
-                                className="ulc-input resize-none py-2.5 text-xs"
-                              />
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      <button
-                        type="submit"
-                        disabled={Boolean(busyAction) || groupLimit.isAtLimit}
-                        className="ulc-btn-primary w-full py-2.5 text-xs"
-                      >
-                        {busyAction === 'join-room' ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : isPrivate && privateJoinTab === 'request' ? (
-                          <Send className="h-3.5 w-3.5" />
-                        ) : (
-                          <LogIn className="h-3.5 w-3.5" />
-                        )}
-                        <span>
-                          {isPrivate && privateJoinTab === 'request'
-                            ? 'Gửi yêu cầu tham gia'
-                            : 'Tham gia phòng'}
-                        </span>
-                      </button>
-                    </form>
-                  )}
-              </div>
-            </section>
-          )}
-
-          {/* 2. Card Danh sách chờ (Waitlist) */}
-          {showWaitlistSection && (
-            <section
-              aria-label="Danh sách chờ phòng học"
-              className="ulc-card overflow-hidden"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ulc-border px-5 py-4 dark:border-ulc-dark-border">
-                <h2 className="text-base font-bold leading-[22px] text-ulc-text dark:text-ulc-dark-text xl:text-lg xl:leading-7">
-                  Danh sách chờ ({waitlistInfo.count}/{waitlistInfo.maxSize})
-                </h2>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {!showJoinCard && (
-                    <span
-                      className={[
-                        'rounded-ulc-badge px-2.5 py-0.5 text-[11px] font-semibold leading-4',
-                        groupLimit.isAtLimit
-                          ? 'bg-ulc-danger-bg text-ulc-danger dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger'
-                          : 'bg-ulc-muted text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary',
-                      ].join(' ')}
-                    >
-                      {groupLimit.joinedCount}/{groupLimit.maxGroups} nhóm
-                    </span>
-                  )}
-
-                  {waitlistInfo.isUserInWaitlist ? (
-                    <span className="rounded-ulc-badge bg-ulc-accent-soft px-2.5 py-0.5 text-[11px] font-semibold text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent">
-                      {waitlistInfo.isUserHoldingSlot
-                        ? 'Vị trí #1'
-                        : `Bạn: #${waitlistInfo.userPosition}`}
-                    </span>
-                  ) : waitlistInfo.isFull ? (
-                    <span className="rounded-ulc-badge bg-ulc-danger-bg px-2.5 py-0.5 text-[11px] font-semibold text-ulc-danger dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger">
-                      Đã đủ 5/5
-                    </span>
-                  ) : null}
-                </div>
-              </div>
-
-              {/* Danh sách thứ tự người đang chờ */}
-              {waitlistInfo.entries.length === 0 ? (
-                <div className="px-5 py-6 text-center">
-                  <p className="text-[13px] font-semibold text-ulc-text dark:text-ulc-dark-text">
-                    Chưa có sinh viên chờ (0/{MAX_WAITLIST_SIZE})
-                  </p>
-                  <p className="mt-1 text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                    Đăng ký ngay để nhận suất giữ chỗ 24 giờ khi có thành viên rời phòng.
-                  </p>
-                </div>
-              ) : (
-                <ol className="divide-y divide-ulc-border dark:divide-ulc-dark-border">
-                  {waitlistInfo.entries.map((entry, index) => {
-                    const position = index + 1
-                    const isMe = entry.userId === currentUser.id
-                    const isHolding = entry.status === WAITLIST_STATUS.HOLDING
-                    const entryRemainingMs = entry.holdExpiresAt
-                      ? Math.max(
-                          0,
-                          new Date(entry.holdExpiresAt).getTime() - nowMs,
-                        )
-                      : 0
-
-                    return (
-                      <li
-                        key={entry.id}
-                        className={[
-                          'flex items-start justify-between gap-3 px-5 py-3.5 transition-colors',
-                          isMe
-                            ? 'bg-ulc-accent-soft/35 dark:bg-ulc-dark-accent-soft/25'
-                            : '',
-                        ].join(' ')}
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[13px] font-bold leading-[18px] text-ulc-text dark:text-ulc-dark-text">
-                              #{position} {entry.fullName}
-                            </span>
-                            {isMe && (
-                              <span className="rounded-ulc-badge bg-ulc-primary px-1.5 py-0.5 text-[10px] font-bold leading-3 text-white dark:bg-ulc-dark-accent dark:text-ulc-dark-bg">
-                                Bạn
-                              </span>
-                            )}
-                          </div>
-
-                          {isHolding ? (
-                            <p className="mt-0.5 font-mono text-xs font-medium tabular-nums text-ulc-warning dark:text-ulc-dark-warning">
-                              Giữ chỗ 24h · {formatCountdown(entryRemainingMs)}
-                            </p>
-                          ) : (
-                            <p
-                              title={`Đăng ký lúc ${formatDateTime(entry.joinedAt)}`}
-                              className="mt-0.5 text-xs leading-4 text-ulc-secondary dark:text-ulc-dark-secondary"
-                            >
-                              Thứ tự tiếp theo · {entry.studentId}
-                            </p>
-                          )}
-                        </div>
-
-                        {/* Pill badge trạng thái: Đang giữ chỗ (vàng) / Chờ slot (xám) */}
-                        <div className="shrink-0 pt-0.5">
-                          {isHolding ? (
-                            <span className="inline-flex items-center rounded-ulc-badge bg-ulc-warning-bg px-2.5 py-1 text-[11px] font-semibold leading-4 text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning">
-                              Đang giữ chỗ
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center rounded-ulc-badge bg-ulc-muted px-2.5 py-1 text-[11px] font-semibold leading-4 text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary">
-                              Chờ slot
-                            </span>
-                          )}
-                        </div>
-                      </li>
-                    )
-                  })}
-                </ol>
-              )}
-
-              {/* Thanh nút hành động duy nhất của Danh sách chờ */}
-              <div className="flex flex-col gap-2.5 border-t border-ulc-border bg-ulc-muted/40 px-5 py-3.5 dark:border-ulc-dark-border dark:bg-ulc-dark-muted/35">
-                {!membership.isMember && !waitlistInfo.isUserInWaitlist && (
-                  <button
-                    type="button"
-                    onClick={handleJoinWaitlist}
-                    disabled={isWaitlistJoinDisabled}
-                    className="ulc-btn-primary w-full py-2.5 text-xs"
-                  >
-                    {busyAction === 'join-waitlist' ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <UserPlus className="h-3.5 w-3.5" />
-                    )}
-                    <span>
-                      {waitlistInfo.isFull
-                        ? 'Danh sách chờ đã đủ (5/5)'
-                        : 'Đăng ký vào danh sách chờ'}
-                    </span>
-                  </button>
-                )}
-
-                {waitlistInfo.isUserInWaitlist &&
-                  !waitlistInfo.isUserHoldingSlot && (
                     <button
                       type="button"
-                      onClick={handleLeaveWaitlist}
+                      onClick={handleDeclineWaitlistSlot}
                       disabled={Boolean(busyAction)}
-                      className={`${outlineDangerBtnClass} w-full py-2.5`}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-ulc-control border border-white/35 bg-transparent px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-60"
                     >
-                      {busyAction === 'leave-waitlist' ? (
+                      {busyAction === 'decline-slot' ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       ) : (
                         <XCircle className="h-3.5 w-3.5" />
                       )}
-                      <span>Hủy chờ</span>
+                      <span>Từ chối</span>
                     </button>
-                  )}
-
-                {waitlistInfo.isUserHoldingSlot && (
-                  <div className="rounded-ulc-sm border border-ulc-warning/35 bg-ulc-warning-bg px-3 py-2 text-xs font-medium leading-[18px] text-ulc-warning dark:border-ulc-dark-warning/35 dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning">
-                    Đến lượt bạn nhận suất giữ chỗ 24 giờ — hãy chọn{' '}
-                    <strong>Xác nhận vào phòng</strong> hoặc{' '}
-                    <strong>Từ chối</strong> ở thông báo phía trên.
                   </div>
-                )}
+                </div>
+              </div>
+            </section>
+          )}
 
-                {waitlistDisableReason && !waitlistInfo.isUserInWaitlist && (
-                  <p className="text-[11px] font-medium leading-4 text-ulc-danger dark:text-ulc-dark-danger">
-                    {waitlistDisableReason}
-                  </p>
-                )}
-
-                <p className="text-[11px] leading-4 text-ulc-secondary dark:text-ulc-dark-secondary">
-                  Tối đa {MAX_WAITLIST_SIZE} sinh viên · Tự động giữ chỗ 24 giờ cho vị trí #1 khi có chỗ trống.
+          {/* Banner Phòng đang chờ phê duyệt */}
+          {isPendingApproval && (
+            <section
+              role="status"
+              className="flex items-start gap-3 rounded-ulc-card border border-ulc-warning/30 bg-ulc-warning-bg p-4 text-ulc-warning dark:border-ulc-dark-warning/30 dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning"
+            >
+              <Clock className="mt-0.5 h-4 w-4 shrink-0" />
+              <div className="flex flex-col gap-0.5">
+                <h2 className="text-sm font-bold leading-5">
+                  Phòng học đang chờ phê duyệt
+                </h2>
+                <p className="text-xs leading-[18px] opacity-90">
+                  Phòng sẽ xuất hiện trong kết quả tìm kiếm và cho phép sinh
+                  viên tham gia sau khi nhà trường phê duyệt.
                 </p>
               </div>
             </section>
           )}
 
-          {/* 3. Card Công cụ mô phỏng kiểm thử Mock (OPEN-03 & OPEN-04) cho Reviewer */}
-          {!isPendingApproval && (
+          {/* Banner Phòng đã đủ sĩ số (mở qua link trực tiếp — OPEN-03 / OPEN-02) */}
+          {isFullState &&
+            !membership.isMember &&
+            !waitlistInfo.isUserHoldingSlot && (
+              <section
+                role="status"
+                className="flex flex-col justify-between gap-3 rounded-ulc-card border border-ulc-warning/30 bg-ulc-warning-bg px-5 py-4 text-ulc-warning dark:border-ulc-dark-warning/30 dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning sm:flex-row sm:items-center"
+              >
+                <div className="flex items-start gap-3">
+                  <Hourglass className="mt-0.5 h-4 w-4 shrink-0" />
+                  <div className="flex flex-col gap-0.5">
+                    <h2 className="text-sm font-bold leading-5">
+                      Phòng đã đủ sĩ số — bạn có thể đăng ký vào Danh sách chờ
+                    </h2>
+                    <p className="text-xs leading-[18px] opacity-90">
+                      Phòng đã đủ sĩ số sẽ được ẩn khỏi danh sách tìm kiếm chung
+                      nhưng vẫn mở được qua liên kết trực tiếp (OPEN-03). Danh
+                      sách chờ nhận tối đa{' '}
+                      {waitlistInfo.maxSize || MAX_WAITLIST_SIZE} sinh viên và
+                      tự động giữ chỗ 24 giờ cho vị trí #1 khi có thành viên rời
+                      phòng (OPEN-02).
+                    </p>
+                  </div>
+                </div>
+
+                <span className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-ulc-badge bg-white/75 px-3 py-1 text-xs font-semibold text-ulc-warning dark:bg-black/25 dark:text-ulc-dark-warning sm:self-center">
+                  <Users className="h-3.5 w-3.5" />
+                  <span>
+                    Danh sách chờ: {waitlistInfo.count}/{waitlistInfo.maxSize}
+                  </span>
+                </span>
+              </section>
+            )}
+
+          {/* Banner Cảnh báo giới hạn < 10 nhóm (BR-03 / AC-03) */}
+          {isAtGroupLimit && !membership.isMember && (
+            <section
+              role="alert"
+              className="flex items-start gap-3 rounded-ulc-card border border-ulc-danger/50 bg-ulc-danger-bg px-5 py-4 text-ulc-danger dark:border-ulc-dark-danger/45 dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger"
+            >
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+              <div className="flex flex-col gap-0.5">
+                <h2 className="text-sm font-bold leading-5">
+                  Đã đạt giới hạn tham gia nhóm học ({groupLimit.joinedCount}/
+                  {groupLimit.maxGroups} nhóm — BR-03 / AC-03)
+                </h2>
+                <p className="text-xs leading-[18px] opacity-90">
+                  Mỗi sinh viên chỉ được tham gia tối đa dưới 10 nhóm học cùng
+                  lúc. Nút tham gia phòng và đăng ký Danh sách chờ đang được tạm
+                  khóa cho đến khi bạn rời ít nhất 1 nhóm.
+                </p>
+              </div>
+            </section>
+          )}
+
+          {/* Lỗi thao tác gần nhất */}
+          {actionError && (
+            <div
+              role="alert"
+              className="flex items-start justify-between gap-3 rounded-ulc-card border border-ulc-danger/50 bg-ulc-danger-bg px-4 py-3 text-[13px] text-ulc-danger dark:border-ulc-dark-danger/45 dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{actionError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActionError('')}
+                aria-label="Đóng lỗi"
+                className="rounded-ulc-sm p-0.5 opacity-80 hover:opacity-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          {/* Bố cục chính 2 cột (Desktop: 8/12 trái - 4/12 phải) */}
+          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+        <div className="flex flex-col gap-5 lg:col-span-8">
+          <RoomHeaderCard
+            room={room}
+            isPendingApproval={isPendingApproval}
+            isFullState={isFullState}
+          />
+
+          <RoomMemberList
+            room={room}
+            currentUser={currentUser}
+            isAuthenticated={isAuthenticated}
+            membersAccess={membersAccess}
+            onRequireLogin={redirectToLogin}
+          />
+        </div>
+
+        <aside className="flex flex-col gap-5 lg:col-span-4">
+          {showJoinCard && (
+            <RoomActionSidebar
+              room={room}
+              isAuthenticated={isAuthenticated}
+              isPendingApproval={isPendingApproval}
+              isFullState={isFullState}
+              membership={membership}
+              groupLimit={groupLimit}
+              busyAction={busyAction}
+              inviteCodeInput={joinInviteCode}
+              inviteCodeError={joinInviteError}
+              onInviteCodeChange={(value) => {
+                setJoinInviteCode(value)
+                if (joinInviteError) setJoinInviteError('')
+              }}
+              onJoinRoom={handleJoinRoom}
+              onOpenLeaveModal={() => setShowLeaveModal(true)}
+              onCancelJoinRequest={handleCancelJoinRequest}
+              onRequireLogin={redirectToLogin}
+            />
+          )}
+
+          {showWaitlistSection && (
+            <WaitlistPanel
+              room={room}
+              currentUser={currentUser}
+              isAuthenticated={isAuthenticated}
+              isFullState={isFullState}
+              forceWaitlistMode={forceWaitlistMode}
+              showJoinCard={showJoinCard}
+              membership={membership}
+              waitlistInfo={waitlistInfo}
+              groupLimit={groupLimit}
+              busyAction={busyAction}
+              nowMs={nowMs}
+              waitlistInviteCode={waitlistInviteCode}
+              waitlistInviteError={waitlistInviteError}
+              onWaitlistInviteCodeChange={(value) => {
+                setWaitlistInviteCode(value)
+                if (waitlistInviteError) setWaitlistInviteError('')
+              }}
+              onJoinWaitlist={handleJoinWaitlist}
+              onLeaveWaitlist={handleLeaveWaitlist}
+              onRequireLogin={redirectToLogin}
+            />
+          )}
+
+          {/* Bảng mô phỏng kiểm thử: CHỈ hiển thị khi bật cờ VITE_USE_MOCK_API === 'true' */}
+          {USE_MOCK_API && !isPendingApproval && (
             <section
               aria-label="Công cụ mô phỏng kiểm thử"
               className="flex flex-col gap-3 rounded-ulc-card border border-dashed border-ulc-border bg-ulc-muted/70 p-4 dark:border-ulc-dark-border dark:bg-ulc-dark-muted/70"
@@ -1511,44 +1184,46 @@ export default function RoomDetailPage() {
                 </h3>
               </div>
               <p className="text-[11px] leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                Hỗ trợ Reviewer kiểm tra nhanh các luồng OPEN-03 (giữ chỗ 24h), Waitlist đầy 5/5 và giới hạn nhóm OPEN-04 trước khi ghép API thật của TV-05.
+                Hỗ trợ kiểm thử nhanh các luồng OPEN-02 (Waitlist tối đa 5 người
+                &amp; giữ chỗ 24h) và BR-03 / AC-03 (giới hạn &lt; 10 nhóm) khi
+                bật chế độ Mock.
               </p>
 
-              {/* Công tắc OPEN-04: Giả lập đạt giới hạn 10/10 nhóm */}
-              <div className="flex items-center justify-between gap-3 rounded-ulc-sm border border-ulc-border bg-ulc-surface p-3 dark:border-ulc-dark-border dark:bg-ulc-dark-surface">
-                <div className="flex flex-col">
-                  <span className="text-xs font-semibold text-ulc-text dark:text-ulc-dark-text">
-                    Giả lập đạt giới hạn 10/10 nhóm
-                  </span>
-                  <span className="text-[11px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                    Test cảnh báo &amp; khóa nút (OPEN-04)
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={groupLimit.simulateGroupLimitReached}
-                  onClick={handleToggleGroupLimit}
-                  disabled={Boolean(busyAction)}
-                  className={[
-                    'relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-ulc-primary/35',
-                    groupLimit.simulateGroupLimitReached
-                      ? 'bg-ulc-danger-solid'
-                      : 'bg-ulc-border dark:bg-ulc-dark-border',
-                  ].join(' ')}
-                >
-                  <span
+              {isAuthenticated && groupLimit && (
+                <div className="flex items-center justify-between gap-3 rounded-ulc-sm border border-ulc-border bg-ulc-surface p-3 dark:border-ulc-dark-border dark:bg-ulc-dark-surface">
+                  <div className="flex flex-col">
+                    <span className="text-xs font-semibold text-ulc-text dark:text-ulc-dark-text">
+                      Giả lập đạt giới hạn 10/10 nhóm
+                    </span>
+                    <span className="text-[11px] text-ulc-secondary dark:text-ulc-dark-secondary">
+                      Test cảnh báo &amp; khóa nút (BR-03 / AC-03)
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={groupLimit.simulateGroupLimitReached}
+                    onClick={handleToggleGroupLimit}
+                    disabled={Boolean(busyAction)}
                     className={[
-                      'pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition duration-200',
+                      'relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-ulc-primary/35',
                       groupLimit.simulateGroupLimitReached
-                        ? 'translate-x-4'
-                        : 'translate-x-0',
+                        ? 'bg-ulc-danger-solid'
+                        : 'bg-ulc-border dark:bg-ulc-dark-border',
                     ].join(' ')}
-                  />
-                </button>
-              </div>
+                  >
+                    <span
+                      className={[
+                        'pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition duration-200',
+                        groupLimit.simulateGroupLimitReached
+                          ? 'translate-x-4'
+                          : 'translate-x-0',
+                      ].join(' ')}
+                    />
+                  </button>
+                </div>
+              )}
 
-              {/* Nút mô phỏng thành viên rời phòng & tới lượt giữ chỗ 24h */}
               <div className="flex flex-col gap-2">
                 <button
                   type="button"
@@ -1601,7 +1276,7 @@ export default function RoomDetailPage() {
                   type="button"
                   onClick={handleResetDemo}
                   disabled={Boolean(busyAction)}
-                  className={`${outlineNeutralBtnClass} w-full`}
+                  className={`${OUTLINE_NEUTRAL_BTN_CLASS} w-full`}
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   <span>Đặt lại dữ liệu mẫu phòng này</span>
