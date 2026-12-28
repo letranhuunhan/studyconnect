@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   Archive,
   CheckCircle2,
+  Eye,
   Lock,
   LockOpen,
   RotateCcw,
@@ -18,12 +19,14 @@ import ArchivedRetentionPanel from './ArchivedRetentionPanel'
 import {
   MUTED_TEXT_CLASS,
   SMALL_DANGER_BUTTON_CLASS,
+  SMALL_OUTLINE_BUTTON_CLASS,
   SMALL_SUCCESS_BUTTON_CLASS,
   SMALL_WARNING_BUTTON_CLASS,
   STATUS_BADGE_CLASSES,
   STRONG_TEXT_CLASS,
   formatDate,
   formatDateTime,
+  formatMemberCapacity,
 } from './lifecycleUtils'
 
 function RoomStatusBadge({ status }) {
@@ -47,6 +50,7 @@ export default function LifecycleRoomCard({
   room,
   isSchoolAdmin,
   referenceTimeMs,
+  onViewDetail,
   onLock,
   onUnlock,
   onArchive,
@@ -60,7 +64,9 @@ export default function LifecycleRoomCard({
   const retention = isArchived
     ? getArchiveRetentionInfo(room.archivedAt, referenceTimeMs)
     : null
-  const isRestoreExpired = Boolean(retention?.hasReachedMinimum)
+  const isRestoreExpired = Boolean(
+    retention?.hasArchivedAt && retention?.hasReachedMinimum,
+  )
 
   return (
     <article className="ulc-card flex flex-col gap-4 p-5">
@@ -73,7 +79,7 @@ export default function LifecycleRoomCard({
               {room.name}
             </h2>
           </div>
-          <p className={`mt-1 text-sm ${MUTED_TEXT_CLASS}`}>
+          <p className={`mt-1 break-words text-sm ${MUTED_TEXT_CLASS}`}>
             {room.subjectName}
             {room.groupType ? ` · ${room.groupType}` : ''}
             {room.major ? ` · ${room.major}` : ''}
@@ -119,13 +125,13 @@ export default function LifecycleRoomCard({
         </div>
         <div className="min-w-0">
           <dt className={`text-xs font-semibold ${MUTED_TEXT_CLASS}`}>
-            Sĩ số hiện tại
+            {room.currentMembers == null ? 'Quy mô phòng' : 'Sĩ số hiện tại'}
           </dt>
           <dd
             className={`mt-0.5 inline-flex items-center gap-1.5 font-medium ${STRONG_TEXT_CLASS}`}
           >
-            <Users className="h-4 w-4 text-ulc-secondary dark:text-ulc-dark-secondary" />
-            {room.currentMembers}/{room.maxMembers} thành viên
+            <Users className="h-4 w-4 shrink-0 text-ulc-secondary dark:text-ulc-dark-secondary" />
+            {formatMemberCapacity(room.currentMembers, room.maxMembers)}
           </dd>
         </div>
         <div className="min-w-0">
@@ -152,7 +158,7 @@ export default function LifecycleRoomCard({
             )}
           </div>
           {room.lockReason && (
-            <p className={STRONG_TEXT_CLASS}>
+            <p className={`break-words ${STRONG_TEXT_CLASS}`}>
               <span className="font-semibold">Lý do khóa: </span>
               {room.lockReason}
             </p>
@@ -167,7 +173,7 @@ export default function LifecycleRoomCard({
       {!isArchived && room.restoredAt && (
         <div className="flex flex-wrap items-center gap-2 rounded-ulc-md border border-ulc-success/30 bg-ulc-success-bg/70 px-3.5 py-2.5 text-xs dark:border-ulc-dark-success/30 dark:bg-ulc-dark-success-bg/50">
           <CheckCircle2 className="h-4 w-4 shrink-0 text-ulc-success dark:text-ulc-dark-success" />
-          <span className={STRONG_TEXT_CLASS}>
+          <span className={`break-words ${STRONG_TEXT_CLASS}`}>
             Đã được Admin trường khôi phục ngày{' '}
             <strong>{formatDateTime(room.restoredAt)}</strong>
             {room.restoreReason ? ` — Ghi chú: ${room.restoreReason}` : ''}
@@ -184,6 +190,17 @@ export default function LifecycleRoomCard({
         </span>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onViewDetail && (
+            <button
+              type="button"
+              onClick={() => onViewDetail(room)}
+              className={SMALL_OUTLINE_BUTTON_CLASS}
+            >
+              <Eye className="h-3.5 w-3.5" />
+              {isArchived ? 'Xem dữ liệu lưu trữ' : 'Xem chi tiết'}
+            </button>
+          )}
+
           {isActiveOrFull && (
             <>
               <button

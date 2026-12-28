@@ -10,6 +10,7 @@ import {
   DANGER_BUTTON_CLASS,
   MUTED_TEXT_CLASS,
   STRONG_TEXT_CLASS,
+  formatMemberCapacity,
 } from './lifecycleUtils'
 
 const CALLOUT_CLASS_BY_TONE = {
@@ -70,9 +71,13 @@ export default function LifecycleActionModal({
       danger: false,
       warningTone: 'info',
       consequences: [
-        `Phòng sẽ mở lại trạng thái ${
-          dialog.room.currentMembers >= dialog.room.maxMembers ? 'Full' : 'Active'
-        } và thành viên có thể tiếp tục tương tác bình thường.`,
+        dialog.room.currentMembers == null
+          ? 'Hệ thống sẽ tự khôi phục phòng về trạng thái Hoạt động (hoặc Đầy nếu đủ sĩ số) và thành viên có thể tiếp tục tương tác bình thường.'
+          : `Phòng sẽ mở lại trạng thái ${
+              dialog.room.currentMembers >= dialog.room.maxMembers
+                ? 'Đầy (Full)'
+                : 'Hoạt động (Active)'
+            } và thành viên có thể tiếp tục tương tác bình thường.`,
       ],
     },
     archive: {
@@ -100,9 +105,13 @@ export default function LifecycleActionModal({
       danger: false,
       warningTone: 'success',
       consequences: [
-        `Phòng sẽ chuyển từ Archived trở lại trạng thái ${
-          dialog.room.currentMembers >= dialog.room.maxMembers ? 'Full' : 'Active'
-        } để các thành viên tiếp tục học tập.`,
+        dialog.room.currentMembers == null
+          ? 'Hệ thống sẽ tự khôi phục phòng từ Archived về trạng thái Hoạt động (hoặc Đầy nếu đủ sĩ số) để các thành viên tiếp tục học tập.'
+          : `Phòng sẽ chuyển từ Archived trở lại trạng thái ${
+              dialog.room.currentMembers >= dialog.room.maxMembers
+                ? 'Đầy (Full)'
+                : 'Hoạt động (Active)'
+            } để các thành viên tiếp tục học tập.`,
         'Hệ thống sẽ đặt lại mốc tương tác hợp lệ (reset bộ đếm 14 ngày không hoạt động) và ghi nhận vào AuditLog.',
       ],
     },
@@ -135,18 +144,23 @@ export default function LifecycleActionModal({
 
       <div className="ulc-card relative z-10 flex max-h-[90vh] w-full max-w-lg flex-col gap-4 overflow-y-auto p-6">
         <div className="flex items-start justify-between gap-3">
-          <div>
+          <div className="min-w-0 flex-1">
             <h2
               id="lifecycle-modal-title"
               className={`text-lg font-bold leading-6 ${STRONG_TEXT_CLASS}`}
             >
               {config.title}
             </h2>
-            <p className={`mt-1 text-sm ${MUTED_TEXT_CLASS}`}>
+            <p className={`mt-1 break-words text-sm ${MUTED_TEXT_CLASS}`}>
               Phòng:{' '}
               <strong className={STRONG_TEXT_CLASS}>{dialog.room.name}</strong>
               {' · '}
               {dialog.room.departmentName}
+              {' · '}
+              {formatMemberCapacity(
+                dialog.room.currentMembers,
+                dialog.room.maxMembers,
+              )}
             </p>
           </div>
           <button
@@ -181,7 +195,9 @@ export default function LifecycleActionModal({
             <span className={`font-semibold ${STRONG_TEXT_CLASS}`}>
               Lý do khóa trước đó:{' '}
             </span>
-            <span className={MUTED_TEXT_CLASS}>{dialog.room.lockReason}</span>
+            <span className={`break-words ${MUTED_TEXT_CLASS}`}>
+              {dialog.room.lockReason}
+            </span>
           </div>
         )}
 
@@ -190,7 +206,7 @@ export default function LifecycleActionModal({
             <span className={`font-semibold ${STRONG_TEXT_CLASS}`}>
               Lý do lưu trữ trước đó:{' '}
             </span>
-            <span className={MUTED_TEXT_CLASS}>
+            <span className={`break-words ${MUTED_TEXT_CLASS}`}>
               {dialog.room.archiveReason}
             </span>
           </div>

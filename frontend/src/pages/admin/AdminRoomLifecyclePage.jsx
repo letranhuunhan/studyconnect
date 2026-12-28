@@ -12,10 +12,16 @@ import {
   X,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from 'react-router-dom'
 import LifecycleActionModal from '../../components/admin/lifecycle/LifecycleActionModal'
 import LifecycleRoomCard from '../../components/admin/lifecycle/LifecycleRoomCard'
 import MockRoleToolbar from '../../components/admin/lifecycle/MockRoleToolbar'
+import RoomArchiveDetailModal from '../../components/admin/lifecycle/RoomArchiveDetailModal'
 import {
   ALL_VALUE,
   MUTED_TEXT_CLASS,
@@ -42,11 +48,6 @@ import {
 import { getAuthSession } from '../../services/authApi'
 
 const LIFECYCLE_ROUTE_PATH = '/admin/rooms/lifecycle'
-const LOGIN_REDIRECT_URL = `/login?redirect=${encodeURIComponent(LIFECYCLE_ROUTE_PATH)}`
-const LOGIN_REDIRECT_STATE = {
-  from: LIFECYCLE_ROUTE_PATH,
-  redirectTo: LIFECYCLE_ROUTE_PATH,
-}
 
 function resolveEffectiveActor(session, effectiveMockRole) {
   if (USE_MOCK_API && effectiveMockRole !== 'session') {
@@ -184,9 +185,10 @@ function ListSkeleton() {
 
 export default function AdminRoomLifecyclePage() {
   const navigate = useNavigate()
+  const location = useLocation()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [session] = useState(getAuthSession)
   const [mockRoleOverride, setMockRoleOverride] = useState('session')
-  const [activeTab, setActiveTab] = useState(TAB_IDS.ALL)
   const [keyword, setKeyword] = useState('')
   const [statusFilter, setStatusFilter] = useState(ALL_VALUE)
   const [departmentFilter, setDepartmentFilter] = useState(ALL_VALUE)
@@ -201,10 +203,44 @@ export default function AdminRoomLifecyclePage() {
   })
 
   const [dialog, setDialog] = useState(null)
+  const [detailRoomId, setDetailRoomId] = useState(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [actionError, setActionError] = useState('')
   const [notice, setNotice] = useState('')
   const [scopeWarning, setScopeWarning] = useState('')
+
+  const activeTab =
+    searchParams.get('tab') === TAB_IDS.ARCHIVED
+      ? TAB_IDS.ARCHIVED
+      : TAB_IDS.ALL
+
+  const handleTabChange = useCallback(
+    (nextTab) => {
+      setSearchParams(
+        (prevParams) => {
+          const nextParams = new URLSearchParams(prevParams)
+          if (nextTab === TAB_IDS.ARCHIVED) {
+            nextParams.set('tab', TAB_IDS.ARCHIVED)
+          } else {
+            nextParams.delete('tab')
+          }
+          return nextParams
+        },
+        { replace: true },
+      )
+    },
+    [setSearchParams],
+  )
+
+  const currentRouteWithSearch = `${location.pathname || LIFECYCLE_ROUTE_PATH}${location.search || ''}`
+  const loginRedirectUrl = `/login?redirect=${encodeURIComponent(currentRouteWithSearch)}`
+  const loginRedirectState = useMemo(
+    () => ({
+      from: currentRouteWithSearch,
+      redirectTo: currentRouteWithSearch,
+    }),
+    [currentRouteWithSearch],
+  )
 
   const effectiveMockRole = USE_MOCK_API ? mockRoleOverride : 'session'
 
@@ -214,8 +250,8 @@ export default function AdminRoomLifecyclePage() {
   )
 
   const redirectToLogin = useCallback(() => {
-    navigate(LOGIN_REDIRECT_URL, { state: LOGIN_REDIRECT_STATE })
-  }, [navigate])
+    navigate(loginRedirectUrl, { state: loginRedirectState })
+  }, [navigate, loginRedirectUrl, loginRedirectState])
 
   const isSchoolAdmin = effectiveActor.role === ADMIN_ROLE.SCHOOL_ADMIN
   const isDepartmentAdmin = effectiveActor.role === ADMIN_ROLE.DEPARTMENT_ADMIN
@@ -331,6 +367,14 @@ export default function AdminRoomLifecyclePage() {
     return rooms
   }, [rooms, isDepartmentAdmin, effectiveActor.departmentId])
 
+  const detailRoom = useMemo(
+    () =>
+      detailRoomId
+        ? scopedRooms.find((room) => room.groupId === detailRoomId) || null
+        : null,
+    [scopedRooms, detailRoomId],
+  )
+
   const stats = useMemo(() => {
     let activeCount = 0
     let fullCount = 0
@@ -346,7 +390,6 @@ export default function AdminRoomLifecyclePage() {
 
     return {
       total: scopedRooms.length,
-      operational: activeCount + fullCount,
       activeCount,
       fullCount,
       locked: lockedCount,
@@ -413,6 +456,7 @@ export default function AdminRoomLifecyclePage() {
     setScopeWarning('')
     setNotice('')
     setDialog(null)
+    setDetailRoomId(null)
   }
 
   function clearFilters() {
@@ -487,6 +531,7 @@ export default function AdminRoomLifecyclePage() {
       // [NFR-SEC-02] Khi token hết hạn (401), adminRoomLifecycleApi đã xóa phiên -> điều hướng /login?redirect=...
       if (error?.requiresAuth || error?.status === 401) {
         setDialog(null)
+        setDetailRoomId(null)
         redirectToLogin()
         return
       }
@@ -543,8 +588,8 @@ export default function AdminRoomLifecyclePage() {
           </p>
           <div className="flex flex-wrap gap-2 pt-1">
             <Link
-              to={LOGIN_REDIRECT_URL}
-              state={LOGIN_REDIRECT_STATE}
+              to={loginRedirectUrl}
+              state={loginRedirectState}
               className="ulc-btn-primary"
             >
               Đăng nhập ngay
@@ -745,14 +790,18 @@ export default function AdminRoomLifecyclePage() {
           toneClass="bg-ulc-accent-soft text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent"
           isActive={activeTab === TAB_IDS.ALL && statusFilter === ALL_VALUE}
           onClick={() => {
-            setActiveTab(TAB_IDS.ALL)
+            handleTabChange(TAB_IDS.ALL)
             setStatusFilter(ALL_VALUE)
           }}
         />
         <StatCard
-          label="Đang hoạt động"
-          value={stats.operational}
-          hint={`${stats.activeCount} Active · ${stats.fullCount} Full`}
+          label="Đang hoạt động (Active)"
+          value={stats.activeCount}
+          hint={
+            stats.fullCount > 0
+              ? `Chưa gồm ${stats.fullCount} phòng đã đủ chỗ (Full)`
+              : 'Khớp bộ lọc trạng thái Active'
+          }
           icon={CheckCircle2}
           toneClass="bg-ulc-success-bg text-ulc-success dark:bg-ulc-dark-success-bg dark:text-ulc-dark-success"
           isActive={
@@ -760,7 +809,7 @@ export default function AdminRoomLifecyclePage() {
             statusFilter === LIFECYCLE_ROOM_STATUS.ACTIVE
           }
           onClick={() => {
-            setActiveTab(TAB_IDS.ALL)
+            handleTabChange(TAB_IDS.ALL)
             setStatusFilter(LIFECYCLE_ROOM_STATUS.ACTIVE)
           }}
         />
@@ -775,7 +824,7 @@ export default function AdminRoomLifecyclePage() {
             statusFilter === LIFECYCLE_ROOM_STATUS.LOCKED
           }
           onClick={() => {
-            setActiveTab(TAB_IDS.ALL)
+            handleTabChange(TAB_IDS.ALL)
             setStatusFilter(LIFECYCLE_ROOM_STATUS.LOCKED)
           }}
         />
@@ -786,7 +835,7 @@ export default function AdminRoomLifecyclePage() {
           icon={Archive}
           toneClass="bg-ulc-danger-bg text-ulc-danger dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger"
           isActive={activeTab === TAB_IDS.ARCHIVED}
-          onClick={() => setActiveTab(TAB_IDS.ARCHIVED)}
+          onClick={() => handleTabChange(TAB_IDS.ARCHIVED)}
         />
       </section>
 
@@ -800,7 +849,7 @@ export default function AdminRoomLifecyclePage() {
           type="button"
           role="tab"
           aria-selected={activeTab === TAB_IDS.ALL}
-          onClick={() => setActiveTab(TAB_IDS.ALL)}
+          onClick={() => handleTabChange(TAB_IDS.ALL)}
           className={[
             '-mb-px inline-flex items-center gap-2 border-b-2 px-3 py-2.5 text-sm font-semibold transition-colors',
             activeTab === TAB_IDS.ALL
@@ -818,7 +867,7 @@ export default function AdminRoomLifecyclePage() {
           type="button"
           role="tab"
           aria-selected={activeTab === TAB_IDS.ARCHIVED}
-          onClick={() => setActiveTab(TAB_IDS.ARCHIVED)}
+          onClick={() => handleTabChange(TAB_IDS.ARCHIVED)}
           className={[
             '-mb-px inline-flex items-center gap-2 border-b-2 px-3 py-2.5 text-sm font-semibold transition-colors',
             activeTab === TAB_IDS.ARCHIVED
@@ -970,8 +1019,8 @@ export default function AdminRoomLifecyclePage() {
             </button>
             {(loadError.status === 401 || loadError.requiresAuth) && (
               <Link
-                to={LOGIN_REDIRECT_URL}
-                state={LOGIN_REDIRECT_STATE}
+                to={loginRedirectUrl}
+                state={loginRedirectState}
                 className="ulc-btn-secondary"
               >
                 Đăng nhập lại
@@ -1012,6 +1061,7 @@ export default function AdminRoomLifecyclePage() {
               room={room}
               isSchoolAdmin={isSchoolAdmin}
               referenceTimeMs={referenceTimeMs}
+              onViewDetail={(target) => setDetailRoomId(target.groupId)}
               onLock={(target) => openActionDialog('lock', target)}
               onUnlock={(target) => openActionDialog('unlock', target)}
               onArchive={(target) => openActionDialog('archive', target)}
@@ -1019,6 +1069,20 @@ export default function AdminRoomLifecyclePage() {
             />
           ))}
         </div>
+      )}
+
+      {/* Modal xem chi tiết / đối chiếu dữ liệu lưu trữ (AC-09) */}
+      {detailRoom && (
+        <RoomArchiveDetailModal
+          room={detailRoom}
+          isSchoolAdmin={isSchoolAdmin}
+          referenceTimeMs={referenceTimeMs}
+          onClose={() => setDetailRoomId(null)}
+          onRestore={(target) => {
+            setDetailRoomId(null)
+            openActionDialog('restore', target)
+          }}
+        />
       )}
 
       {/* Modal thao tác Khóa / Mở khóa / Giải tán / Khôi phục */}

@@ -83,3 +83,11 @@ export function formatDateTime(value) {
     minute: '2-digit',
   })
 }
+
+export function formatMemberCapacity(currentMembers, maxMembers) {
+  const safeMax = Number.isFinite(Number(maxMembers)) ? Number(maxMembers) : 0
+  if (currentMembers === null || currentMembers === undefined) {
+    return `Tối đa ${safeMax} thành viên`
+  }
+  return `${currentMembers}/${safeMax} thành viên`
+}

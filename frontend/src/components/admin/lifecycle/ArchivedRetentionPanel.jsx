@@ -35,64 +35,85 @@ export default function ArchivedRetentionPanel({ room, referenceTimeMs }) {
             {sourceLabel}
           </span>
         </div>
-        <span
-          className={`inline-flex items-center gap-1 text-xs font-medium ${MUTED_TEXT_CLASS}`}
-        >
-          <Calendar className="h-3.5 w-3.5" />
-          Ngày giải tán/lưu trữ:{' '}
-          <strong className={STRONG_TEXT_CLASS}>
-            {formatDateTime(room.archivedAt)}
-          </strong>
-        </span>
+        {retention.hasArchivedAt && (
+          <span
+            className={`inline-flex items-center gap-1 text-xs font-medium ${MUTED_TEXT_CLASS}`}
+          >
+            <Calendar className="h-3.5 w-3.5" />
+            Ngày giải tán/lưu trữ:{' '}
+            <strong className={STRONG_TEXT_CLASS}>
+              {formatDateTime(room.archivedAt)}
+            </strong>
+          </span>
+        )}
       </div>
 
-      <p className={`text-sm ${STRONG_TEXT_CLASS}`}>
+      <p className={`break-words text-sm ${STRONG_TEXT_CLASS}`}>
         <span className="font-semibold">Lý do giải tán / lưu trữ: </span>
         {room.archiveReason || 'Không có ghi chú lý do chi tiết.'}
       </p>
 
-      <div className="flex flex-col gap-1.5">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span
-            className={`inline-flex items-center gap-1 font-semibold ${STRONG_TEXT_CLASS}`}
-          >
-            <Clock className="h-3.5 w-3.5 text-ulc-primary dark:text-ulc-dark-accent" />
-            Chính sách lưu trữ tối thiểu {ARCHIVED_RETENTION_DAYS} ngày (OPEN-12)
-          </span>
-          <span className={`font-semibold ${STRONG_TEXT_CLASS}`}>
-            {retention.hasReachedMinimum
-              ? `Đã lưu ${retention.elapsedDays} ngày · Đã quá thời hạn khôi phục ${ARCHIVED_RETENTION_DAYS} ngày`
-              : `Đã lưu ${retention.elapsedDays}/${ARCHIVED_RETENTION_DAYS} ngày · Còn ${retention.remainingDays} ngày`}
-          </span>
-        </div>
-        <div
-          role="progressbar"
-          aria-valuenow={Math.min(retention.elapsedDays, ARCHIVED_RETENTION_DAYS)}
-          aria-valuemin={0}
-          aria-valuemax={ARCHIVED_RETENTION_DAYS}
-          aria-label="Tiến độ thời gian lưu trữ tối thiểu 90 ngày"
-          className="h-2 w-full overflow-hidden rounded-full bg-ulc-surface dark:bg-ulc-dark-surface"
-        >
+      {retention.hasArchivedAt ? (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span
+              className={`inline-flex items-center gap-1 font-semibold ${STRONG_TEXT_CLASS}`}
+            >
+              <Clock className="h-3.5 w-3.5 text-ulc-primary dark:text-ulc-dark-accent" />
+              Chính sách lưu trữ tối thiểu {ARCHIVED_RETENTION_DAYS} ngày (OPEN-12)
+            </span>
+            <span className={`font-semibold ${STRONG_TEXT_CLASS}`}>
+              {retention.hasReachedMinimum
+                ? `Đã lưu ${retention.elapsedDays} ngày · Đã quá thời hạn khôi phục ${ARCHIVED_RETENTION_DAYS} ngày`
+                : `Đã lưu ${retention.elapsedDays}/${ARCHIVED_RETENTION_DAYS} ngày · Còn ${retention.remainingDays} ngày`}
+            </span>
+          </div>
           <div
-            className={[
-              'h-full rounded-full transition-all',
-              retention.hasReachedMinimum
-                ? 'bg-ulc-success dark:bg-ulc-dark-success'
-                : 'bg-ulc-primary dark:bg-ulc-dark-accent',
-            ].join(' ')}
-            style={{ width: `${retention.progressPercent}%` }}
-          />
+            role="progressbar"
+            aria-valuenow={Math.min(
+              retention.elapsedDays,
+              ARCHIVED_RETENTION_DAYS,
+            )}
+            aria-valuemin={0}
+            aria-valuemax={ARCHIVED_RETENTION_DAYS}
+            aria-label="Tiến độ thời gian lưu trữ tối thiểu 90 ngày"
+            className="h-2 w-full overflow-hidden rounded-full bg-ulc-surface dark:bg-ulc-dark-surface"
+          >
+            <div
+              className={[
+                'h-full rounded-full transition-all',
+                retention.hasReachedMinimum
+                  ? 'bg-ulc-success dark:bg-ulc-dark-success'
+                  : 'bg-ulc-primary dark:bg-ulc-dark-accent',
+              ].join(' ')}
+              style={{ width: `${retention.progressPercent}%` }}
+            />
+          </div>
+          {retention.retentionUntil && (
+            <span className={`text-xs ${MUTED_TEXT_CLASS}`}>
+              Mốc bảo toàn dữ liệu tối thiểu đến hết ngày{' '}
+              <strong className={STRONG_TEXT_CLASS}>
+                {formatDate(retention.retentionUntil.toISOString())}
+              </strong>
+              . Dữ liệu chỉ mở cho quản trị viên tra cứu theo thẩm quyền.
+            </span>
+          )}
         </div>
-        {retention.retentionUntil && (
-          <span className={`text-xs ${MUTED_TEXT_CLASS}`}>
-            Mốc bảo toàn dữ liệu tối thiểu đến hết ngày{' '}
-            <strong className={STRONG_TEXT_CLASS}>
-              {formatDate(retention.retentionUntil.toISOString())}
-            </strong>
-            . Dữ liệu chỉ mở cho quản trị viên tra cứu theo thẩm quyền.
+      ) : (
+        <div className="flex flex-col gap-1 rounded-ulc-sm border border-ulc-border/70 bg-ulc-surface/80 px-3 py-2.5 text-xs dark:border-ulc-dark-border/70 dark:bg-ulc-dark-surface/80">
+          <span
+            className={`inline-flex items-center gap-1.5 font-semibold ${STRONG_TEXT_CLASS}`}
+          >
+            <Clock className="h-3.5 w-3.5 shrink-0 text-ulc-primary dark:text-ulc-dark-accent" />
+            Chưa có mốc ngày lưu trữ từ hệ thống
           </span>
-        )}
-      </div>
+          <span className={MUTED_TEXT_CLASS}>
+            Phòng áp dụng chính sách bảo toàn dữ liệu tối thiểu{' '}
+            {ARCHIVED_RETENTION_DAYS} ngày (OPEN-12). Dữ liệu chỉ mở cho quản
+            trị viên tra cứu theo thẩm quyền.
+          </span>
+        </div>
+      )}
     </div>
   )
 }

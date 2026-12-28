@@ -96,6 +96,9 @@ function createAuthRequiredError(
 }
 
 function resolveReopenedStatus(room) {
+  if (room?.currentMembers === null || room?.currentMembers === undefined) {
+    return LIFECYCLE_ROOM_STATUS.ACTIVE
+  }
   return room.currentMembers >= room.maxMembers
     ? LIFECYCLE_ROOM_STATUS.FULL
     : LIFECYCLE_ROOM_STATUS.ACTIVE
@@ -104,12 +107,14 @@ function resolveReopenedStatus(room) {
 export function normalizeLifecycleRoom(raw = {}) {
   const maxMembers = Number(raw.maxMembers ?? raw.max_members ?? 10)
   const rawCurrent = raw.currentMembers ?? raw.current_members
-  const currentMembers =
-    rawCurrent !== undefined && rawCurrent !== null
+  const parsedCurrent =
+    rawCurrent !== undefined && rawCurrent !== null && rawCurrent !== ''
       ? Number(rawCurrent)
-      : raw.status === LIFECYCLE_ROOM_STATUS.FULL
-        ? maxMembers
-        : 1
+      : null
+  const currentMembers =
+    parsedCurrent !== null && Number.isFinite(parsedCurrent)
+      ? parsedCurrent
+      : null
 
   return {
     groupId: raw.groupId || raw.group_id || raw.id,
@@ -175,11 +180,12 @@ export function normalizeLifecycleRoom(raw = {}) {
 export function getArchiveRetentionInfo(archivedAt, nowMs = Date.now()) {
   if (!archivedAt) {
     return {
+      hasArchivedAt: false,
       archivedDate: null,
       retentionUntil: null,
-      elapsedDays: 0,
-      remainingDays: ARCHIVED_RETENTION_DAYS,
-      progressPercent: 0,
+      elapsedDays: null,
+      remainingDays: null,
+      progressPercent: null,
       hasReachedMinimum: false,
     }
   }
@@ -188,11 +194,12 @@ export function getArchiveRetentionInfo(archivedAt, nowMs = Date.now()) {
   const archivedTime = archivedDate.getTime()
   if (Number.isNaN(archivedTime)) {
     return {
+      hasArchivedAt: false,
       archivedDate: null,
       retentionUntil: null,
-      elapsedDays: 0,
-      remainingDays: ARCHIVED_RETENTION_DAYS,
-      progressPercent: 0,
+      elapsedDays: null,
+      remainingDays: null,
+      progressPercent: null,
       hasReachedMinimum: false,
     }
   }
@@ -211,6 +218,7 @@ export function getArchiveRetentionInfo(archivedAt, nowMs = Date.now()) {
   )
 
   return {
+    hasArchivedAt: true,
     archivedDate,
     retentionUntil,
     elapsedDays,
