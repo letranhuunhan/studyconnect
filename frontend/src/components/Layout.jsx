@@ -1,4 +1,5 @@
 import {
+  Archive,
   BookOpen,
   ClipboardCheck,
   Flag,
@@ -41,6 +42,12 @@ const adminNavItems = [
     roles: ['SchoolAdmin', 'DepartmentAdmin'],
   },
   {
+    to: '/admin/rooms/lifecycle',
+    label: 'Quản lý & Lưu trữ phòng',
+    icon: Archive,
+    roles: ['SchoolAdmin', 'DepartmentAdmin'],
+  },
+  {
     to: '/admin/accounts',
     label: 'Quản lý tài khoản',
     icon: UserCog,
@@ -62,6 +69,7 @@ const ROUTE_BREADCRUMBS = {
   '/register': 'Tài khoản  /  Đăng ký',
   '/verify-otp': 'Tài khoản  /  Xác thực OTP',
   '/admin/rooms/approval': 'Quản trị  /  Duyệt phòng',
+  '/admin/rooms/lifecycle': 'Quản trị  /  Quản lý & Lưu trữ phòng',
   '/admin/accounts': 'Quản trị  /  Tài khoản',
   '/moderation/reports': 'Kiểm duyệt  /  Báo cáo',
   '/reports/me': 'Tài khoản  /  Báo cáo của tôi',
