@@ -1,5 +1,7 @@
 import {
+  ArrowLeft,
   Hand,
+  LogOut,
   Mic,
   MicOff,
   MonitorUp,
@@ -9,7 +11,7 @@ import {
   VideoOff,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useLocation, useParams } from 'react-router-dom'
 import { getAuthSession } from '../services/authApi'
 import {
   applyMeetingScript,
@@ -19,6 +21,7 @@ import {
 } from '../services/meetingApi'
 
 const STAGE = { LOBBY: 'lobby', IN_CALL: 'in-call', LEFT: 'left' }
+const LEFT_REASON = { LEFT: 'left', ENDED: 'ended' }
 const SECONDS_PER_MINUTE = 60
 const SECONDS_PER_HOUR = 3600
 const TIMER_TICK_MS = 1000
@@ -28,11 +31,16 @@ const DEFAULT_MEDIA = {
   isSharingScreen: false,
   isHandRaised: false,
 }
+const RESET_ON_LEAVE = { isSharingScreen: false, isHandRaised: false }
 
 const MUTED_TEXT_CLASS = 'text-ulc-secondary dark:text-ulc-dark-secondary'
 const STRONG_TEXT_CLASS = 'text-ulc-text dark:text-ulc-dark-text'
 const BADGE_CLASS =
   'inline-flex items-center gap-1 rounded-ulc-badge bg-ulc-accent-soft px-2.5 py-1 text-xs font-semibold text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent'
+const DANGER_BUTTON_CLASS =
+  'inline-flex items-center justify-center gap-2 rounded-ulc-control bg-ulc-danger-solid px-[18px] py-3 text-sm font-semibold leading-[19px] text-white transition-colors hover:bg-ulc-danger focus:outline-none focus:ring-2 focus:ring-ulc-danger/35 disabled:cursor-not-allowed disabled:opacity-60'
+const ERROR_BOX_CLASS =
+  'ulc-card flex flex-wrap items-center justify-between gap-3 border-ulc-danger bg-ulc-danger-bg px-4 py-3 text-sm text-ulc-danger dark:border-ulc-dark-danger dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger'
 const CONTROL_TONE_CLASS = {
   neutral:
     'border border-ulc-border bg-ulc-muted text-ulc-text hover:bg-ulc-accent-soft dark:border-ulc-dark-border dark:bg-ulc-dark-muted dark:text-ulc-dark-text dark:hover:bg-ulc-dark-accent-soft',
@@ -47,7 +55,9 @@ function padTime(value) {
 
 function formatElapsed(totalSeconds) {
   const hours = Math.floor(totalSeconds / SECONDS_PER_HOUR)
-  const minutes = Math.floor((totalSeconds % SECONDS_PER_HOUR) / SECONDS_PER_MINUTE)
+  const minutes = Math.floor(
+    (totalSeconds % SECONDS_PER_HOUR) / SECONDS_PER_MINUTE,
+  )
   const seconds = totalSeconds % SECONDS_PER_MINUTE
   const base = `${padTime(minutes)}:${padTime(seconds)}`
   return hours > 0 ? `${hours}:${base}` : base
@@ -67,7 +77,20 @@ function getInitials(fullName) {
   if (parts.length === 1) return parts[0][0].toUpperCase()
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
 }
-function ControlButton({ icon: Icon, label, tone, onClick, pressed, disabled, compact = false }) {
+
+function toActionError(error, fallback) {
+  return { message: error?.message || fallback, status: error?.status ?? 0 }
+}
+
+function ControlButton({
+  icon: Icon,
+  label,
+  tone,
+  onClick,
+  pressed,
+  disabled,
+  compact = false,
+}) {
   return (
     <button
       type="button"
@@ -98,7 +121,9 @@ function ParticipantTile({ participant }) {
       </span>
 
       {!participant.isCameraOn && (
-        <span className={`absolute left-2 top-2 text-[11px] font-medium ${MUTED_TEXT_CLASS}`}>
+        <span
+          className={`absolute left-2 top-2 text-[11px] font-medium ${MUTED_TEXT_CLASS}`}
+        >
           Camera tắt
         </span>
       )}
@@ -126,7 +151,10 @@ function ParticipantTile({ participant }) {
         {participant.isMicOn ? (
           <Mic className="h-3.5 w-3.5 shrink-0" aria-label="Mic bật" />
         ) : (
-          <MicOff className="h-3.5 w-3.5 shrink-0 text-ulc-dark-danger" aria-label="Mic tắt" />
+          <MicOff
+            className="h-3.5 w-3.5 shrink-0 text-ulc-dark-danger"
+            aria-label="Mic tắt"
+          />
         )}
       </div>
     </div>
@@ -135,7 +163,12 @@ function ParticipantTile({ participant }) {
 
 function StatusIcon({ icon: Icon, label, isMuted }) {
   return (
-    <span title={label} className={isMuted ? 'text-ulc-danger dark:text-ulc-dark-danger' : MUTED_TEXT_CLASS}>
+    <span
+      title={label}
+      className={
+        isMuted ? 'text-ulc-danger dark:text-ulc-dark-danger' : MUTED_TEXT_CLASS
+      }
+    >
       <Icon className="h-4 w-4" aria-hidden="true" />
       <span className="sr-only">{label}</span>
     </span>
@@ -145,26 +178,34 @@ function StatusIcon({ icon: Icon, label, isMuted }) {
 // [FR-CALL-03] Danh sách người tham gia và trạng thái
 function ParticipantPanel({ participants }) {
   return (
-    <aside className="ulc-card flex flex-col gap-3 p-4" aria-label="Danh sách người tham gia">
+    <aside
+      className="ulc-card flex flex-col gap-3 p-4"
+      aria-label="Danh sách người tham gia"
+    >
       <h2 className={`text-base font-semibold ${STRONG_TEXT_CLASS}`}>
         Người tham gia ({participants.length})
       </h2>
       <ul className="flex flex-col gap-2.5">
         {participants.map((participant) => (
-          <li key={participant.userId} className="flex items-center justify-between gap-2 text-sm">
+          <li
+            key={participant.userId}
+            className="flex items-center justify-between gap-2 text-sm"
+          >
             <span className="flex min-w-0 items-center gap-1.5">
-            <span className={`truncate ${STRONG_TEXT_CLASS}`}>
-            {participant.fullName}
-            {participant.isSelf ? ' (Bạn)' : ''}
-            </span>
-            {participant.isHost && (
-            <span className="shrink-0 text-xs font-semibold text-ulc-primary dark:text-ulc-dark-accent">
-             Chủ phòng
-            </span>
-            )}
+              <span className={`truncate ${STRONG_TEXT_CLASS}`}>
+                {participant.fullName}
+                {participant.isSelf ? ' (Bạn)' : ''}
+              </span>
+              {participant.isHost && (
+                <span className="shrink-0 text-xs font-semibold text-ulc-primary dark:text-ulc-dark-accent">
+                  Chủ phòng
+                </span>
+              )}
             </span>
             <span className="flex shrink-0 items-center gap-1.5">
-              {participant.isHandRaised && <StatusIcon icon={Hand} label="Đang giơ tay" />}
+              {participant.isHandRaised && (
+                <StatusIcon icon={Hand} label="Đang giơ tay" />
+              )}
               {participant.isSharingScreen && (
                 <StatusIcon icon={MonitorUp} label="Đang chia sẻ màn hình" />
               )}
@@ -190,7 +231,10 @@ function ScreenShareStage({ presenter }) {
   const presenterName = presenter.isSelf ? 'Bạn' : presenter.fullName
   return (
     <div className="ulc-card flex aspect-video flex-col items-center justify-center gap-3 p-6 text-center">
-      <MonitorUp className="h-10 w-10 text-ulc-primary dark:text-ulc-dark-accent" aria-hidden="true" />
+      <MonitorUp
+        className="h-10 w-10 text-ulc-primary dark:text-ulc-dark-accent"
+        aria-hidden="true"
+      />
       <p className={`text-base font-semibold ${STRONG_TEXT_CLASS}`}>
         {presenterName} đang chia sẻ màn hình
       </p>
@@ -199,7 +243,9 @@ function ScreenShareStage({ presenter }) {
         <div className="h-2 w-full rounded bg-ulc-border dark:bg-ulc-dark-border" />
         <div className="h-2 w-2/3 rounded bg-ulc-border dark:bg-ulc-dark-border" />
       </div>
-      <p className={`text-xs ${MUTED_TEXT_CLASS}`}>Nội dung chia sẻ chỉ là mô phỏng.</p>
+      <p className={`text-xs ${MUTED_TEXT_CLASS}`}>
+        Nội dung chia sẻ chỉ là mô phỏng.
+      </p>
     </div>
   )
 }
@@ -208,33 +254,88 @@ function SimulatedNotice() {
   return (
     <p className={`ulc-card px-4 py-3 text-xs ${MUTED_TEXT_CLASS}`}>
       {/* [BR-16] [FR-CALL-04] Chỉ mô phỏng giao diện, không truyền âm thanh/hình ảnh hay ghi hình thật */}
-      Đây là cuộc họp mô phỏng: không dùng camera, micro thật và không ghi hình.
+      Đây là cuộc họp mô phỏng: không dùng camera, micro thật và không ghi
+      hình.
     </p>
   )
 }
 
 function MeetingSkeleton() {
   return (
-    <div className="flex flex-col gap-4" aria-busy="true" aria-label="Đang tải phòng họp">
+    <div
+      className="flex flex-col gap-4"
+      aria-busy="true"
+      aria-label="Đang tải phòng họp"
+    >
       <div className="ulc-card h-64 animate-pulse bg-ulc-muted dark:bg-ulc-dark-muted" />
+    </div>
+  )
+}
+
+function EndMeetingDialog({ isBusy, onConfirm, onCancel }) {
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="end-meeting-title"
+    >
+      <div
+        className="absolute inset-0 bg-[rgba(5,9,18,0.48)] dark:bg-[rgba(5,9,18,0.72)]"
+        onClick={isBusy ? undefined : onCancel}
+      />
+      <div className="ulc-card relative z-10 flex w-full max-w-md flex-col gap-4 p-6">
+        <h2
+          id="end-meeting-title"
+          className={`text-lg font-semibold ${STRONG_TEXT_CLASS}`}
+        >
+          Kết thúc cuộc họp cho cả nhóm?
+        </h2>
+        <p className={`text-sm ${MUTED_TEXT_CLASS}`}>
+          Cuộc họp sẽ kết thúc với tất cả thành viên. Nếu bạn chỉ muốn thoát,
+          hãy chọn &quot;Rời cuộc họp&quot; để cuộc họp vẫn tiếp tục.
+        </p>
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            className="ulc-btn-secondary"
+            onClick={onCancel}
+            disabled={isBusy}
+          >
+            Hủy
+          </button>
+          <button
+            type="button"
+            className={DANGER_BUTTON_CLASS}
+            onClick={onConfirm}
+            disabled={isBusy}
+          >
+            {isBusy ? 'Đang kết thúc...' : 'Kết thúc cho cả nhóm'}
+          </button>
+        </div>
+      </div>
     </div>
   )
 }
 
 export default function VideoCallPage() {
   const { roomId } = useParams()
+  const location = useLocation()
+  const loginPath = `/login?redirect=${encodeURIComponent(location.pathname)}`
   const [authSession] = useState(getAuthSession)
   const [loadState, setLoadState] = useState('loading')
   const [loadError, setLoadError] = useState(null)
   const [reloadKey, setReloadKey] = useState(0)
   const [meeting, setMeeting] = useState(null)
   const [stage, setStage] = useState(STAGE.LOBBY)
+  const [leftReason, setLeftReason] = useState(LEFT_REASON.LEFT)
   const [media, setMedia] = useState(DEFAULT_MEDIA)
   const [activeMeeting, setActiveMeeting] = useState(null)
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const [isPanelOpen, setIsPanelOpen] = useState(true)
   const [isBusy, setIsBusy] = useState(false)
-  const [actionError, setActionError] = useState('')
+  const [showEndDialog, setShowEndDialog] = useState(false)
+  const [actionError, setActionError] = useState(null)
 
   useEffect(() => {
     if (!authSession) return undefined
@@ -260,7 +361,10 @@ export default function VideoCallPage() {
   // Đồng hồ cuộc họp [FR-CALL-03]
   useEffect(() => {
     if (stage !== STAGE.IN_CALL) return undefined
-    const timerId = setInterval(() => setElapsedSeconds((seconds) => seconds + 1), TIMER_TICK_MS)
+    const timerId = setInterval(
+      () => setElapsedSeconds((seconds) => seconds + 1),
+      TIMER_TICK_MS,
+    )
     return () => clearInterval(timerId)
   }, [stage])
 
@@ -268,23 +372,34 @@ export default function VideoCallPage() {
     const self = {
       userId: 'self',
       fullName: authSession?.user?.fullName || 'Bạn',
-      isHost: false,
+      isHost: Boolean(activeMeeting?.isOwner),
       isSelf: true,
       ...media,
     }
-    const scripted = meeting ? applyMeetingScript(meeting.participants, elapsedSeconds) : []
+    const scripted = meeting
+      ? applyMeetingScript(meeting.participants, elapsedSeconds)
+      : []
     // Chỉ 1 người trình chiếu: khi bạn đang chia sẻ thì bỏ trạng thái chia sẻ theo kịch bản của người khác
     const others = media.isSharingScreen
-      ? scripted.map((participant) => ({ ...participant, isSharingScreen: false }))
+      ? scripted.map((participant) => ({
+          ...participant,
+          isSharingScreen: false,
+        }))
       : scripted
     return [self, ...others]
-  }, [authSession, media, meeting, elapsedSeconds])
+  }, [authSession, activeMeeting, media, meeting, elapsedSeconds])
 
   // Người đang chia sẻ màn hình (ưu tiên bản thân vì nằm đầu danh sách)
-  const presenter = allParticipants.find((participant) => participant.isSharingScreen)
+  const presenter = allParticipants.find(
+    (participant) => participant.isSharingScreen,
+  )
+  // Người khác đang chia sẻ thì khóa nút chia sẻ của bạn
   const isOtherSharing = allParticipants.some(
     (participant) => !participant.isSelf && participant.isSharingScreen,
   )
+  // Backend cho phép người tạo phiên hoặc Trưởng nhóm kết thúc phiên họp
+  const canEndMeeting =
+    Boolean(activeMeeting?.isOwner) || Boolean(meeting?.isLeader)
 
   function reload() {
     setLoadState('loading')
@@ -294,56 +409,80 @@ export default function VideoCallPage() {
   function toggleMedia(key) {
     setMedia((current) => ({ ...current, [key]: !current[key] }))
   }
-   function handleToggleShare() {
+
+  function handleToggleShare() {
     if (isOtherSharing && !media.isSharingScreen) return
     toggleMedia('isSharingScreen')
   }
 
   async function handleJoin() {
     setIsBusy(true)
-    setActionError('')
+    setActionError(null)
     try {
       const started = await startSimulatedMeeting({ meeting })
-      setActiveMeeting(started)
-      // Vào phiên họp đang diễn ra thì đồng hồ tính từ lúc phiên bắt đầu
       const startedMs = new Date(started.startedAt).getTime()
+      setActiveMeeting(started)
+      // Vào phiên đang diễn ra thì đồng hồ tính từ lúc phiên bắt đầu
       setElapsedSeconds(
-        Number.isNaN(startedMs) ? 0 : Math.max(0, Math.floor((Date.now() - startedMs) / 1000)),
+        Number.isNaN(startedMs)
+          ? 0
+          : Math.max(0, Math.floor((Date.now() - startedMs) / 1000)),
       )
       setStage(STAGE.IN_CALL)
     } catch (error) {
-      setActionError(error?.message || 'Không thể vào cuộc họp.')
+      setActionError(toActionError(error, 'Không thể vào cuộc họp.'))
     } finally {
       setIsBusy(false)
     }
   }
 
-  async function handleLeave() {
+  // Chỉ rời giao diện: cuộc họp vẫn tiếp tục với các thành viên khác
+  function handleLeave() {
+    setActionError(null)
+    setMedia((current) => ({ ...current, ...RESET_ON_LEAVE }))
+    setLeftReason(LEFT_REASON.LEFT)
+    setStage(STAGE.LEFT)
+  }
+
+  // Kết thúc phiên họp cho cả nhóm (người tạo phiên hoặc Trưởng nhóm)
+  async function handleEndMeeting() {
     setIsBusy(true)
-    setActionError('')
+    setActionError(null)
     try {
-       await endSimulatedMeeting({ meeting: activeMeeting })
-    } catch (error) {
-      setActionError(error?.message || 'Không thể ghi nhận kết thúc cuộc họp.')
-    } finally {
-      setMedia((current) => ({ ...current, isSharingScreen: false, isHandRaised: false }))
+      await endSimulatedMeeting({ meeting: activeMeeting })
+      setMedia((current) => ({ ...current, ...RESET_ON_LEAVE }))
+      setLeftReason(LEFT_REASON.ENDED)
       setStage(STAGE.LEFT)
+    } catch (error) {
+      setActionError(toActionError(error, 'Không thể kết thúc cuộc họp.'))
+    } finally {
+      setShowEndDialog(false)
       setIsBusy(false)
     }
   }
 
+  // Tải lại phiên họp từ server để tránh dùng phiên cũ đã kết thúc (lỗi 409)
   function handleRejoin() {
-    setActionError('')
+    setActionError(null)
+    setActiveMeeting(null)
+    setElapsedSeconds(0)
     setStage(STAGE.LOBBY)
+    reload()
   }
 
   // Chưa đăng nhập thì không vào được phòng họp [AC-02]
   if (!authSession) {
     return (
       <div className="ulc-card mx-auto flex w-full max-w-xl flex-col items-start gap-3 p-6">
-        <h1 className={`text-xl font-bold ${STRONG_TEXT_CLASS}`}>Video call nhóm</h1>
-        <p className={`text-sm ${MUTED_TEXT_CLASS}`}>Bạn cần đăng nhập để vào phòng họp.</p>
-        <Link to="/login" className="ulc-btn-primary">Đăng nhập</Link>
+        <h1 className={`text-xl font-bold ${STRONG_TEXT_CLASS}`}>
+          Video call nhóm
+        </h1>
+        <p className={`text-sm ${MUTED_TEXT_CLASS}`}>
+          Bạn cần đăng nhập để vào phòng họp.
+        </p>
+        <Link to={loginPath} className="ulc-btn-primary">
+          Đăng nhập
+        </Link>
       </div>
     )
   }
@@ -352,15 +491,18 @@ export default function VideoCallPage() {
     const self = allParticipants[0]
     return (
       <div className="ulc-card mx-auto flex w-full max-w-2xl flex-col gap-4 p-6">
-        <h2 className={`text-xl font-semibold ${STRONG_TEXT_CLASS}`}>{meeting.title}</h2>
+        <h2 className={`text-xl font-semibold ${STRONG_TEXT_CLASS}`}>
+          {meeting.title}
+        </h2>
         <p className={`text-sm ${MUTED_TEXT_CLASS}`}>
-          Hiện có {meeting.participants.length} thành viên trong phòng họp.
+          Nhóm có {meeting.memberCount} thành viên.
         </p>
-         {meeting.activeMeeting && (
+        {meeting.activeMeeting && (
           <p className={`text-sm font-medium ${STRONG_TEXT_CLASS}`}>
-            Phòng đang có cuộc họp do {meeting.activeMeeting.createdByName} tạo. Bạn sẽ tham gia cuộc họp này.
+            Phòng đang có cuộc họp do {meeting.activeMeeting.createdByName} tạo.
+            Bạn sẽ tham gia cuộc họp này.
           </p>
-        )}  
+        )}
         <div className="mx-auto w-full max-w-sm">
           <ParticipantTile participant={self} />
         </div>
@@ -380,7 +522,12 @@ export default function VideoCallPage() {
             onClick={() => toggleMedia('isCameraOn')}
           />
         </div>
-        <button type="button" className="ulc-btn-primary" onClick={handleJoin} disabled={isBusy}>
+        <button
+          type="button"
+          className="ulc-btn-primary"
+          onClick={handleJoin}
+          disabled={isBusy}
+        >
           {isBusy ? 'Đang vào phòng họp...' : 'Tham gia cuộc họp'}
         </button>
         <SimulatedNotice />
@@ -388,7 +535,7 @@ export default function VideoCallPage() {
     )
   }
 
-function renderInCall() {
+  function renderInCall() {
     const tileGridClass = presenter
       ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'
       : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
@@ -400,19 +547,28 @@ function renderInCall() {
     return (
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-2">
-          <span className={BADGE_CLASS}>Bắt đầu lúc {formatClock(activeMeeting?.startedAt)}</span>
+          <span className={BADGE_CLASS}>
+            Bắt đầu lúc {formatClock(activeMeeting?.startedAt)}
+          </span>
           <span className={BADGE_CLASS} aria-label="Thời lượng cuộc họp">
             {formatElapsed(elapsedSeconds)}
           </span>
-          <span className={BADGE_CLASS}>{allParticipants.length} người tham gia</span>
+          <span className={BADGE_CLASS}>
+            {allParticipants.length} người tham gia
+          </span>
         </div>
 
-        <div className={`grid gap-4 ${isPanelOpen ? 'lg:grid-cols-[minmax(0,1fr)_280px]' : ''}`}>
+        <div
+          className={`grid gap-4 ${isPanelOpen ? 'lg:grid-cols-[minmax(0,1fr)_280px]' : ''}`}
+        >
           <div className="flex flex-col gap-3">
             {presenter && <ScreenShareStage presenter={presenter} />}
             <div className={`grid gap-3 ${tileGridClass}`}>
               {allParticipants.map((participant) => (
-                <ParticipantTile key={participant.userId} participant={participant} />
+                <ParticipantTile
+                  key={participant.userId}
+                  participant={participant}
+                />
               ))}
             </div>
           </div>
@@ -466,29 +622,53 @@ function renderInCall() {
           />
           <ControlButton
             compact
-            icon={PhoneOff}
-            label={isBusy ? 'Đang rời...' : 'Rời cuộc họp'}
-            tone="danger"
+            icon={LogOut}
+            label="Rời cuộc họp"
+            tone={canEndMeeting ? 'neutral' : 'danger'}
             onClick={handleLeave}
             disabled={isBusy}
           />
+          {canEndMeeting && (
+            <ControlButton
+              compact
+              icon={PhoneOff}
+              label="Kết thúc cuộc họp"
+              tone="danger"
+              onClick={() => setShowEndDialog(true)}
+              disabled={isBusy}
+            />
+          )}
         </div>
       </div>
     )
   }
 
   function renderLeft() {
+    const isEnded = leftReason === LEFT_REASON.ENDED
     return (
       <div className="ulc-card mx-auto flex w-full max-w-xl flex-col items-start gap-3 p-6">
-        <h2 className={`text-xl font-semibold ${STRONG_TEXT_CLASS}`}>Bạn đã rời cuộc họp</h2>
+        <h2 className={`text-xl font-semibold ${STRONG_TEXT_CLASS}`}>
+          {isEnded ? 'Cuộc họp đã kết thúc' : 'Bạn đã rời cuộc họp'}
+        </h2>
         <p className={`text-sm ${MUTED_TEXT_CLASS}`}>
           Thời lượng cuộc họp: {formatElapsed(elapsedSeconds)}
         </p>
+        {!isEnded && (
+          <p className={`text-xs ${MUTED_TEXT_CLASS}`}>
+            Cuộc họp vẫn tiếp tục với các thành viên còn lại.
+          </p>
+        )}
         <div className="flex flex-wrap gap-2">
-          <button type="button" className="ulc-btn-primary" onClick={handleRejoin}>
-            Vào lại cuộc họp
+          <button
+            type="button"
+            className="ulc-btn-primary"
+            onClick={handleRejoin}
+          >
+            {isEnded ? 'Mở cuộc họp mới' : 'Vào lại cuộc họp'}
           </button>
-          <Link to="/rooms" className="ulc-btn-secondary">Về danh sách phòng</Link>
+          <Link to={`/rooms/${roomId}`} className="ulc-btn-secondary">
+            Quay lại phòng học
+          </Link>
         </div>
       </div>
     )
@@ -498,16 +678,30 @@ function renderInCall() {
     if (loadState === 'loading') return <MeetingSkeleton />
 
     if (loadState === 'error') {
+      const isUnauthorized = loadError?.status === 401
       return (
         <div role="alert" className="ulc-card flex flex-col items-start gap-3 p-6">
           <p className="text-sm text-ulc-danger dark:text-ulc-dark-danger">
             {loadError?.message || 'Không thể tải phòng họp.'}
           </p>
           <div className="flex flex-wrap gap-2">
-            {loadError?.status !== 404 && (
-              <button type="button" className="ulc-btn-primary" onClick={reload}>Thử lại</button>
+            {isUnauthorized && (
+              <Link to={loginPath} className="ulc-btn-primary">
+                Đăng nhập lại
+              </Link>
             )}
-            <Link to="/rooms" className="ulc-btn-secondary">Về danh sách phòng</Link>
+            {!isUnauthorized && loadError?.status !== 404 && (
+              <button
+                type="button"
+                className="ulc-btn-primary"
+                onClick={reload}
+              >
+                Thử lại
+              </button>
+            )}
+            <Link to="/rooms" className="ulc-btn-secondary">
+              Về danh sách phòng
+            </Link>
           </div>
         </div>
       )
@@ -520,23 +714,49 @@ function renderInCall() {
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      <header className="flex flex-col gap-1">
-        <p className="text-xs font-bold uppercase tracking-wider text-ulc-primary dark:text-ulc-dark-accent">
-          Phòng học / Video call
-        </p>
-        <h1 className={`text-3xl font-bold leading-tight ${STRONG_TEXT_CLASS}`}>Video call nhóm</h1>
-        <p className={`text-sm ${MUTED_TEXT_CLASS}`}>
-          {meeting ? meeting.roomName : 'Phòng họp mô phỏng của nhóm.'}
-        </p>
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <p className="text-xs font-bold uppercase tracking-wider text-ulc-primary dark:text-ulc-dark-accent">
+            Phòng học / Video call
+          </p>
+          <h1
+            className={`text-3xl font-bold leading-tight ${STRONG_TEXT_CLASS}`}
+          >
+            Video call nhóm
+          </h1>
+          <p className={`text-sm ${MUTED_TEXT_CLASS}`}>
+            {meeting ? meeting.roomName : 'Phòng họp mô phỏng của nhóm.'}
+          </p>
+        </div>
+        <Link
+          to={`/rooms/${roomId}`}
+          className="ulc-btn-secondary px-3 py-2 text-xs"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Quay lại phòng học</span>
+        </Link>
       </header>
 
       {actionError && (
-        <div role="alert" className="ulc-card border-ulc-danger bg-ulc-danger-bg px-4 py-3 text-sm text-ulc-danger dark:border-ulc-dark-danger dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger">
-          {actionError}
+        <div role="alert" className={ERROR_BOX_CLASS}>
+          <span>{actionError.message}</span>
+          {actionError.status === 401 && (
+            <Link to={loginPath} className="ulc-btn-secondary px-3 py-2 text-xs">
+              Đăng nhập lại
+            </Link>
+          )}
         </div>
       )}
 
       {renderContent()}
+
+      {showEndDialog && (
+        <EndMeetingDialog
+          isBusy={isBusy}
+          onConfirm={handleEndMeeting}
+          onCancel={() => setShowEndDialog(false)}
+        />
+      )}
     </div>
   )
 }

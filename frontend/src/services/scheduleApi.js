@@ -270,14 +270,28 @@ async function fetchRealAvailability(roomId) {
 }
 
 async function saveRealAvailability({ roomId, slotKeys }) {
-  requireSession()
+  const session = requireSession()
   const payload = await requestStudyGroupApi(
     `/api/study-groups/${encodePathId(roomId)}/availability/me`,
     { method: 'PUT', body: { slots: mergeSlotKeysToRanges(slotKeys) } },
   )
-  return { hasChanged: Boolean(payload?.data?.hasChanged) }
-}
+  // Phản hồi PUT chứa snapshot mới nhất của cả nhóm: dùng để đồng bộ lại giao diện
+  const snapshot = payload?.data ?? {}
+  const currentUser = {
+    userId: getCurrentUserId(session),
+    fullName: session.user?.fullName || 'Bạn',
+  }
+  const members = buildMembersFromSnapshot(snapshot, currentUser)
 
+  return {
+    hasChanged: Boolean(snapshot.hasChanged),
+    members,
+    totalMembers: Math.max(
+      Number(snapshot.totalActiveMembers) || 0,
+      members.length,
+    ),
+  }
+}
 export function fetchGroupAvailability(roomId) {
   return USE_MOCK_API ? fetchMockAvailability(roomId) : fetchRealAvailability(roomId)
 }

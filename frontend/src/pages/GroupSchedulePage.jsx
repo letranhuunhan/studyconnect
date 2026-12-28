@@ -1,3 +1,4 @@
+import { ArrowLeft, Star } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { getAuthSession } from '../services/authApi'
@@ -15,17 +16,39 @@ import {
 
 const MUTED_TEXT_CLASS = 'text-ulc-secondary dark:text-ulc-dark-secondary'
 const STRONG_TEXT_CLASS = 'text-ulc-text dark:text-ulc-dark-text'
+const EMPTY_MESSAGE = { type: '', text: '', status: 0 }
 const SLOT_BASE_CLASS =
   'flex h-9 w-full items-center justify-center rounded-ulc-sm text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-ulc-primary/40 dark:focus:ring-ulc-dark-accent/40'
-const SLOT_SELECTED_CLASS = 'ring-2 ring-inset ring-ulc-warning dark:ring-ulc-dark-warning'
+const SLOT_SELECTED_CLASS =
+  'ring-2 ring-inset ring-ulc-warning dark:ring-ulc-dark-warning'
 
 // Càng nhiều thành viên rảnh thì ô càng đậm
 const HEAT_TIERS = [
-  { maxRatio: 0, className: 'bg-ulc-muted text-ulc-secondary hover:bg-ulc-accent-soft dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary dark:hover:bg-ulc-dark-accent-soft' },
-  { maxRatio: 0.25, className: 'bg-ulc-primary/15 text-ulc-text dark:bg-ulc-dark-accent/20 dark:text-ulc-dark-text' },
-  { maxRatio: 0.5, className: 'bg-ulc-primary/30 text-ulc-text dark:bg-ulc-dark-accent/35 dark:text-ulc-dark-text' },
-  { maxRatio: 0.75, className: 'bg-ulc-primary/60 text-white dark:bg-ulc-dark-accent/55 dark:text-ulc-dark-text' },
-  { maxRatio: 1, className: 'bg-ulc-primary text-white dark:bg-ulc-dark-accent dark:text-ulc-dark-bg' },
+  {
+    maxRatio: 0,
+    className:
+      'bg-ulc-muted text-ulc-secondary hover:bg-ulc-accent-soft dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary dark:hover:bg-ulc-dark-accent-soft',
+  },
+  {
+    maxRatio: 0.25,
+    className:
+      'bg-ulc-primary/15 text-ulc-text dark:bg-ulc-dark-accent/20 dark:text-ulc-dark-text',
+  },
+  {
+    maxRatio: 0.5,
+    className:
+      'bg-ulc-primary/30 text-ulc-text dark:bg-ulc-dark-accent/35 dark:text-ulc-dark-text',
+  },
+  {
+    maxRatio: 0.75,
+    className:
+      'bg-ulc-primary/60 text-white dark:bg-ulc-dark-accent/55 dark:text-ulc-dark-text',
+  },
+  {
+    maxRatio: 1,
+    className:
+      'bg-ulc-primary text-white dark:bg-ulc-dark-accent dark:text-ulc-dark-bg',
+  },
 ]
 
 function getHeatClass(count, memberCount) {
@@ -34,10 +57,35 @@ function getHeatClass(count, memberCount) {
   return (tier ?? HEAT_TIERS[HEAT_TIERS.length - 1]).className
 }
 
-function SlotButton({ slotKey, dayLabel, hour, entry, memberCount, isSelected, onToggle }) {
+// [FR-TIME-03] Các ô đạt mốc đông thành viên rảnh nhất (cần tối thiểu 2 người khi nhóm có từ 2 người, khớp backend)
+function getBestSlotKeys(summary, memberCount) {
+  const threshold = memberCount >= 2 ? 2 : 1
+  let maxCount = 0
+  summary.forEach((entry) => {
+    if (entry.count > maxCount) maxCount = entry.count
+  })
+  if (maxCount < threshold) return new Set()
+
+  const keys = []
+  summary.forEach((entry, slotKey) => {
+    if (entry.count === maxCount) keys.push(slotKey)
+  })
+  return new Set(keys)
+}
+
+function SlotButton({
+  slotKey,
+  dayLabel,
+  hour,
+  entry,
+  memberCount,
+  isSelected,
+  isBest,
+  onToggle,
+}) {
   const count = entry?.count ?? 0
   const names = entry?.names ?? []
-  const label = `${dayLabel}, ${formatHourRange(hour)}: ${count} thành viên rảnh${isSelected ? ', bạn đã chọn' : ''}`
+  const label = `${dayLabel}, ${formatHourRange(hour)}: ${count} thành viên rảnh${isSelected ? ', bạn đã chọn' : ''}${isBest ? ', khung giờ đông người rảnh nhất' : ''}`
   const title = names.length > 0 ? `${label} (${names.join(', ')})` : label
 
   return (
@@ -47,25 +95,44 @@ function SlotButton({ slotKey, dayLabel, hour, entry, memberCount, isSelected, o
       aria-label={label}
       title={title}
       onClick={() => onToggle(slotKey)}
-      className={`${SLOT_BASE_CLASS} ${getHeatClass(count, memberCount)} ${isSelected ? SLOT_SELECTED_CLASS : ''}`}
+      className={`relative ${SLOT_BASE_CLASS} ${getHeatClass(count, memberCount)} ${isSelected ? SLOT_SELECTED_CLASS : ''}`}
     >
       {count > 0 ? count : ''}
+      {isBest && (
+        <Star
+          className="absolute right-0.5 top-0.5 h-2.5 w-2.5"
+          fill="currentColor"
+          aria-hidden="true"
+        />
+      )}
     </button>
   )
 }
 
-function AvailabilityGrid({ summary, selectedSet, memberCount, onToggle }) {
+function AvailabilityGrid({
+  summary,
+  selectedSet,
+  bestKeys,
+  memberCount,
+  onToggle,
+}) {
   return (
     <div className="ulc-card overflow-x-auto p-4">
       <table className="w-full min-w-[640px] border-separate border-spacing-1 text-center">
-        <caption className="sr-only">Bảng chọn khung giờ rảnh theo ngày trong tuần</caption>
+        <caption className="sr-only">
+          Bảng chọn khung giờ rảnh theo ngày trong tuần
+        </caption>
         <thead>
           <tr>
             <th scope="col" className="w-28">
               <span className="sr-only">Khung giờ</span>
             </th>
             {SCHEDULE_DAYS.map((day) => (
-              <th key={day.dayOfWeek} scope="col" className={`pb-1 text-xs font-semibold ${MUTED_TEXT_CLASS}`}>
+              <th
+                key={day.dayOfWeek}
+                scope="col"
+                className={`pb-1 text-xs font-semibold ${MUTED_TEXT_CLASS}`}
+              >
                 {day.label}
               </th>
             ))}
@@ -74,7 +141,10 @@ function AvailabilityGrid({ summary, selectedSet, memberCount, onToggle }) {
         <tbody>
           {SCHEDULE_HOURS.map((hour) => (
             <tr key={hour}>
-              <th scope="row" className={`pr-2 text-right text-xs font-medium ${MUTED_TEXT_CLASS}`}>
+              <th
+                scope="row"
+                className={`pr-2 text-right text-xs font-medium ${MUTED_TEXT_CLASS}`}
+              >
                 {formatHourRange(hour)}
               </th>
               {SCHEDULE_DAYS.map((day) => {
@@ -88,6 +158,7 @@ function AvailabilityGrid({ summary, selectedSet, memberCount, onToggle }) {
                       entry={summary.get(slotKey)}
                       memberCount={memberCount}
                       isSelected={selectedSet.has(slotKey)}
+                      isBest={bestKeys.has(slotKey)}
                       onToggle={onToggle}
                     />
                   </td>
@@ -103,11 +174,17 @@ function AvailabilityGrid({ summary, selectedSet, memberCount, onToggle }) {
 
 function BestSlotsCard({ bestSlots, memberCount }) {
   return (
-    <section className="ulc-card flex flex-col gap-3 p-5" aria-label="Khung giờ nhiều thành viên rảnh nhất">
-      <h2 className={`text-base font-semibold ${STRONG_TEXT_CLASS}`}>Khung giờ nhiều người rảnh nhất</h2>
+    <section
+      className="ulc-card flex flex-col gap-3 p-5"
+      aria-label="Khung giờ nhiều thành viên rảnh nhất"
+    >
+      <h2 className={`text-base font-semibold ${STRONG_TEXT_CLASS}`}>
+        Khung giờ nhiều người rảnh nhất
+      </h2>
       {bestSlots.length === 0 ? (
         <p className={`text-sm ${MUTED_TEXT_CLASS}`}>
-          Chưa có thành viên nào chọn giờ rảnh. Hãy chọn các ô trong bảng để bắt đầu.
+          Chưa có thành viên nào chọn giờ rảnh. Hãy chọn các ô trong bảng để bắt
+          đầu.
         </p>
       ) : (
         <ol className="flex flex-col gap-3">
@@ -119,7 +196,9 @@ function BestSlotsCard({ bestSlots, memberCount }) {
               <span className="font-medium text-ulc-primary dark:text-ulc-dark-accent">
                 {slot.count}/{memberCount} thành viên rảnh
               </span>
-              <span className={`break-words text-xs ${MUTED_TEXT_CLASS}`}>{slot.names.join(', ')}</span>
+              <span className={`break-words text-xs ${MUTED_TEXT_CLASS}`}>
+                {slot.names.join(', ')}
+              </span>
             </li>
           ))}
         </ol>
@@ -130,7 +209,11 @@ function BestSlotsCard({ bestSlots, memberCount }) {
 
 function ScheduleSkeleton() {
   return (
-    <div className="flex flex-col gap-4" aria-busy="true" aria-label="Đang tải lịch rảnh">
+    <div
+      className="flex flex-col gap-4"
+      aria-busy="true"
+      aria-label="Đang tải lịch rảnh"
+    >
       <div className="ulc-card h-96 animate-pulse bg-ulc-muted dark:bg-ulc-dark-muted" />
     </div>
   )
@@ -148,7 +231,7 @@ export default function GroupSchedulePage() {
   const [savedKeys, setSavedKeys] = useState([])
   const [selectedKeys, setSelectedKeys] = useState([])
   const [isSaving, setIsSaving] = useState(false)
-  const [message, setMessage] = useState({ type: '', text: '' })
+  const [message, setMessage] = useState(EMPTY_MESSAGE)
 
   useEffect(() => {
     if (!authSession) return undefined
@@ -158,7 +241,8 @@ export default function GroupSchedulePage() {
       .then((result) => {
         if (isCancelled) return
         const mine =
-          result.members.find((member) => member.userId === result.currentUserId)?.slots ?? []
+          result.members.find((member) => member.userId === result.currentUserId)
+            ?.slots ?? []
         setData(result)
         setSavedKeys(mine)
         setSelectedKeys(mine)
@@ -175,6 +259,7 @@ export default function GroupSchedulePage() {
     }
   }, [authSession, roomId, reloadKey])
 
+  const memberCount = data?.totalMembers ?? data?.members.length ?? 0
   const selectedSet = useMemo(() => new Set(selectedKeys), [selectedKeys])
   const summary = useMemo(
     () =>
@@ -188,7 +273,10 @@ export default function GroupSchedulePage() {
     [data, selectedKeys],
   )
   const bestSlots = useMemo(() => findBestSlots(summary), [summary])
-  const memberCount = data?.totalMembers ?? data?.members.length ?? 0
+  const bestKeys = useMemo(
+    () => getBestSlotKeys(summary, memberCount),
+    [summary, memberCount],
+  )
   const isDirty =
     selectedKeys.length !== savedKeys.length ||
     selectedKeys.some((key) => !savedKeys.includes(key))
@@ -199,7 +287,7 @@ export default function GroupSchedulePage() {
   }
 
   function handleToggle(slotKey) {
-    setMessage({ type: '', text: '' })
+    setMessage(EMPTY_MESSAGE)
     setSelectedKeys((current) =>
       current.includes(slotKey)
         ? current.filter((key) => key !== slotKey)
@@ -208,19 +296,48 @@ export default function GroupSchedulePage() {
   }
 
   function handleReset() {
-    setMessage({ type: '', text: '' })
+    setMessage(EMPTY_MESSAGE)
     setSelectedKeys(savedKeys)
   }
 
   async function handleSave() {
     setIsSaving(true)
-    setMessage({ type: '', text: '' })
+    setMessage(EMPTY_MESSAGE)
     try {
-      await saveMyAvailability({ roomId, slotKeys: selectedKeys })
-      setSavedKeys(selectedKeys)
-      setMessage({ type: 'success', text: 'Đã lưu lịch rảnh của bạn.' })
+      const result = await saveMyAvailability({ roomId, slotKeys: selectedKeys })
+      if (result?.members) {
+        // Đồng bộ lại snapshot cả nhóm từ phản hồi của server
+        const mine =
+          result.members.find((member) => member.userId === data.currentUserId)
+            ?.slots ?? selectedKeys
+        setData((current) =>
+          current
+            ? {
+                ...current,
+                members: result.members,
+                totalMembers: result.totalMembers,
+              }
+            : current,
+        )
+        setSavedKeys(mine)
+        setSelectedKeys(mine)
+      } else {
+        setSavedKeys(selectedKeys)
+      }
+      setMessage({
+        type: 'success',
+        text:
+          result?.hasChanged === false
+            ? 'Lịch rảnh không có thay đổi so với trước đó.'
+            : 'Đã lưu lịch rảnh của bạn.',
+        status: 0,
+      })
     } catch (error) {
-      setMessage({ type: 'error', text: error?.message || 'Không thể lưu lịch rảnh.' })
+      setMessage({
+        type: 'error',
+        text: error?.message || 'Không thể lưu lịch rảnh.',
+        status: error?.status ?? 0,
+      })
     } finally {
       setIsSaving(false)
     }
@@ -230,9 +347,15 @@ export default function GroupSchedulePage() {
   if (!authSession) {
     return (
       <div className="ulc-card mx-auto flex w-full max-w-xl flex-col items-start gap-3 p-6">
-        <h1 className={`text-xl font-bold ${STRONG_TEXT_CLASS}`}>Lịch rảnh nhóm</h1>
-        <p className={`text-sm ${MUTED_TEXT_CLASS}`}>Bạn cần đăng nhập để xem và chọn lịch rảnh.</p>
-        <Link to={loginPath} className="ulc-btn-primary">Đăng nhập</Link>
+        <h1 className={`text-xl font-bold ${STRONG_TEXT_CLASS}`}>
+          Lịch rảnh nhóm
+        </h1>
+        <p className={`text-sm ${MUTED_TEXT_CLASS}`}>
+          Bạn cần đăng nhập để xem và chọn lịch rảnh.
+        </p>
+        <Link to={loginPath} className="ulc-btn-primary">
+          Đăng nhập
+        </Link>
       </div>
     )
   }
@@ -241,16 +364,30 @@ export default function GroupSchedulePage() {
     if (loadState === 'loading') return <ScheduleSkeleton />
 
     if (loadState === 'error') {
+      const isUnauthorized = loadError?.status === 401
       return (
         <div role="alert" className="ulc-card flex flex-col items-start gap-3 p-6">
           <p className="text-sm text-ulc-danger dark:text-ulc-dark-danger">
             {loadError?.message || 'Không thể tải lịch rảnh.'}
           </p>
           <div className="flex flex-wrap gap-2">
-            {loadError?.status !== 404 && (
-              <button type="button" className="ulc-btn-primary" onClick={reload}>Thử lại</button>
+            {isUnauthorized && (
+              <Link to={loginPath} className="ulc-btn-primary">
+                Đăng nhập lại
+              </Link>
             )}
-            <Link to="/rooms" className="ulc-btn-secondary">Về danh sách phòng</Link>
+            {!isUnauthorized && loadError?.status !== 404 && (
+              <button
+                type="button"
+                className="ulc-btn-primary"
+                onClick={reload}
+              >
+                Thử lại
+              </button>
+            )}
+            <Link to="/rooms" className="ulc-btn-secondary">
+              Về danh sách phòng
+            </Link>
           </div>
         </div>
       )
@@ -262,6 +399,7 @@ export default function GroupSchedulePage() {
           <AvailabilityGrid
             summary={summary}
             selectedSet={selectedSet}
+            bestKeys={bestKeys}
             memberCount={memberCount}
             onToggle={handleToggle}
           />
@@ -269,13 +407,25 @@ export default function GroupSchedulePage() {
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className={`text-xs ${MUTED_TEXT_CLASS}`}>
-            Ô viền vàng là giờ bạn rảnh. Màu càng đậm càng nhiều thành viên rảnh; số trong ô là số người rảnh.
+            Ô viền vàng là giờ bạn rảnh. Màu càng đậm càng nhiều thành viên rảnh,
+            số trong ô là số người rảnh. Ô có dấu sao là khung giờ đông người
+            rảnh nhất.
           </p>
           <div className="flex gap-2">
-            <button type="button" className="ulc-btn-secondary" onClick={handleReset} disabled={!isDirty || isSaving}>
+            <button
+              type="button"
+              className="ulc-btn-secondary"
+              onClick={handleReset}
+              disabled={!isDirty || isSaving}
+            >
               Hoàn tác
             </button>
-            <button type="button" className="ulc-btn-primary" onClick={handleSave} disabled={!isDirty || isSaving}>
+            <button
+              type="button"
+              className="ulc-btn-primary"
+              onClick={handleSave}
+              disabled={!isDirty || isSaving}
+            >
               {isSaving ? 'Đang lưu...' : 'Lưu lịch rảnh'}
             </button>
           </div>
@@ -286,26 +436,46 @@ export default function GroupSchedulePage() {
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-      <header className="flex flex-col gap-1">
-        <p className="text-xs font-bold uppercase tracking-wider text-ulc-primary dark:text-ulc-dark-accent">
-          Phòng học / Lịch rảnh nhóm
-        </p>
-        <h1 className={`text-3xl font-bold leading-tight ${STRONG_TEXT_CLASS}`}>Lịch rảnh nhóm</h1>
-        <p className={`text-sm ${MUTED_TEXT_CLASS}`}>
-          {data ? `${data.roomName} · ${memberCount} thành viên` : 'Chọn khung giờ bạn rảnh để cả nhóm tìm giờ học chung.'}
-        </p>
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <p className="text-xs font-bold uppercase tracking-wider text-ulc-primary dark:text-ulc-dark-accent">
+            Phòng học / Lịch rảnh nhóm
+          </p>
+          <h1
+            className={`text-3xl font-bold leading-tight ${STRONG_TEXT_CLASS}`}
+          >
+            Lịch rảnh nhóm
+          </h1>
+          <p className={`text-sm ${MUTED_TEXT_CLASS}`}>
+            {data
+              ? `${data.roomName} · ${memberCount} thành viên`
+              : 'Chọn khung giờ bạn rảnh để cả nhóm tìm giờ học chung.'}
+          </p>
+        </div>
+        <Link
+          to={`/rooms/${roomId}`}
+          className="ulc-btn-secondary px-3 py-2 text-xs"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Quay lại phòng học</span>
+        </Link>
       </header>
 
       {message.text && (
         <div
           role={message.type === 'error' ? 'alert' : 'status'}
-          className={`ulc-card px-4 py-3 text-sm ${
+          className={`ulc-card flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm ${
             message.type === 'error'
               ? 'border-ulc-danger bg-ulc-danger-bg text-ulc-danger dark:border-ulc-dark-danger dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger'
-              : `border-ulc-success bg-ulc-success-bg text-ulc-success dark:border-ulc-dark-success dark:bg-ulc-dark-success-bg dark:text-ulc-dark-success`
+              : 'border-ulc-success bg-ulc-success-bg text-ulc-success dark:border-ulc-dark-success dark:bg-ulc-dark-success-bg dark:text-ulc-dark-success'
           }`}
         >
-          {message.text}
+          <span>{message.text}</span>
+          {message.status === 401 && (
+            <Link to={loginPath} className="ulc-btn-secondary px-3 py-2 text-xs">
+              Đăng nhập lại
+            </Link>
+          )}
         </div>
       )}
 

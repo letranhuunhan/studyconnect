@@ -70,8 +70,11 @@ const ROUTE_BREADCRUMBS = {
 const DYNAMIC_BREADCRUMBS = [
   { pattern: /^\/rooms\/[^/]+\/schedule$/, label: 'Cộng đồng  /  Lịch rảnh nhóm' },
   { pattern: /^\/rooms\/[^/]+\/call$/, label: 'Cộng đồng  /  Video call' },
+  {
+    pattern: /^\/rooms\/[^/]+\/contributions$/,
+    label: ROUTE_BREADCRUMBS['/contributions'],
+  },
 ]
-
 function getBreadcrumb(pathname) {
   if (ROUTE_BREADCRUMBS[pathname]) return ROUTE_BREADCRUMBS[pathname]
   const matched = DYNAMIC_BREADCRUMBS.find((item) => item.pattern.test(pathname))
