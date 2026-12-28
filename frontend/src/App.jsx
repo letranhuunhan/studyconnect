@@ -14,6 +14,8 @@ import AdminRoomLifecyclePage from './pages/admin/AdminRoomLifecyclePage'
 import AccountManagementPage from './pages/admin/AccountManagementPage'
 import ModerationQueuePage from './pages/moderation/ModerationQueuePage'
 import MyReportsPage from './pages/reports/MyReportsPage'
+import GroupSchedulePage from './pages/GroupSchedulePage'
+import VideoCallPage from './pages/VideoCallPage'
 
 export default function App() {
   return (
@@ -37,6 +39,8 @@ export default function App() {
             <Route path="/admin/accounts" element={<AccountManagementPage />} />
             <Route path="/moderation/reports" element={<ModerationQueuePage />} />
             <Route path="/reports/me" element={<MyReportsPage />} />
+            <Route path="/rooms/:roomId/schedule" element={<GroupSchedulePage />} />
+            <Route path="/rooms/:roomId/call" element={<VideoCallPage />} />
             <Route path="*" element={<Navigate to="/rooms" replace />} />
           </Route>
         </Routes>
