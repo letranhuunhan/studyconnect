@@ -735,7 +735,9 @@ export default function RoomDetailPage() {
   const isPendingApproval = room.status === ROOM_STATUS.PENDING_APPROVAL
   // [OPEN-05] Chỉ thành viên đang hoạt động mới mở được tab chat, kể cả khi gõ ?tab=chat
   const activeTab =
-    requestedTab === 'chat' && !membership.isMember ? 'overview' : requestedTab
+    requestedTab === 'chat' && (isPendingApproval || !membership.isMember)
+      ? 'overview'
+      : requestedTab
   const isFullState =
     !isPendingApproval && (room.isEffectivelyFull || forceWaitlistMode)
   const isAtGroupLimit = Boolean(isAuthenticated && groupLimit?.isAtLimit)
@@ -926,7 +928,7 @@ export default function RoomDetailPage() {
             </span>
           )}
         </button>
-        {membership.isMember && (
+        {!isPendingApproval && membership.isMember && (
           <button
             type="button"
             role="tab"
