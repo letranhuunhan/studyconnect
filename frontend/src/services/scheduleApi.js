@@ -62,6 +62,14 @@ export function formatHourRange(hour) {
   return `${pad(hour)}:00–${pad(hour + 1)}:00`
 }
 
+export function buildRangeKey({ dayOfWeek, startTime, endTime }) {
+  return `${dayOfWeek}-${startTime}-${endTime}`
+}
+
+export function formatTimeRange({ startTime, endTime }) {
+  return `${startTime}–${endTime}`
+}
+
 // Thứ tự trong tuần để sắp xếp: Thứ 2 = 0 ... Chủ nhật = 6
 function getDayOrder(dayOfWeek) {
   return (dayOfWeek + 6) % 7
@@ -154,6 +162,7 @@ export async function fetchMockAvailability(roomId) {
         slots: mySlots,
       },
     ],
+    preservedSlots: [],
   }
 }
 
@@ -184,13 +193,115 @@ function toMinutes(time) {
   return hours * 60 + (minutes || 0)
 }
 
-// Backend lưu khoảng giờ liên tục; giao diện chia thành các ô 1 tiếng
+function formatMinutes(totalMinutes) {
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`
+}
+
+// Chuẩn hóa, sắp xếp theo T2..CN và gộp các khoảng giờ chồng lấn hoặc liền kề trong cùng ngày
+export function mergeRanges(ranges = []) {
+  const rangesByDay = new Map()
+  ranges.forEach((range) => {
+    if (!range) return
+    const dayOfWeek = Number(range.dayOfWeek)
+    const startMinutes = toMinutes(range.startTime)
+    const endMinutes = toMinutes(range.endTime)
+    if (
+      !Number.isInteger(dayOfWeek) ||
+      dayOfWeek < 0 ||
+      dayOfWeek > 6 ||
+      !Number.isFinite(startMinutes) ||
+      !Number.isFinite(endMinutes) ||
+      startMinutes < 0 ||
+      endMinutes > 23 * 60 + 59 ||
+      startMinutes >= endMinutes
+    ) {
+      return
+    }
+    const existing = rangesByDay.get(dayOfWeek) ?? []
+    existing.push({ startMinutes, endMinutes })
+    rangesByDay.set(dayOfWeek, existing)
+  })
+
+  const merged = []
+  Array.from(rangesByDay.keys())
+    .sort((a, b) => getDayOrder(a) - getDayOrder(b))
+    .forEach((dayOfWeek) => {
+      const sorted = rangesByDay
+        .get(dayOfWeek)
+        .sort(
+          (a, b) =>
+            a.startMinutes - b.startMinutes || a.endMinutes - b.endMinutes,
+        )
+      let current = { ...sorted[0] }
+      sorted.slice(1).forEach((next) => {
+        if (next.startMinutes <= current.endMinutes) {
+          current.endMinutes = Math.max(current.endMinutes, next.endMinutes)
+        } else {
+          merged.push({
+            dayOfWeek,
+            startTime: formatMinutes(current.startMinutes),
+            endTime: formatMinutes(current.endMinutes),
+          })
+          current = { ...next }
+        }
+      })
+      merged.push({
+        dayOfWeek,
+        startTime: formatMinutes(current.startMinutes),
+        endTime: formatMinutes(current.endMinutes),
+      })
+    })
+  return merged
+}
+
+// Backend lưu khoảng giờ liên tục; giao diện chia thành các ô 1 tiếng (07:00–22:00)
 function expandRangeToSlotKeys({ dayOfWeek, startTime, endTime }) {
   const startMinutes = toMinutes(startTime)
   const endMinutes = toMinutes(endTime)
   return SCHEDULE_HOURS.filter(
     (hour) => hour * 60 >= startMinutes && (hour + 1) * 60 <= endMinutes,
   ).map((hour) => buildSlotKey(dayOfWeek, hour))
+}
+
+// Tách các phần khung giờ lẻ phút hoặc ngoài 07:00–22:00 mà lưới 1 giờ không biểu diễn được
+export function extractUnrepresentedRanges(rawSlots = []) {
+  const merged = mergeRanges(rawSlots)
+  const unrepresented = []
+
+  merged.forEach(({ dayOfWeek, startTime, endTime }) => {
+    const startMinutes = toMinutes(startTime)
+    const endMinutes = toMinutes(endTime)
+    const coveredHours = SCHEDULE_HOURS.filter(
+      (hour) => hour * 60 >= startMinutes && (hour + 1) * 60 <= endMinutes,
+    )
+
+    if (coveredHours.length === 0) {
+      unrepresented.push({ dayOfWeek, startTime, endTime })
+      return
+    }
+
+    const coveredStart = coveredHours[0] * 60
+    const coveredEnd = (coveredHours[coveredHours.length - 1] + 1) * 60
+
+    if (startMinutes < coveredStart) {
+      unrepresented.push({
+        dayOfWeek,
+        startTime: formatMinutes(startMinutes),
+        endTime: formatMinutes(coveredStart),
+      })
+    }
+    if (coveredEnd < endMinutes) {
+      unrepresented.push({
+        dayOfWeek,
+        startTime: formatMinutes(coveredEnd),
+        endTime: formatMinutes(endMinutes),
+      })
+    }
+  })
+
+  return unrepresented
 }
 
 function buildRange(dayOfWeek, startHour, endHour) {
@@ -207,12 +318,15 @@ function mergeSlotKeysToRanges(slotKeys) {
   const hoursByDay = new Map()
   slotKeys.forEach((slotKey) => {
     const { dayOfWeek, hour } = parseSlotKey(slotKey)
-    hoursByDay.set(dayOfWeek, [...(hoursByDay.get(dayOfWeek) ?? []), hour])
+    const existing = hoursByDay.get(dayOfWeek) ?? new Set()
+    existing.add(hour)
+    hoursByDay.set(dayOfWeek, existing)
   })
 
   const ranges = []
   hoursByDay.forEach((hours, dayOfWeek) => {
-    const sorted = [...hours].sort((a, b) => a - b)
+    const sorted = Array.from(hours).sort((a, b) => a - b)
+    if (sorted.length === 0) return
     let startHour = sorted[0]
     let previousHour = sorted[0]
     sorted.slice(1).forEach((hour) => {
@@ -227,24 +341,44 @@ function mergeSlotKeysToRanges(slotKeys) {
   return ranges
 }
 
+// Gộp các ô đã chọn trên lưới với các khung giờ lẻ/ngoài lưới được bảo toàn trước khi PUT
+export function buildAvailabilityPayloadRanges(slotKeys, preservedSlots = []) {
+  return mergeRanges([...mergeSlotKeysToRanges(slotKeys), ...preservedSlots])
+}
+
+function extractUserPreservedSlots({ memberSlots = [] }, currentUserId) {
+  const myRawSlots = memberSlots.filter(
+    (item) => String(item.userId) === currentUserId,
+  )
+  return extractUnrepresentedRanges(myRawSlots)
+}
+
 function buildMembersFromSnapshot({ memberSlots = [] }, currentUser) {
-  const membersById = new Map()
+  const rawById = new Map()
   memberSlots.forEach((item) => {
     const userId = String(item.userId)
-    const member = membersById.get(userId) ?? {
+    const entry = rawById.get(userId) ?? {
       userId,
       fullName: item.fullName,
-      slots: [],
+      rawSlots: [],
     }
-    membersById.set(userId, {
-      ...member,
-      slots: [...member.slots, ...expandRangeToSlotKeys(item)],
-    })
+    entry.rawSlots.push(item)
+    rawById.set(userId, entry)
   })
-  if (!membersById.has(currentUser.userId)) {
-    membersById.set(currentUser.userId, { ...currentUser, slots: [] })
+  if (!rawById.has(currentUser.userId)) {
+    rawById.set(currentUser.userId, { ...currentUser, rawSlots: [] })
   }
-  return Array.from(membersById.values())
+  return Array.from(rawById.values(), ({ userId, fullName, rawSlots }) => {
+    const slotKeySet = new Set()
+    mergeRanges(rawSlots).forEach((range) => {
+      expandRangeToSlotKeys(range).forEach((key) => slotKeySet.add(key))
+    })
+    return {
+      userId,
+      fullName,
+      slots: Array.from(slotKeySet),
+    }
+  })
 }
 
 async function fetchRealAvailability(roomId) {
@@ -260,20 +394,25 @@ async function fetchRealAvailability(roomId) {
     fullName: session.user?.fullName || 'Bạn',
   }
   const members = buildMembersFromSnapshot(snapshot, currentUser)
+  const preservedSlots = extractUserPreservedSlots(snapshot, currentUser.userId)
 
   return {
     roomName: detail?.data?.name || 'Phòng học',
     currentUserId: currentUser.userId,
     totalMembers: Math.max(Number(snapshot.totalActiveMembers) || 0, members.length),
     members,
+    preservedSlots,
   }
 }
 
-async function saveRealAvailability({ roomId, slotKeys }) {
+async function saveRealAvailability({ roomId, slotKeys, preservedSlots = [] }) {
   const session = requireSession()
   const payload = await requestStudyGroupApi(
     `/api/study-groups/${encodePathId(roomId)}/availability/me`,
-    { method: 'PUT', body: { slots: mergeSlotKeysToRanges(slotKeys) } },
+    {
+      method: 'PUT',
+      body: { slots: buildAvailabilityPayloadRanges(slotKeys, preservedSlots) },
+    },
   )
   // Phản hồi PUT chứa snapshot mới nhất của cả nhóm: dùng để đồng bộ lại giao diện
   const snapshot = payload?.data ?? {}
@@ -282,10 +421,15 @@ async function saveRealAvailability({ roomId, slotKeys }) {
     fullName: session.user?.fullName || 'Bạn',
   }
   const members = buildMembersFromSnapshot(snapshot, currentUser)
+  const nextPreservedSlots = extractUserPreservedSlots(
+    snapshot,
+    currentUser.userId,
+  )
 
   return {
     hasChanged: Boolean(snapshot.hasChanged),
     members,
+    preservedSlots: nextPreservedSlots,
     totalMembers: Math.max(
       Number(snapshot.totalActiveMembers) || 0,
       members.length,

@@ -1,14 +1,16 @@
-import { ArrowLeft, Star } from 'lucide-react'
+import { ArrowLeft, Clock, Star, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { getAuthSession } from '../services/authApi'
 import {
   SCHEDULE_DAYS,
   SCHEDULE_HOURS,
+  buildRangeKey,
   buildSlotKey,
   fetchGroupAvailability,
   findBestSlots,
   formatHourRange,
+  formatTimeRange,
   getDayLabel,
   saveMyAvailability,
   summarizeAvailability,
@@ -207,6 +209,59 @@ function BestSlotsCard({ bestSlots, memberCount }) {
   )
 }
 
+function PreservedSlotsCard({ preservedSlots, savedCount, onRemove }) {
+  if (preservedSlots.length === 0 && savedCount === 0) return null
+
+  return (
+    <section
+      className="ulc-card flex flex-col gap-3 border-ulc-warning/40 bg-ulc-warning-bg/60 p-4 dark:border-ulc-dark-warning/40 dark:bg-ulc-dark-warning-bg/60"
+      aria-label="Khung giờ lẻ hoặc ngoài bảng được giữ lại"
+    >
+      <div className="flex items-start gap-2">
+        <Clock
+          className="mt-0.5 h-4 w-4 shrink-0 text-ulc-warning dark:text-ulc-dark-warning"
+          aria-hidden="true"
+        />
+        <div className="flex flex-col gap-1">
+          <h2 className={`text-sm font-semibold ${STRONG_TEXT_CLASS}`}>
+            Khung giờ ngoài bảng 1 giờ
+          </h2>
+          <p className={`text-xs leading-relaxed ${MUTED_TEXT_CLASS}`}>
+            {preservedSlots.length > 0
+              ? 'Các phần giờ lẻ phút hoặc ngoài 07:00–22:00 không hiện hết trên bảng sẽ tự động được giữ lại khi bạn lưu.'
+              : 'Bạn đã bỏ các khung giờ ngoài bảng. Bấm "Lưu lịch rảnh" để áp dụng hoặc "Hoàn tác" để giữ lại.'}
+          </p>
+        </div>
+      </div>
+      {preservedSlots.length > 0 && (
+        <ul className="flex flex-wrap gap-2">
+          {preservedSlots.map((slot) => {
+            const rangeKey = buildRangeKey(slot)
+            const label = `${getDayLabel(slot.dayOfWeek)} · ${formatTimeRange(slot)}`
+            return (
+              <li
+                key={rangeKey}
+                className="inline-flex items-center gap-1.5 rounded-ulc-sm border border-ulc-border bg-ulc-surface px-2.5 py-1 text-xs font-medium text-ulc-text dark:border-ulc-dark-border dark:bg-ulc-dark-surface dark:text-ulc-dark-text"
+              >
+                <span>{label}</span>
+                <button
+                  type="button"
+                  aria-label={`Bỏ khung giờ ${label}`}
+                  title={`Bỏ khung giờ ${label}`}
+                  onClick={() => onRemove(rangeKey)}
+                  className="rounded p-0.5 text-ulc-secondary transition-colors hover:bg-ulc-muted hover:text-ulc-danger focus:outline-none focus:ring-2 focus:ring-ulc-primary/40 dark:text-ulc-dark-secondary dark:hover:bg-ulc-dark-muted dark:hover:text-ulc-dark-danger"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
+  )
+}
+
 function ScheduleSkeleton() {
   return (
     <div
@@ -230,6 +285,8 @@ export default function GroupSchedulePage() {
   const [data, setData] = useState(null)
   const [savedKeys, setSavedKeys] = useState([])
   const [selectedKeys, setSelectedKeys] = useState([])
+  const [savedPreservedSlots, setSavedPreservedSlots] = useState([])
+  const [preservedSlots, setPreservedSlots] = useState([])
   const [isSaving, setIsSaving] = useState(false)
   const [message, setMessage] = useState(EMPTY_MESSAGE)
 
@@ -243,9 +300,12 @@ export default function GroupSchedulePage() {
         const mine =
           result.members.find((member) => member.userId === result.currentUserId)
             ?.slots ?? []
+        const preserved = result.preservedSlots ?? []
         setData(result)
         setSavedKeys(mine)
         setSelectedKeys(mine)
+        setSavedPreservedSlots(preserved)
+        setPreservedSlots(preserved)
         setLoadState('ready')
       })
       .catch((error) => {
@@ -277,9 +337,15 @@ export default function GroupSchedulePage() {
     () => getBestSlotKeys(summary, memberCount),
     [summary, memberCount],
   )
+  const savedPreservedKeySet = useMemo(
+    () => new Set(savedPreservedSlots.map(buildRangeKey)),
+    [savedPreservedSlots],
+  )
   const isDirty =
     selectedKeys.length !== savedKeys.length ||
-    selectedKeys.some((key) => !savedKeys.includes(key))
+    selectedKeys.some((key) => !savedKeys.includes(key)) ||
+    preservedSlots.length !== savedPreservedSlots.length ||
+    preservedSlots.some((slot) => !savedPreservedKeySet.has(buildRangeKey(slot)))
 
   function reload() {
     setLoadState('loading')
@@ -295,34 +361,51 @@ export default function GroupSchedulePage() {
     )
   }
 
+  function handleRemovePreservedSlot(rangeKey) {
+    setMessage(EMPTY_MESSAGE)
+    setPreservedSlots((current) =>
+      current.filter((slot) => buildRangeKey(slot) !== rangeKey),
+    )
+  }
+
   function handleReset() {
     setMessage(EMPTY_MESSAGE)
     setSelectedKeys(savedKeys)
+    setPreservedSlots(savedPreservedSlots)
   }
 
   async function handleSave() {
     setIsSaving(true)
     setMessage(EMPTY_MESSAGE)
     try {
-      const result = await saveMyAvailability({ roomId, slotKeys: selectedKeys })
+      const result = await saveMyAvailability({
+        roomId,
+        slotKeys: selectedKeys,
+        preservedSlots,
+      })
       if (result?.members) {
         // Đồng bộ lại snapshot cả nhóm từ phản hồi của server
         const mine =
           result.members.find((member) => member.userId === data.currentUserId)
             ?.slots ?? selectedKeys
+        const nextPreserved = result.preservedSlots ?? []
         setData((current) =>
           current
             ? {
                 ...current,
                 members: result.members,
                 totalMembers: result.totalMembers,
+                preservedSlots: nextPreserved,
               }
             : current,
         )
         setSavedKeys(mine)
         setSelectedKeys(mine)
+        setSavedPreservedSlots(nextPreserved)
+        setPreservedSlots(nextPreserved)
       } else {
         setSavedKeys(selectedKeys)
+        setSavedPreservedSlots(preservedSlots)
       }
       setMessage({
         type: 'success',
@@ -403,7 +486,14 @@ export default function GroupSchedulePage() {
             memberCount={memberCount}
             onToggle={handleToggle}
           />
-          <BestSlotsCard bestSlots={bestSlots} memberCount={memberCount} />
+          <div className="flex flex-col gap-4">
+            <BestSlotsCard bestSlots={bestSlots} memberCount={memberCount} />
+            <PreservedSlotsCard
+              preservedSlots={preservedSlots}
+              savedCount={savedPreservedSlots.length}
+              onRemove={handleRemovePreservedSlot}
+            />
+          </div>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className={`text-xs ${MUTED_TEXT_CLASS}`}>
