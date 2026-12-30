@@ -33,6 +33,8 @@ export interface MyProfileData {
   major: string | null;
   cohort_year: number | null;
   bio: string | null;
+  contribution_label?: string | null;
+  average_contribution_score?: number | null;
   privacy_settings: PrivacySettings;
   departments?: DepartmentOption[];
 }
@@ -43,6 +45,8 @@ export interface MemberProfileData {
   department_name?: string | null;
   major?: string | null;
   cohort_year?: number | null;
+  contribution_label?: string | null;
+  average_contribution_score?: number | null;
   // FR-PROFILE-03: Server không trả key khi bị ẩn; trả null khi chưa cập nhật.
   student_code?: string | null;
   bio?: string | null;
@@ -230,6 +234,13 @@ function mapMyProfile(raw: RawProfile, departments: DepartmentOption[] = []): My
           ? Number(raw.cohort_year)
           : null,
     bio: (raw.bio ?? null) as string | null,
+    contribution_label: (raw.contributionLabel ?? raw.contribution_label ?? null) as string | null,
+    average_contribution_score:
+      raw.averageContributionScore !== undefined && raw.averageContributionScore !== null
+        ? Number(raw.averageContributionScore)
+        : raw.average_contribution_score !== undefined && raw.average_contribution_score !== null
+          ? Number(raw.average_contribution_score)
+          : null,
     privacy_settings: mapPrivacy(raw.privacySettings ?? raw.privacy_settings),
     departments,
   };
@@ -246,6 +257,13 @@ function mapMemberProfile(raw: RawProfile): MemberProfileData {
         ? Number(raw.cohortYear)
         : raw.cohort_year !== undefined && raw.cohort_year !== null
           ? Number(raw.cohort_year)
+          : null,
+    contribution_label: (raw.contributionLabel ?? raw.contribution_label ?? null) as string | null,
+    average_contribution_score:
+      raw.averageContributionScore !== undefined && raw.averageContributionScore !== null
+        ? Number(raw.averageContributionScore)
+        : raw.average_contribution_score !== undefined && raw.average_contribution_score !== null
+          ? Number(raw.average_contribution_score)
           : null,
   };
   // FR-PROFILE-03: Giữ đúng quy ước ẩn key khi server lược bỏ trường riêng tư
