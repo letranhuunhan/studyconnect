@@ -797,24 +797,27 @@ function GroupStatusDonutChart({ groupsByStatus, totalGroups, isDark }) {
   const [hoveredStatus, setHoveredStatus] = useState(null)
 
   const segments = useMemo(() => {
-    let cumulativeFraction = 0
-    return GROUP_STATUS_ORDER.map((statusKey) => {
-      const count = Number(groupsByStatus?.[statusKey]) || 0
-      const fraction = totalGroups > 0 ? count / totalGroups : 0
-      const startFraction = cumulativeFraction
-      cumulativeFraction += fraction
-      const meta = GROUP_STATUS_META[statusKey]
-      return {
-        statusKey,
-        label: meta.label,
-        count,
-        percent: totalGroups > 0 ? Math.round(fraction * 1000) / 10 : 0,
-        fraction,
-        startFraction,
-        color: isDark ? meta.darkColor : meta.lightColor,
-        badgeClass: meta.badgeClass,
-      }
-    })
+    return GROUP_STATUS_ORDER.reduce(
+      (acc, statusKey) => {
+        const count = Number(groupsByStatus?.[statusKey]) || 0
+        const fraction = totalGroups > 0 ? count / totalGroups : 0
+        const startFraction = acc.totalFraction
+        const meta = GROUP_STATUS_META[statusKey]
+        acc.items.push({
+          statusKey,
+          label: meta.label,
+          count,
+          percent: totalGroups > 0 ? Math.round(fraction * 1000) / 10 : 0,
+          fraction,
+          startFraction,
+          color: isDark ? meta.darkColor : meta.lightColor,
+          badgeClass: meta.badgeClass,
+        })
+        acc.totalFraction = startFraction + fraction
+        return acc
+      },
+      { totalFraction: 0, items: [] },
+    ).items
   }, [groupsByStatus, totalGroups, isDark])
 
   const activeSegment = hoveredStatus
@@ -1267,24 +1270,24 @@ export default function AdminDashboardPage() {
 
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6">
-      {/* Header trang Dashboard */}
+      {/* Header trang Dashboard (theo Figma Page 6 · Dashboard thống kê) */}
       <header className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
         <div className="flex flex-col gap-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-ulc-primary dark:text-ulc-dark-accent">
               <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Quản trị / Dashboard thống kê</span>
+              <span>Tổng quan hệ thống</span>
             </span>
             <span className="rounded-ulc-badge bg-ulc-accent-soft px-2.5 py-0.5 text-xs font-semibold text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent">
               {scopeBadgeText}
             </span>
           </div>
           <h1
-            className={`text-2xl font-bold tracking-tight sm:text-3xl ${STRONG_TEXT}`}
+            className={`text-3xl font-bold tracking-tight sm:text-[38px] sm:leading-[52px] ${STRONG_TEXT}`}
           >
-            Bảng điều khiển thống kê hệ thống
+            Dashboard thống kê
           </h1>
-          <p className={`text-sm ${MUTED_TEXT}`}>
+          <p className={`text-[15px] leading-[21px] ${MUTED_TEXT}`}>
             Tổng hợp trực quan quy mô người dùng, trạng thái phòng học, báo cáo
             kiểm duyệt và xu hướng tương tác học tập theo thời gian thực.
           </p>

@@ -1,3 +1,4 @@
+import { CheckCircle2, Eye, EyeOff, Lock, Pencil, ShieldCheck } from "lucide-react";
 import {
   ChangeEvent,
   FormEvent,
@@ -82,6 +83,13 @@ function getSafeErrorMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
+function formatMaskedStudentCode(code: string): string {
+  const clean = code.trim();
+  if (!clean) return "Chưa cập nhật";
+  if (clean.length <= 4) return "•".repeat(clean.length);
+  return `${"•".repeat(clean.length - 4)}${clean.slice(-4)}`;
+}
+
 export default function MyProfilePage() {
   // FR-PROFILE-01: Quản lý đủ 4 trạng thái hiển thị: loading | ready | empty | error.
   const [status, setStatus] = useState<ProfileViewStatus>("loading");
@@ -96,6 +104,8 @@ export default function MyProfilePage() {
 
   const [departments, setDepartments] = useState<DepartmentOption[]>([]);
   const [departmentName, setDepartmentName] = useState<string>("");
+  const [contributionLabel, setContributionLabel] = useState<string | null>(null);
+  const [averageScore, setAverageScore] = useState<number | null>(null);
 
   const [form, setForm] = useState<ProfileFormState>(EMPTY_FORM);
   const [savedForm, setSavedForm] = useState<ProfileFormState>(EMPTY_FORM);
@@ -132,6 +142,8 @@ export default function MyProfilePage() {
         show_bio: Boolean(data.privacy_settings?.show_bio),
       });
       setDepartmentName(data.department_name ?? "");
+      setContributionLabel(data.contribution_label ?? null);
+      setAverageScore(data.average_contribution_score ?? null);
       if (Array.isArray(data.departments)) {
         setDepartments(data.departments);
       }
@@ -219,9 +231,20 @@ export default function MyProfilePage() {
         email: updated.email || savedForm.email,
       });
 
+      const resolvedDeptName =
+        updated.department_name ||
+        departments.find((d) => d.department_id === nextForm.department_id)?.name ||
+        "";
+
       setForm(nextForm);
       setSavedForm(nextForm);
-      setDepartmentName(updated.department_name ?? "");
+      setDepartmentName(resolvedDeptName);
+      if (updated.contribution_label !== undefined) {
+        setContributionLabel(updated.contribution_label ?? null);
+      }
+      if (updated.average_contribution_score !== undefined) {
+        setAverageScore(updated.average_contribution_score ?? null);
+      }
       if (updated.privacy_settings) {
         setPrivacy({
           show_student_code: Boolean(updated.privacy_settings.show_student_code),
@@ -294,57 +317,96 @@ export default function MyProfilePage() {
 
   if (status === "loading") {
     return (
-      <div className="max-w-3xl mx-auto p-6 bg-[var(--bg-surface)] dark:bg-[var(--bg-surface-dark)] text-[var(--text-primary)] dark:text-[var(--text-primary-dark)]">
-        <p className="text-sm text-[var(--text-muted)] dark:text-[var(--text-muted-dark)]">
-          Đang tải thông tin hồ sơ...
-        </p>
+      <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-6">
+        <div className="space-y-2">
+          <div className="h-3.5 w-36 animate-pulse rounded bg-ulc-muted dark:bg-ulc-dark-muted" />
+          <div className="h-10 w-64 animate-pulse rounded-ulc-sm bg-ulc-muted dark:bg-ulc-dark-muted" />
+          <div className="h-4 w-80 animate-pulse rounded bg-ulc-muted dark:bg-ulc-dark-muted" />
+        </div>
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="ulc-card space-y-4 p-6">
+            <div className="h-28 animate-pulse rounded-ulc-card bg-ulc-accent-soft/70 dark:bg-ulc-dark-accent-soft/50" />
+            <div className="h-4 w-full animate-pulse rounded bg-ulc-muted dark:bg-ulc-dark-muted" />
+            <div className="h-4 w-3/4 animate-pulse rounded bg-ulc-muted dark:bg-ulc-dark-muted" />
+          </div>
+          <div className="ulc-card space-y-4 p-6">
+            <div className="h-6 w-40 animate-pulse rounded bg-ulc-muted dark:bg-ulc-dark-muted" />
+            <div className="h-8 w-36 animate-pulse rounded-ulc-badge bg-ulc-muted dark:bg-ulc-dark-muted" />
+            <div className="h-16 animate-pulse rounded-ulc-md bg-ulc-muted dark:bg-ulc-dark-muted" />
+          </div>
+        </div>
       </div>
     );
   }
 
   if (status === "error") {
     return (
-      <div className="max-w-3xl mx-auto p-6 space-y-3 bg-[var(--bg-surface)] dark:bg-[var(--bg-surface-dark)] text-[var(--text-primary)] dark:text-[var(--text-primary-dark)] border border-[var(--border-color)] dark:border-[var(--border-color-dark)] rounded-lg">
-        <p className="text-sm text-[var(--color-danger)] dark:text-[var(--color-danger-dark)]">
-          {loadError.message}
-        </p>
-        {loadError.canRetry && (
-          <button
-            type="button"
-            onClick={() => void loadProfile()}
-            className="px-4 py-2 rounded bg-[var(--color-primary)] dark:bg-[var(--color-primary-dark)] text-[var(--text-on-primary)] text-sm"
-          >
-            Thử lại
-          </button>
-        )}
+      <div className="mx-auto w-full max-w-[720px]">
+        <div className="ulc-card space-y-4 border-ulc-danger/35 p-6 dark:border-ulc-dark-danger/35">
+          <div className="space-y-1">
+            <h1 className="text-lg font-bold text-ulc-text dark:text-ulc-dark-text">
+              Không thể tải hồ sơ cá nhân
+            </h1>
+            <p className="text-sm text-ulc-danger dark:text-ulc-dark-danger">
+              {loadError.message}
+            </p>
+          </div>
+          {loadError.canRetry && (
+            <button
+              type="button"
+              onClick={() => void loadProfile()}
+              className="ulc-btn-primary"
+            >
+              Thử lại
+            </button>
+          )}
+        </div>
       </div>
     );
   }
 
   if (status === "empty") {
     return (
-      <div className="max-w-3xl mx-auto p-6 space-y-3 bg-[var(--bg-surface)] dark:bg-[var(--bg-surface-dark)] text-[var(--text-primary)] dark:text-[var(--text-primary-dark)] border border-[var(--border-color)] dark:border-[var(--border-color-dark)] rounded-lg">
-        <p className="text-sm text-[var(--text-muted)] dark:text-[var(--text-muted-dark)]">
-          Chưa có dữ liệu hồ sơ cá nhân.
-        </p>
-        <button
-          type="button"
-          onClick={() => void loadProfile()}
-          className="px-4 py-2 rounded bg-[var(--color-primary)] dark:bg-[var(--color-primary-dark)] text-[var(--text-on-primary)] text-sm"
-        >
-          Tải lại
-        </button>
+      <div className="mx-auto w-full max-w-[720px]">
+        <div className="ulc-card space-y-4 p-6">
+          <p className="text-sm text-ulc-secondary dark:text-ulc-dark-secondary">
+            Chưa có dữ liệu hồ sơ cá nhân.
+          </p>
+          <button
+            type="button"
+            onClick={() => void loadProfile()}
+            className="ulc-btn-primary"
+          >
+            Tải lại
+          </button>
+        </div>
       </div>
     );
   }
 
+  const displayDepartment =
+    departmentName ||
+    departments.find((d) => d.department_id === form.department_id)?.name ||
+    "Chưa cập nhật khoa";
+  const heroSubtitleParts = [
+    displayDepartment,
+    form.major.trim() ? `Ngành ${form.major.trim()}` : null,
+    form.cohort_year.trim() ? `Khóa ${form.cohort_year.trim()}` : null,
+  ].filter(Boolean);
+
   return (
-    <div className="max-w-3xl mx-auto p-6 space-y-6 bg-[var(--bg-surface)] dark:bg-[var(--bg-surface-dark)] text-[var(--text-primary)] dark:text-[var(--text-primary-dark)]">
-      <div className="flex items-center justify-between border-b border-[var(--border-color)] dark:border-[var(--border-color-dark)] pb-4 gap-4 flex-wrap">
-        <div>
-          <h1 className="text-xl font-bold">Hồ sơ cá nhân</h1>
-          <p className="text-sm text-[var(--text-muted)] dark:text-[var(--text-muted-dark)]">
-            {departmentName || "Chưa cập nhật khoa"}
+    <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-6">
+      {/* Header theo Figma B01 · Hồ sơ của tôi */}
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-col gap-1.5">
+          <span className="text-xs font-bold uppercase tracking-wider text-ulc-primary dark:text-ulc-dark-accent">
+            Tài khoản sinh viên
+          </span>
+          <h1 className="text-3xl font-bold tracking-tight text-ulc-text dark:text-ulc-dark-text sm:text-[38px] sm:leading-[52px]">
+            Hồ sơ của tôi
+          </h1>
+          <p className="text-[15px] leading-[21px] text-ulc-secondary dark:text-ulc-dark-secondary">
+            Xem thông tin tài khoản, dữ liệu học tập và quản lý quyền riêng tư của bạn.
           </p>
         </div>
 
@@ -355,16 +417,17 @@ export default function MyProfilePage() {
               setFeedback(null);
               setIsEditing(true);
             }}
-            className="px-4 py-2 rounded bg-[var(--color-primary)] dark:bg-[var(--color-primary-dark)] text-[var(--text-on-primary)] text-sm"
+            className="ulc-btn-primary"
           >
-            Chỉnh sửa hồ sơ
+            <Pencil className="h-4 w-4" aria-hidden="true" />
+            <span>Chỉnh sửa hồ sơ</span>
           </button>
         ) : (
-          <div className="flex gap-2">
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={handleCancelEdit}
-              className="px-4 py-2 rounded border border-[var(--border-color)] dark:border-[var(--border-color-dark)] bg-[var(--bg-elevated)] dark:bg-[var(--bg-elevated-dark)] text-[var(--text-primary)] dark:text-[var(--text-primary-dark)] text-sm"
+              className="ulc-btn-secondary"
             >
               Hủy
             </button>
@@ -372,195 +435,393 @@ export default function MyProfilePage() {
               type="submit"
               form="myProfileForm"
               disabled={isSavingProfile}
-              className="px-4 py-2 rounded bg-[var(--color-primary)] dark:bg-[var(--color-primary-dark)] text-[var(--text-on-primary)] text-sm disabled:opacity-60"
+              className="ulc-btn-primary"
             >
               {isSavingProfile ? "Đang lưu..." : "Lưu thay đổi"}
             </button>
           </div>
         )}
-      </div>
+      </header>
 
       {feedback && (
         <div
           role="alert"
-          className={`text-sm p-3 rounded border border-[var(--border-color)] dark:border-[var(--border-color-dark)] ${
+          className={`rounded-ulc-md border px-4 py-3 text-sm font-medium ${
             feedback.type === "error"
-              ? "bg-[var(--bg-danger-subtle)] dark:bg-[var(--bg-danger-subtle-dark)] text-[var(--color-danger)] dark:text-[var(--color-danger-dark)]"
-              : "bg-[var(--bg-success-subtle)] dark:bg-[var(--bg-success-subtle-dark)] text-[var(--color-success)] dark:text-[var(--color-success-dark)]"
+              ? "border-ulc-danger/30 bg-ulc-danger-bg text-ulc-danger dark:border-ulc-dark-danger/35 dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger"
+              : "border-ulc-success/30 bg-ulc-success-bg text-ulc-success dark:border-ulc-dark-success/35 dark:bg-ulc-dark-success-bg dark:text-ulc-dark-success"
           }`}
         >
           {feedback.message}
         </div>
       )}
 
-      <form
-        id="myProfileForm"
-        onSubmit={handleSaveProfile}
-        className="grid grid-cols-1 sm:grid-cols-2 gap-4"
-      >
-        <div>
-          <label
-            htmlFor="full_name"
-            className="block text-sm mb-1 text-[var(--text-secondary)] dark:text-[var(--text-secondary-dark)]"
-          >
-            Họ và tên *
-          </label>
-          <input
-            id="full_name"
-            name="full_name"
-            value={form.full_name}
-            onChange={handleFieldChange}
-            disabled={!isEditing || isSavingProfile}
-            maxLength={FIELD_MAX_LENGTH.full_name}
-            required
-            className="w-full border border-[var(--border-color)] dark:border-[var(--border-color-dark)] rounded p-2 bg-[var(--bg-input)] dark:bg-[var(--bg-input-dark)] text-[var(--text-primary)] dark:text-[var(--text-primary-dark)] disabled:bg-[var(--bg-disabled)] dark:disabled:bg-[var(--bg-disabled-dark)]"
-          />
-        </div>
+      {/* Bố cục 2 cột theo Figma B01: Cột trái thông tin hồ sơ + Cột phải dữ liệu tài khoản & riêng tư */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
+        {/* Cột trái: Thẻ hồ sơ sinh viên */}
+        <section className="ulc-card flex flex-col gap-6 p-6">
+          {/* Tinted Hero Identity Block */}
+          <div className="rounded-ulc-card bg-ulc-accent-soft p-5 dark:bg-ulc-dark-accent-soft">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-ulc-primary dark:text-ulc-dark-accent">
+                Hồ sơ sinh viên
+              </span>
+              {contributionLabel && (
+                <span className="inline-flex items-center gap-1.5 rounded-ulc-badge bg-ulc-surface/90 px-2.5 py-1 text-xs font-semibold text-ulc-primary dark:bg-ulc-dark-surface/90 dark:text-ulc-dark-accent">
+                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{contributionLabel}</span>
+                  {averageScore !== null && (
+                    <span className="text-ulc-secondary dark:text-ulc-dark-secondary">
+                      · {averageScore.toFixed(2)}/5
+                    </span>
+                  )}
+                </span>
+              )}
+            </div>
+            <h2 className="mt-2 text-2xl font-bold leading-tight text-ulc-text dark:text-ulc-dark-text sm:text-[32px] sm:leading-[44px]">
+              {form.full_name || "Sinh viên HCMUS"}
+            </h2>
+            <p className="mt-1.5 text-sm leading-[20px] text-ulc-secondary dark:text-ulc-dark-secondary">
+              {heroSubtitleParts.join(" · ")}
+            </p>
+          </div>
 
-        <div>
-          <label
-            htmlFor="student_code"
-            className="block text-sm mb-1 text-[var(--text-secondary)] dark:text-[var(--text-secondary-dark)]"
-          >
-            Mã số sinh viên
-          </label>
-          <input
-            id="student_code"
-            name="student_code"
-            value={form.student_code}
-            onChange={handleFieldChange}
-            disabled={!isEditing || isSavingProfile}
-            maxLength={FIELD_MAX_LENGTH.student_code}
-            className="w-full border border-[var(--border-color)] dark:border-[var(--border-color-dark)] rounded p-2 bg-[var(--bg-input)] dark:bg-[var(--bg-input-dark)] text-[var(--text-primary)] dark:text-[var(--text-primary-dark)] disabled:bg-[var(--bg-disabled)] dark:disabled:bg-[var(--bg-disabled-dark)]"
-          />
-        </div>
+          {!isEditing ? (
+            <>
+              {/* Phần Giới thiệu */}
+              <div className="flex flex-col gap-2">
+                <h3 className="text-lg font-bold text-ulc-text dark:text-ulc-dark-text">
+                  Giới thiệu
+                </h3>
+                {form.bio.trim() ? (
+                  <p className="whitespace-pre-wrap text-[15px] leading-[22px] text-ulc-secondary dark:text-ulc-dark-secondary">
+                    {form.bio}
+                  </p>
+                ) : (
+                  <p className="text-sm italic text-ulc-secondary dark:text-ulc-dark-secondary">
+                    Chưa cập nhật giới thiệu bản thân. Nhấn &ldquo;Chỉnh sửa hồ sơ&rdquo; để bổ sung.
+                  </p>
+                )}
+              </div>
 
-        <div>
-          <label
-            htmlFor="email"
-            className="block text-sm mb-1 text-[var(--text-secondary)] dark:text-[var(--text-secondary-dark)]"
-          >
-            Email trường
-            {allowedEmailDomains.length > 0
-              ? ` (${allowedEmailDomains.join(", ")})`
-              : ""}
-          </label>
-          <input
-            id="email"
-            type="email"
-            name="email"
-            value={form.email}
-            disabled
-            className="w-full border border-[var(--border-color)] dark:border-[var(--border-color-dark)] rounded p-2 bg-[var(--bg-disabled)] dark:bg-[var(--bg-disabled-dark)] text-[var(--text-muted)] dark:text-[var(--text-muted-dark)]"
-          />
-        </div>
+              <div className="h-px w-full bg-ulc-border dark:bg-ulc-dark-border" />
 
-        <div>
-          <label
-            htmlFor="department_id"
-            className="block text-sm mb-1 text-[var(--text-secondary)] dark:text-[var(--text-secondary-dark)]"
-          >
-            Khoa / Bộ môn
-          </label>
-          <select
-            id="department_id"
-            name="department_id"
-            value={form.department_id}
-            onChange={handleFieldChange}
-            disabled={!isEditing || isSavingProfile}
-            className="w-full border border-[var(--border-color)] dark:border-[var(--border-color-dark)] rounded p-2 bg-[var(--bg-input)] dark:bg-[var(--bg-input-dark)] text-[var(--text-primary)] dark:text-[var(--text-primary-dark)] disabled:bg-[var(--bg-disabled)] dark:disabled:bg-[var(--bg-disabled-dark)]"
-          >
-            <option value="">-- Chọn khoa --</option>
-            {departments.map((d) => (
-              <option key={d.department_id} value={d.department_id}>
-                {d.name}
-              </option>
-            ))}
-          </select>
-        </div>
+              {/* Danh sách thông tin học vụ key-value */}
+              <dl className="divide-y divide-ulc-border dark:divide-ulc-dark-border">
+                <div className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0">
+                  <dt className="text-sm text-ulc-secondary dark:text-ulc-dark-secondary">
+                    Khoa / Bộ môn
+                  </dt>
+                  <dd className="text-sm font-semibold text-ulc-text dark:text-ulc-dark-text">
+                    {displayDepartment}
+                  </dd>
+                </div>
 
-        <div>
-          <label
-            htmlFor="major"
-            className="block text-sm mb-1 text-[var(--text-secondary)] dark:text-[var(--text-secondary-dark)]"
-          >
-            Chuyên ngành
-          </label>
-          <input
-            id="major"
-            name="major"
-            value={form.major}
-            onChange={handleFieldChange}
-            disabled={!isEditing || isSavingProfile}
-            maxLength={FIELD_MAX_LENGTH.major}
-            className="w-full border border-[var(--border-color)] dark:border-[var(--border-color-dark)] rounded p-2 bg-[var(--bg-input)] dark:bg-[var(--bg-input-dark)] text-[var(--text-primary)] dark:text-[var(--text-primary-dark)] disabled:bg-[var(--bg-disabled)] dark:disabled:bg-[var(--bg-disabled-dark)]"
-          />
-        </div>
+                <div className="flex flex-wrap items-center justify-between gap-3 py-3">
+                  <dt className="text-sm text-ulc-secondary dark:text-ulc-dark-secondary">
+                    Chuyên ngành
+                  </dt>
+                  <dd className="text-sm font-semibold text-ulc-text dark:text-ulc-dark-text">
+                    {form.major.trim() || (
+                      <span className="font-normal italic text-ulc-secondary dark:text-ulc-dark-secondary">
+                        Chưa cập nhật
+                      </span>
+                    )}
+                  </dd>
+                </div>
 
-        <div>
-          <label
-            htmlFor="cohort_year"
-            className="block text-sm mb-1 text-[var(--text-secondary)] dark:text-[var(--text-secondary-dark)]"
-          >
-            Khóa học
-          </label>
-          <input
-            id="cohort_year"
-            type="number"
-            name="cohort_year"
-            value={form.cohort_year}
-            onChange={handleFieldChange}
-            disabled={!isEditing || isSavingProfile}
-            min={1990}
-            max={2100}
-            className="w-full border border-[var(--border-color)] dark:border-[var(--border-color-dark)] rounded p-2 bg-[var(--bg-input)] dark:bg-[var(--bg-input-dark)] text-[var(--text-primary)] dark:text-[var(--text-primary-dark)] disabled:bg-[var(--bg-disabled)] dark:disabled:bg-[var(--bg-disabled-dark)]"
-          />
-        </div>
+                <div className="flex flex-wrap items-center justify-between gap-3 py-3">
+                  <dt className="text-sm text-ulc-secondary dark:text-ulc-dark-secondary">
+                    Khóa học
+                  </dt>
+                  <dd className="text-sm font-semibold text-ulc-text dark:text-ulc-dark-text">
+                    {form.cohort_year.trim() || (
+                      <span className="font-normal italic text-ulc-secondary dark:text-ulc-dark-secondary">
+                        Chưa cập nhật
+                      </span>
+                    )}
+                  </dd>
+                </div>
 
-        <div className="sm:col-span-2">
-          <label
-            htmlFor="bio"
-            className="block text-sm mb-1 text-[var(--text-secondary)] dark:text-[var(--text-secondary-dark)]"
-          >
-            Giới thiệu bản thân
-          </label>
-          <textarea
-            id="bio"
-            name="bio"
-            rows={3}
-            value={form.bio}
-            onChange={handleFieldChange}
-            disabled={!isEditing || isSavingProfile}
-            maxLength={FIELD_MAX_LENGTH.bio}
-            className="w-full border border-[var(--border-color)] dark:border-[var(--border-color-dark)] rounded p-2 bg-[var(--bg-input)] dark:bg-[var(--bg-input-dark)] text-[var(--text-primary)] dark:text-[var(--text-primary-dark)] disabled:bg-[var(--bg-disabled)] dark:disabled:bg-[var(--bg-disabled-dark)]"
-          />
-        </div>
-      </form>
+                <div className="flex flex-wrap items-center justify-between gap-3 py-3 last:pb-0">
+                  <dt className="text-sm text-ulc-secondary dark:text-ulc-dark-secondary">
+                    Mã số sinh viên
+                  </dt>
+                  <dd className="flex items-center gap-2 text-sm font-semibold text-ulc-text dark:text-ulc-dark-text">
+                    <span>
+                      {form.student_code.trim() || (
+                        <span className="font-normal italic text-ulc-secondary dark:text-ulc-dark-secondary">
+                          Chưa cập nhật
+                        </span>
+                      )}
+                    </span>
+                    {form.student_code.trim() && (
+                      <span className="inline-flex items-center gap-1 rounded-ulc-badge bg-ulc-muted px-2 py-0.5 text-[11px] font-medium text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary">
+                        {privacy.show_student_code ? (
+                          <>
+                            <Eye className="h-3 w-3" aria-hidden="true" />
+                            <span>Công khai</span>
+                          </>
+                        ) : (
+                          <>
+                            <EyeOff className="h-3 w-3" aria-hidden="true" />
+                            <span>Chỉ bạn thấy</span>
+                          </>
+                        )}
+                      </span>
+                    )}
+                  </dd>
+                </div>
+              </dl>
+            </>
+          ) : (
+            <form
+              id="myProfileForm"
+              onSubmit={handleSaveProfile}
+              className="grid grid-cols-1 gap-4 sm:grid-cols-2"
+            >
+              <div>
+                <label
+                  htmlFor="full_name"
+                  className="mb-1.5 block text-sm font-medium text-ulc-text dark:text-ulc-dark-text"
+                >
+                  Họ và tên <span className="text-ulc-danger dark:text-ulc-dark-danger">*</span>
+                </label>
+                <input
+                  id="full_name"
+                  name="full_name"
+                  value={form.full_name}
+                  onChange={handleFieldChange}
+                  disabled={isSavingProfile}
+                  maxLength={FIELD_MAX_LENGTH.full_name}
+                  required
+                  className="ulc-input"
+                />
+              </div>
 
-      <div className="border-t border-[var(--border-color)] dark:border-[var(--border-color-dark)] pt-4 space-y-3">
-        <h2 className="font-semibold">Cài đặt quyền riêng tư</h2>
+              <div>
+                <label
+                  htmlFor="student_code"
+                  className="mb-1.5 block text-sm font-medium text-ulc-text dark:text-ulc-dark-text"
+                >
+                  Mã số sinh viên
+                </label>
+                <input
+                  id="student_code"
+                  name="student_code"
+                  value={form.student_code}
+                  onChange={handleFieldChange}
+                  disabled={isSavingProfile}
+                  maxLength={FIELD_MAX_LENGTH.student_code}
+                  placeholder="Ví dụ: 22120001"
+                  className="ulc-input"
+                />
+              </div>
 
-        <label className="flex items-center justify-between py-1 cursor-pointer">
-          <span className="text-sm">Hiển thị Mã số sinh viên</span>
-          <input
-            type="checkbox"
-            checked={privacy.show_student_code}
-            disabled={isSavingPrivacy}
-            onChange={() => void handleTogglePrivacy("show_student_code")}
-            className="accent-[var(--color-primary)] dark:accent-[var(--color-primary-dark)]"
-          />
-        </label>
+              <div>
+                <label
+                  htmlFor="email"
+                  className="mb-1.5 block text-sm font-medium text-ulc-text dark:text-ulc-dark-text"
+                >
+                  Email trường
+                </label>
+                <input
+                  id="email"
+                  type="email"
+                  name="email"
+                  value={form.email}
+                  disabled
+                  className="ulc-input cursor-not-allowed bg-ulc-muted text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary"
+                />
+              </div>
 
-        <label className="flex items-center justify-between py-1 cursor-pointer">
-          <span className="text-sm">Hiển thị Giới thiệu bản thân</span>
-          <input
-            type="checkbox"
-            checked={privacy.show_bio}
-            disabled={isSavingPrivacy}
-            onChange={() => void handleTogglePrivacy("show_bio")}
-            className="accent-[var(--color-primary)] dark:accent-[var(--color-primary-dark)]"
-          />
-        </label>
+              <div>
+                <label
+                  htmlFor="department_id"
+                  className="mb-1.5 block text-sm font-medium text-ulc-text dark:text-ulc-dark-text"
+                >
+                  Khoa / Bộ môn
+                </label>
+                <select
+                  id="department_id"
+                  name="department_id"
+                  value={form.department_id}
+                  onChange={handleFieldChange}
+                  disabled={isSavingProfile}
+                  className="ulc-select"
+                >
+                  <option value="">-- Chọn khoa --</option>
+                  {departments.map((d) => (
+                    <option key={d.department_id} value={d.department_id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="major"
+                  className="mb-1.5 block text-sm font-medium text-ulc-text dark:text-ulc-dark-text"
+                >
+                  Chuyên ngành
+                </label>
+                <input
+                  id="major"
+                  name="major"
+                  value={form.major}
+                  onChange={handleFieldChange}
+                  disabled={isSavingProfile}
+                  maxLength={FIELD_MAX_LENGTH.major}
+                  placeholder="Ví dụ: Khoa học máy tính"
+                  className="ulc-input"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="cohort_year"
+                  className="mb-1.5 block text-sm font-medium text-ulc-text dark:text-ulc-dark-text"
+                >
+                  Khóa học
+                </label>
+                <input
+                  id="cohort_year"
+                  type="number"
+                  name="cohort_year"
+                  value={form.cohort_year}
+                  onChange={handleFieldChange}
+                  disabled={isSavingProfile}
+                  min={1990}
+                  max={2100}
+                  placeholder="Ví dụ: 2023"
+                  className="ulc-input"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label
+                  htmlFor="bio"
+                  className="mb-1.5 block text-sm font-medium text-ulc-text dark:text-ulc-dark-text"
+                >
+                  Giới thiệu bản thân
+                </label>
+                <textarea
+                  id="bio"
+                  name="bio"
+                  rows={4}
+                  value={form.bio}
+                  onChange={handleFieldChange}
+                  disabled={isSavingProfile}
+                  maxLength={FIELD_MAX_LENGTH.bio}
+                  placeholder="Mục tiêu học tập, môn học quan tâm hoặc lịch rảnh của bạn..."
+                  className="ulc-input resize-y"
+                />
+              </div>
+            </form>
+          )}
+        </section>
+
+        {/* Cột phải: Dữ liệu tài khoản & Quyền riêng tư theo Figma B01 */}
+        <aside className="ulc-card flex flex-col gap-5 p-6">
+          <div className="flex flex-col gap-3">
+            <h2 className="text-xl font-bold text-ulc-text dark:text-ulc-dark-text">
+              Dữ liệu tài khoản
+            </h2>
+
+            <span className="inline-flex w-fit items-center gap-1.5 rounded-ulc-badge bg-ulc-success-bg px-3 py-1.5 text-xs font-semibold text-ulc-success dark:bg-ulc-dark-success-bg dark:text-ulc-dark-success">
+              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Email đã xác thực</span>
+            </span>
+
+            <div className="rounded-ulc-md border border-ulc-border bg-ulc-muted px-3.5 py-3 dark:border-ulc-dark-border dark:bg-ulc-dark-muted">
+              <div className="text-xs font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
+                Email trường
+                {allowedEmailDomains.length > 0
+                  ? ` (${allowedEmailDomains.join(", ")})`
+                  : ""}
+              </div>
+              <div className="mt-0.5 break-all text-sm font-semibold text-ulc-text dark:text-ulc-dark-text">
+                {form.email || "—"}
+              </div>
+              <p className="mt-1.5 text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
+                Email trường không xuất hiện trong phần hồ sơ chia sẻ với thành viên khác.
+              </p>
+            </div>
+
+            {form.student_code.trim() && (
+              <div className="flex items-center gap-2 rounded-ulc-md border border-ulc-border px-3.5 py-2.5 text-xs text-ulc-secondary dark:border-ulc-dark-border dark:text-ulc-dark-secondary">
+                <Lock className="h-3.5 w-3.5 shrink-0 text-ulc-primary dark:text-ulc-dark-accent" aria-hidden="true" />
+                <span>
+                  MSSV:{" "}
+                  <strong className="font-semibold text-ulc-text dark:text-ulc-dark-text">
+                    {privacy.show_student_code
+                      ? form.student_code
+                      : formatMaskedStudentCode(form.student_code)}
+                  </strong>{" "}
+                  · {privacy.show_student_code ? "Đang hiện" : "Chỉ bạn thấy"}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="h-px w-full bg-ulc-border dark:bg-ulc-dark-border" />
+
+          <div className="flex flex-col gap-3.5">
+            <div>
+              <h3 className="text-base font-bold text-ulc-text dark:text-ulc-dark-text">
+                Quyền riêng tư
+              </h3>
+              <p className="mt-0.5 text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
+                Chọn thông tin được phép hiển thị khi thành viên khác xem hồ sơ của bạn.
+              </p>
+            </div>
+
+            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-ulc-md border border-ulc-border p-3 transition-colors hover:bg-ulc-muted/60 dark:border-ulc-dark-border dark:hover:bg-ulc-dark-muted/60">
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-ulc-text dark:text-ulc-dark-text">
+                  Hiển thị Mã số sinh viên
+                </div>
+                <div className="text-xs text-ulc-secondary dark:text-ulc-dark-secondary">
+                  Mặc định ẩn với người khác
+                </div>
+              </div>
+              <span className="relative inline-flex shrink-0 items-center">
+                <input
+                  type="checkbox"
+                  checked={privacy.show_student_code}
+                  disabled={isSavingPrivacy}
+                  onChange={() => void handleTogglePrivacy("show_student_code")}
+                  className="peer sr-only"
+                />
+                <span className="h-6 w-11 rounded-full bg-ulc-border transition-colors peer-checked:bg-ulc-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ulc-primary/40 peer-disabled:opacity-60 dark:bg-ulc-dark-border dark:peer-checked:bg-ulc-dark-accent" />
+                <span className="pointer-events-none absolute left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform peer-checked:translate-x-5 dark:bg-ulc-dark-bg" />
+              </span>
+            </label>
+
+            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-ulc-md border border-ulc-border p-3 transition-colors hover:bg-ulc-muted/60 dark:border-ulc-dark-border dark:hover:bg-ulc-dark-muted/60">
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-ulc-text dark:text-ulc-dark-text">
+                  Hiển thị Giới thiệu bản thân
+                </div>
+                <div className="text-xs text-ulc-secondary dark:text-ulc-dark-secondary">
+                  Cho phép thành viên xem phần bio
+                </div>
+              </div>
+              <span className="relative inline-flex shrink-0 items-center">
+                <input
+                  type="checkbox"
+                  checked={privacy.show_bio}
+                  disabled={isSavingPrivacy}
+                  onChange={() => void handleTogglePrivacy("show_bio")}
+                  className="peer sr-only"
+                />
+                <span className="h-6 w-11 rounded-full bg-ulc-border transition-colors peer-checked:bg-ulc-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ulc-primary/40 peer-disabled:opacity-60 dark:bg-ulc-dark-border dark:peer-checked:bg-ulc-dark-accent" />
+                <span className="pointer-events-none absolute left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform peer-checked:translate-x-5 dark:bg-ulc-dark-bg" />
+              </span>
+            </label>
+          </div>
+        </aside>
       </div>
     </div>
   );

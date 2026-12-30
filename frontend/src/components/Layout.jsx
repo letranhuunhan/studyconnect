@@ -1,7 +1,6 @@
 import {
   Archive,
   BarChart3,
-  BookOpen,
   ClipboardCheck,
   Flag,
   FileWarning,
@@ -20,6 +19,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import hcmusLogo from '../assets/hcmus-logo.png'
 import { useTheme } from '../context/ThemeContext'
 import {
   getAuthSession,
@@ -161,21 +161,23 @@ export default function Layout() {
 
   const sidebarContent = (
     <div className="flex h-full flex-col gap-6 p-5">
-      {/* Nhận diện thương hiệu */}
+      {/* Nhận diện thương hiệu (theo Figma ULC · studyconnect) */}
       <Link
         to="/rooms"
         onClick={() => setMobileMenuOpen(false)}
         className="flex items-center gap-2.5"
       >
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-ulc-logo bg-ulc-primary text-white">
-          <BookOpen className="h-5 w-5" />
-        </span>
+        <img
+          src={hcmusLogo}
+          alt="Logo Trường ĐH Khoa học Tự nhiên"
+          className="h-9 w-10 shrink-0 rounded-ulc-logo object-contain"
+        />
         <div className="min-w-0">
           <div className="truncate text-[15px] font-bold leading-[21px] text-ulc-text dark:text-ulc-dark-text">
-            ULC / HCMUS
+            studyconnect
           </div>
           <div className="truncate text-xs font-medium leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
-            StudyConnect
+            Cộng đồng học tập
           </div>
         </div>
       </Link>

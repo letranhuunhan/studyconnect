@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   fetchGroupMembers,
   fetchJoinRequests,
@@ -60,7 +61,7 @@ function renderProtectedContact(member) {
 
   if (parts.length === 0) {
     return (
-      <span className="italic text-slate-500 dark:text-slate-400">
+      <span className="italic text-ulc-secondary dark:text-ulc-dark-secondary">
         Đã ẩn thông tin liên hệ
       </span>
     );
@@ -298,18 +299,20 @@ export default function GroupMembersTab({ groupId, onLeftGroup }) {
 
   if (viewState === "loading") {
     return (
-      <div className="ulc-card p-6 space-y-3">
-        <div className="h-4 w-48 rounded bg-slate-200 dark:bg-slate-700 animate-pulse" />
-        <div className="h-12 rounded bg-slate-100 dark:bg-slate-800 animate-pulse" />
-        <div className="h-12 rounded bg-slate-100 dark:bg-slate-800 animate-pulse" />
+      <div className="ulc-card space-y-3 p-6">
+        <div className="h-4 w-48 animate-pulse rounded bg-ulc-muted dark:bg-ulc-dark-muted" />
+        <div className="h-12 animate-pulse rounded-ulc-md bg-ulc-muted dark:bg-ulc-dark-muted" />
+        <div className="h-12 animate-pulse rounded-ulc-md bg-ulc-muted dark:bg-ulc-dark-muted" />
       </div>
     );
   }
 
   if (viewState === "error") {
     return (
-      <div className="ulc-card p-6 space-y-3">
-        <p className="text-sm text-red-600 dark:text-red-400">{errorMessage}</p>
+      <div className="ulc-card space-y-3 p-6">
+        <p className="text-sm text-ulc-danger dark:text-ulc-dark-danger">
+          {errorMessage}
+        </p>
         <button
           type="button"
           onClick={() => loadMembers({ silent: false })}
@@ -323,8 +326,8 @@ export default function GroupMembersTab({ groupId, onLeftGroup }) {
 
   if (viewState === "empty") {
     return (
-      <div className="ulc-card p-6 space-y-3">
-        <p className="text-sm text-slate-500 dark:text-slate-400">
+      <div className="ulc-card space-y-3 p-6">
+        <p className="text-sm text-ulc-secondary dark:text-ulc-dark-secondary">
           Nhóm hiện chưa có thành viên hoặc yêu cầu tham gia nào.
         </p>
         <button
@@ -339,14 +342,14 @@ export default function GroupMembersTab({ groupId, onLeftGroup }) {
   }
 
   return (
-    <div className="ulc-card p-6 space-y-6">
+    <div className="ulc-card space-y-6 p-6">
       {banner && (
         <div
           role="alert"
-          className={`p-3 text-sm rounded border ${
+          className={`rounded-ulc-md border px-4 py-3 text-sm font-medium ${
             banner.type === "error"
-              ? "bg-red-50 text-red-700 border-red-200 dark:bg-red-950/50 dark:text-red-300 dark:border-red-800"
-              : "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800"
+              ? "border-ulc-danger/30 bg-ulc-danger-bg text-ulc-danger dark:border-ulc-dark-danger/35 dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger"
+              : "border-ulc-success/30 bg-ulc-success-bg text-ulc-success dark:border-ulc-dark-success/35 dark:bg-ulc-dark-success-bg dark:text-ulc-dark-success"
           }`}
         >
           {banner.message}
@@ -355,26 +358,38 @@ export default function GroupMembersTab({ groupId, onLeftGroup }) {
 
       {canManageRequests && (
         <section className="space-y-3">
-          <h2 className="text-base font-semibold">
+          <h2 className="text-base font-bold text-ulc-text dark:text-ulc-dark-text">
             Yêu cầu tham gia ({joinRequests.length})
           </h2>
 
           {joinRequests.length === 0 ? (
-            <p className="text-sm italic text-slate-500 dark:text-slate-400">
+            <p className="text-sm italic text-ulc-secondary dark:text-ulc-dark-secondary">
               Không có yêu cầu chờ duyệt.
             </p>
           ) : (
-            <div className="divide-y divide-slate-200 dark:divide-slate-700 rounded border border-slate-200 dark:border-slate-700">
+            <div className="divide-y divide-ulc-border overflow-hidden rounded-ulc-md border border-ulc-border dark:divide-ulc-dark-border dark:border-ulc-dark-border">
               {joinRequests.map((req) => {
                 const requestId = getRequestId(req);
+                const requesterId = getMemberId(req);
                 return (
                   <div
                     key={requestId}
-                    className="p-4 flex items-center justify-between gap-4 flex-wrap"
+                    className="flex flex-wrap items-center justify-between gap-4 p-4"
                   >
                     <div>
-                      <p className="text-sm font-medium">{getDisplayName(req)}</p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {requesterId ? (
+                        <Link
+                          to={`/members/${encodeURIComponent(requesterId)}`}
+                          className="text-sm font-semibold text-ulc-text hover:text-ulc-primary hover:underline dark:text-ulc-dark-text dark:hover:text-ulc-dark-accent"
+                        >
+                          {getDisplayName(req)}
+                        </Link>
+                      ) : (
+                        <p className="text-sm font-semibold text-ulc-text dark:text-ulc-dark-text">
+                          {getDisplayName(req)}
+                        </p>
+                      )}
+                      <p className="mt-0.5 text-xs text-ulc-secondary dark:text-ulc-dark-secondary">
                         {renderProtectedContact(req)}
                       </p>
                     </div>
@@ -384,7 +399,7 @@ export default function GroupMembersTab({ groupId, onLeftGroup }) {
                         type="button"
                         disabled={busyId === requestId}
                         onClick={() => handleRequestAction(requestId, "reject")}
-                        className="ulc-btn-secondary px-3 py-1.5 text-sm disabled:opacity-50"
+                        className="ulc-btn-secondary px-3.5 py-2 text-xs disabled:opacity-50"
                       >
                         Từ chối
                       </button>
@@ -392,7 +407,7 @@ export default function GroupMembersTab({ groupId, onLeftGroup }) {
                         type="button"
                         disabled={busyId === requestId}
                         onClick={() => handleRequestAction(requestId, "approve")}
-                        className="ulc-btn-primary px-3 py-1.5 text-sm disabled:opacity-50"
+                        className="ulc-btn-primary px-3.5 py-2 text-xs disabled:opacity-50"
                       >
                         Duyệt
                       </button>
@@ -406,8 +421,8 @@ export default function GroupMembersTab({ groupId, onLeftGroup }) {
       )}
 
       <section className="space-y-3">
-        <div className="flex items-center justify-between gap-4 flex-wrap">
-          <h2 className="text-base font-semibold">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <h2 className="text-base font-bold text-ulc-text dark:text-ulc-dark-text">
             Thành viên nhóm ({members.length})
           </h2>
 
@@ -415,37 +430,55 @@ export default function GroupMembersTab({ groupId, onLeftGroup }) {
             type="button"
             disabled={busyId === "leave-group"}
             onClick={handleLeaveGroup}
-            className="px-3 py-1.5 text-sm rounded bg-red-600 text-white hover:bg-red-700 dark:bg-red-500 dark:hover:bg-red-600 disabled:opacity-50"
+            className="inline-flex items-center justify-center rounded-ulc-control bg-ulc-danger-solid px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-ulc-danger disabled:opacity-50"
           >
             {busyId === "leave-group" ? "Đang xử lý..." : "Rời nhóm"}
           </button>
         </div>
 
-        <div className="divide-y divide-slate-200 dark:divide-slate-700 rounded border border-slate-200 dark:border-slate-700">
+        <div className="divide-y divide-ulc-border overflow-hidden rounded-ulc-md border border-ulc-border dark:divide-ulc-dark-border dark:border-ulc-dark-border">
           {members.map((member) => {
             const memberId = getMemberId(member);
             const memberRole = getMemberRole(member);
+            const isRoleHighlighted =
+              memberRole === GROUP_ROLES.LEADER ||
+              memberRole === GROUP_ROLES.VICE_LEADER;
             return (
               <div
                 key={memberId}
-                className="p-4 flex items-center justify-between gap-4 flex-wrap"
+                className="flex flex-wrap items-center justify-between gap-4 p-4"
               >
                 <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium">
-                      {getDisplayName(member)}
-                    </span>
-                    <span className="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {memberId ? (
+                      <Link
+                        to={`/members/${encodeURIComponent(memberId)}`}
+                        className="text-sm font-semibold text-ulc-text hover:text-ulc-primary hover:underline dark:text-ulc-dark-text dark:hover:text-ulc-dark-accent"
+                      >
+                        {getDisplayName(member)}
+                      </Link>
+                    ) : (
+                      <span className="text-sm font-semibold text-ulc-text dark:text-ulc-dark-text">
+                        {getDisplayName(member)}
+                      </span>
+                    )}
+                    <span
+                      className={`rounded-ulc-badge px-2.5 py-0.5 text-[11px] font-semibold ${
+                        isRoleHighlighted
+                          ? "bg-ulc-accent-soft text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent"
+                          : "bg-ulc-muted text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary"
+                      }`}
+                    >
                       {ROLE_LABELS[memberRole] || memberRole}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="mt-0.5 text-xs text-ulc-secondary dark:text-ulc-dark-secondary">
                     {renderProtectedContact(member)}
                   </p>
                 </div>
 
                 {isLeader && memberRole !== GROUP_ROLES.LEADER && (
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
                       disabled={busyId === memberId}

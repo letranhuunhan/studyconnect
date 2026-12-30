@@ -1,28 +1,39 @@
-import { BookOpen } from 'lucide-react'
 import { Outlet } from 'react-router-dom'
+import hcmusLogo from '../assets/hcmus-logo.png'
 
 // [T-04] Khung chia đôi cho các màn Auth (Figma NMCNTTLT_TO3 · Page 2 · A01–A10)
 // Trái 624/1440: panel thương hiệu xanh đậm; phải: form căn giữa, rộng tối đa 440px (Đăng nhập 400px).
 // Mobile: ẩn panel trái, chỉ giữ logo phía trên form.
 
 function BrandLogo({ inverted = false }) {
-  // TODO: thay bằng ảnh huy hiệu ĐH KHTN theo Figma khi nhóm xuất file ảnh vào src/assets
   return (
     <div className="flex items-center gap-2.5">
       <span
-        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
-          inverted
-            ? 'bg-white/15 text-white'
-            : 'bg-ulc-primary text-white dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent'
+        className={`flex h-9 w-10 shrink-0 items-center justify-center overflow-hidden rounded-ulc-logo ${
+          inverted ? 'bg-white p-0.5 shadow-sm' : ''
         }`}
       >
-        <BookOpen className="h-[18px] w-[18px]" aria-hidden="true" />
+        <img
+          src={hcmusLogo}
+          alt="Logo Trường ĐH Khoa học Tự nhiên"
+          className="h-full w-full object-contain"
+        />
       </span>
       <span className="flex flex-col leading-tight">
-        <span className={`text-sm font-bold ${inverted ? 'text-white' : 'text-ulc-text dark:text-ulc-dark-text'}`}>
+        <span
+          className={`text-[15px] font-bold leading-[21px] ${
+            inverted ? 'text-white' : 'text-ulc-text dark:text-ulc-dark-text'
+          }`}
+        >
           studyconnect
         </span>
-        <span className={`text-xs ${inverted ? 'text-white/80' : 'text-ulc-secondary dark:text-ulc-dark-secondary'}`}>
+        <span
+          className={`text-xs font-medium leading-[17px] ${
+            inverted
+              ? 'text-white/80'
+              : 'text-ulc-secondary dark:text-ulc-dark-secondary'
+          }`}
+        >
           Cộng đồng học tập
         </span>
       </span>

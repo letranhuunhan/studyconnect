@@ -382,45 +382,54 @@ function GroupChat({
   }
 
   const typingNames = Object.values(typers)
+  const statusBadgeClass =
+    status === 'online'
+      ? 'bg-ulc-success-bg text-ulc-success dark:bg-ulc-dark-success-bg dark:text-ulc-dark-success'
+      : status === 'connecting'
+        ? 'bg-ulc-accent-soft text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent'
+        : 'bg-ulc-warning-bg text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning'
 
   return (
-    <div className="ulc-card flex flex-col gap-3 rounded-xl border border-ulc-border p-4 dark:border-ulc-dark-border">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ulc-border pb-3 dark:border-ulc-dark-border">
-        <div>
-          <h2 className="text-base font-semibold">Chat nhóm</h2>
-          <p
+    <div className="ulc-card flex flex-col gap-4 p-5 sm:p-6">
+      {/* Header theo Figma 05 · Chat nhóm */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ulc-border pb-4 dark:border-ulc-dark-border">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h2 className="text-lg font-bold text-ulc-text dark:text-ulc-dark-text">
+            # Thảo luận chung
+          </h2>
+          <span
             role="status"
-            className="text-xs text-ulc-secondary dark:text-ulc-dark-secondary"
+            className={`inline-flex items-center rounded-ulc-badge px-2.5 py-0.5 text-xs font-semibold ${statusBadgeClass}`}
           >
             {STATUS_LABELS[status]}
-          </p>
+          </span>
         </div>
         <button
           type="button"
           onClick={openVideoCall}
           disabled={!groupId}
-          className="inline-flex items-center gap-1.5 rounded-md bg-ulc-primary px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-ulc-primary-hover disabled:opacity-50"
+          className="ulc-btn-primary px-4 py-2 text-xs"
         >
-          <Video className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Video call</span>
+          <Video className="h-4 w-4" aria-hidden="true" />
+          <span>Mở cuộc gọi demo</span>
         </button>
       </div>
 
       {banner && (
         <div
           role="alert"
-          className="flex justify-between gap-3 rounded-md border border-ulc-border px-3 py-2 text-sm dark:border-ulc-dark-border"
+          className={`flex items-center justify-between gap-3 rounded-ulc-md border px-3.5 py-2.5 text-sm ${
+            banner.type === 'error'
+              ? 'border-ulc-danger/30 bg-ulc-danger-bg text-ulc-danger dark:border-ulc-dark-danger/35 dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger'
+              : 'border-ulc-border bg-ulc-muted text-ulc-text dark:border-ulc-dark-border dark:bg-ulc-dark-muted dark:text-ulc-dark-text'
+          }`}
         >
-          <span
-            className={
-              banner.type === 'error'
-                ? 'text-ulc-danger dark:text-ulc-dark-danger'
-                : ''
-            }
+          <span>{banner.message}</span>
+          <button
+            type="button"
+            onClick={() => setBanner(null)}
+            className="text-xs font-semibold underline-offset-2 hover:underline"
           >
-            {banner.message}
-          </span>
-          <button type="button" onClick={() => setBanner(null)}>
             Đóng
           </button>
         </div>
@@ -483,22 +492,26 @@ function GroupChat({
               <div
                 className={`flex max-w-[78%] flex-col ${mine ? 'items-end' : 'items-start'}`}
               >
-                <div className="mb-1 flex items-center gap-2 text-[11px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                  <span className="font-medium">{getSenderName(msg)}</span>
+                <div className="mb-1 flex items-center gap-2 text-xs text-ulc-secondary dark:text-ulc-dark-secondary">
+                  <span className="font-semibold text-ulc-text dark:text-ulc-dark-text">
+                    {getSenderName(msg)}
+                  </span>
                   {role && (
-                    <span className="rounded border border-ulc-border px-1.5 dark:border-ulc-dark-border">
+                    <span className="rounded-ulc-badge bg-ulc-accent-soft px-2 py-0.5 text-[11px] font-semibold text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent">
                       {role}
                     </span>
                   )}
-                  <span>{formatTime(msg.createdAt ?? msg.created_at)}</span>
+                  <span className="text-[11px]">
+                    {formatTime(msg.createdAt ?? msg.created_at)}
+                  </span>
                 </div>
                 <div
-                  className={`whitespace-pre-wrap break-words rounded-xl px-3.5 py-2 text-sm [overflow-wrap:anywhere] ${
+                  className={`whitespace-pre-wrap break-words rounded-ulc-card px-4 py-2.5 text-sm leading-[20px] [overflow-wrap:anywhere] ${
                     deleted
-                      ? 'border border-dashed border-ulc-border italic text-ulc-secondary dark:border-ulc-dark-border dark:text-ulc-dark-secondary'
+                      ? 'border border-dashed border-ulc-border bg-ulc-muted/50 italic text-ulc-secondary dark:border-ulc-dark-border dark:bg-ulc-dark-muted/50 dark:text-ulc-dark-secondary'
                       : mine
                         ? 'bg-ulc-primary text-white'
-                        : 'bg-ulc-muted dark:bg-ulc-dark-muted'
+                        : 'border border-ulc-border bg-ulc-muted text-ulc-text dark:border-ulc-dark-border dark:bg-ulc-dark-muted dark:text-ulc-dark-text'
                   }`}
                 >
                   {deleted ? 'Tin nhắn đã được thu hồi' : msg.content}
@@ -569,7 +582,7 @@ function GroupChat({
         <button
           type="submit"
           disabled={sending || !draft.trim() || !groupId}
-          className="rounded-md bg-ulc-primary px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
+          className="ulc-btn-primary shrink-0 px-5 py-2.5"
         >
           {sending ? 'Đang gửi...' : 'Gửi'}
         </button>
