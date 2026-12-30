@@ -132,6 +132,20 @@ def create_study_group(
             )
             waitlist_limit = payload.waitlist_limit or default_waitlist
 
+            # [FR-GROUP-05, BR-05] SchoolAdmin tạo phòng trực tiếp ở trạng thái Active (không cần chờ duyệt)
+            is_school_admin = (
+                connection.execute(
+                    """
+                    SELECT 1 FROM user_role_assignments
+                    WHERE user_id = %s AND role = 'SchoolAdmin'
+                    LIMIT 1
+                    """,
+                    (user_id,),
+                ).fetchone()
+                is not None
+            )
+            initial_status = "Active" if is_school_admin else "Pending Approval"
+
             group_row = connection.execute(
                 """
                 INSERT INTO study_groups (
@@ -143,7 +157,7 @@ def create_study_group(
                 VALUES (
                     %s, %s, %s, %s, %s,
                     %s, %s, %s, %s, %s,
-                    %s, %s, %s, 'Pending Approval',
+                    %s, %s, %s, %s::group_status,
                     %s, %s
                 )
                 RETURNING group_id, status, created_at
@@ -162,11 +176,21 @@ def create_study_group(
                     payload.max_members,
                     waitlist_limit,
                     payload.require_approval,
+                    initial_status,
                     payload.expires_at,
                     user_id,
                 ),
             ).fetchone()
             group_id = group_row[0]
+
+            if is_school_admin:
+                connection.execute(
+                    """
+                    INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, metadata)
+                    VALUES (%s, 'CREATE_GROUP_DIRECT', 'study_group', %s, %s)
+                    """,
+                    (user_id, group_id, Jsonb({"status": "Active", "name": payload.name})),
+                )
 
             connection.execute(
                 """

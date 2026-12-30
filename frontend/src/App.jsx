@@ -12,10 +12,14 @@ import VerifyOtpPage from './pages/VerifyOtpPage'
 import RoomApprovalPage from './pages/admin/RoomApprovalPage'
 import AdminRoomLifecyclePage from './pages/admin/AdminRoomLifecyclePage'
 import AccountManagementPage from './pages/admin/AccountManagementPage'
+import AdminDashboardPage from './pages/admin/AdminDashboardPage'
+import AuditLogPage from './pages/admin/AuditLogPage'
 import ModerationQueuePage from './pages/moderation/ModerationQueuePage'
 import MyReportsPage from './pages/reports/MyReportsPage'
 import GroupSchedulePage from './pages/GroupSchedulePage'
 import VideoCallPage from './pages/VideoCallPage'
+import MyProfilePage from './pages/MyProfilePage'
+import MemberProfilePage from './pages/MemberProfilePage'
 
 export default function App() {
   return (
@@ -34,6 +38,8 @@ export default function App() {
             <Route path="/rooms/:roomId" element={<RoomDetailPage />} />
             <Route path="/rooms/:roomId/contributions" element={<ContributionPage />} />
             <Route path="/contributions" element={<ContributionPage />} />
+            <Route path="/admin/dashboard" element={<AdminDashboardPage />} />
+            <Route path="/admin/audit-logs" element={<AuditLogPage />} />
             <Route path="/admin/rooms/approval" element={<RoomApprovalPage />} />
             <Route path="/admin/rooms/lifecycle" element={<AdminRoomLifecyclePage />} />
             <Route path="/admin/accounts" element={<AccountManagementPage />} />
@@ -41,6 +47,8 @@ export default function App() {
             <Route path="/reports/me" element={<MyReportsPage />} />
             <Route path="/rooms/:roomId/schedule" element={<GroupSchedulePage />} />
             <Route path="/rooms/:roomId/call" element={<VideoCallPage />} />
+            <Route path="/profile" element={<MyProfilePage />} />
+            <Route path="/members/:userId" element={<MemberProfilePage />} />
             <Route path="*" element={<Navigate to="/rooms" replace />} />
           </Route>
         </Routes>

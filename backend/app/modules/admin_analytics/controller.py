@@ -3,7 +3,9 @@ from datetime import date, datetime, timedelta, timezone
 import uuid
 
 from fastapi import APIRouter, Depends, Request, status
+from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
+from pydantic import BaseModel, Field
 
 from app.config.db import get_db_pool
 from app.exceptions import AppError
@@ -186,4 +188,99 @@ def get_audit_logs(
         "success": True,
         "message": "Lấy danh sách nhật ký hệ thống thành công.",
         "data": data,
+    }
+
+
+class UpdateConfigBody(BaseModel):
+    config_value: str = Field(min_length=1, max_length=500, alias="configValue")
+    reason: str | None = Field(default=None, max_length=500)
+
+    model_config = {"populate_by_name": True}
+
+
+@router.get("/configs", status_code=status.HTTP_200_OK)
+def list_system_configs(
+    actor: CurrentUser = Depends(require_roles("SchoolAdmin")),
+    pool: ConnectionPool = Depends(get_db_pool),
+) -> dict[str, object]:
+    """[FR-GROUP-09] Admin trường xem danh sách cấu hình ngưỡng hệ thống."""
+    _ = actor
+    with pool.connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT config_key, config_value, description, updated_at
+            FROM system_configs
+            ORDER BY config_key ASC
+            """
+        ).fetchall()
+    return {
+        "success": True,
+        "message": "Lấy danh sách cấu hình hệ thống thành công.",
+        "data": [
+            {
+                "configKey": r[0],
+                "configValue": r[1],
+                "description": r[2],
+                "updatedAt": r[3].isoformat() if r[3] else None,
+            }
+            for r in rows
+        ],
+    }
+
+
+@router.patch("/configs/{config_key}", status_code=status.HTTP_200_OK)
+def update_system_config(
+    config_key: str,
+    body: UpdateConfigBody,
+    actor: CurrentUser = Depends(require_roles("SchoolAdmin")),
+    pool: ConnectionPool = Depends(get_db_pool),
+) -> dict[str, object]:
+    """[FR-GROUP-09, BR-17] Admin trường cập nhật tham số hệ thống kèm ghi AuditLog."""
+    cleaned_key = config_key.strip()
+    cleaned_val = body.config_value.strip()
+    if not cleaned_key or not cleaned_val:
+        raise AppError(400, "INVALID_CONFIG", "Khóa và giá trị cấu hình không được để trống.")
+    with pool.connection() as conn:
+        with conn.transaction():
+            old_row = conn.execute(
+                "SELECT config_value FROM system_configs WHERE config_key = %s FOR UPDATE",
+                (cleaned_key,),
+            ).fetchone()
+            if old_row is None:
+                raise AppError(404, "CONFIG_NOT_FOUND", "Không tìm thấy tham số cấu hình yêu cầu.")
+            updated = conn.execute(
+                """
+                UPDATE system_configs
+                SET config_value = %s, updated_by = %s::uuid, updated_at = NOW()
+                WHERE config_key = %s
+                RETURNING config_key, config_value, description, updated_at
+                """,
+                (cleaned_val, actor.user_id, cleaned_key),
+            ).fetchone()
+            conn.execute(
+                """
+                INSERT INTO audit_logs (actor_id, action, entity_type, reason, metadata)
+                VALUES (%s::uuid, 'UPDATE_SYSTEM_CONFIG', 'system_config', %s, %s)
+                """,
+                (
+                    actor.user_id,
+                    body.reason,
+                    Jsonb(
+                        {
+                            "configKey": cleaned_key,
+                            "previousValue": old_row[0],
+                            "newValue": cleaned_val,
+                        }
+                    ),
+                ),
+            )
+    return {
+        "success": True,
+        "message": "Cập nhật cấu hình hệ thống thành công.",
+        "data": {
+            "configKey": updated[0],
+            "configValue": updated[1],
+            "description": updated[2],
+            "updatedAt": updated[3].isoformat() if updated[3] else None,
+        },
     }

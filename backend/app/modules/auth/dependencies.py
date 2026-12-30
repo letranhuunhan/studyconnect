@@ -9,6 +9,7 @@ from app.config.db import get_db_pool
 from app.config.env import settings
 from app.exceptions import AppError
 from app.modules.auth import service
+from app.modules.auth.revocation import is_token_revoked
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -33,6 +34,12 @@ def get_current_user(
         )
 
     token = credentials.credentials.strip()
+    if is_token_revoked(token):
+        raise AppError(
+            401,
+            "TOKEN_REVOKED",
+            "Phiên đăng nhập đã được đăng xuất. Vui lòng đăng nhập lại.",
+        )
     try:
         decoded = jwt.decode(
             token,

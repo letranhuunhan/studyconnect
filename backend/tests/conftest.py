@@ -245,7 +245,11 @@ def _cleanup_seed_data(client: TestClient, seed: SeedData) -> None:
 
 
 @pytest.fixture
-def api_env() -> Iterator[tuple[TestClient, SeedData]]:
+def api_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[TestClient, SeedData]]:
+    from app.config.env import settings
+
+    monkeypatch.setattr(settings, "app_env", "test")
+    monkeypatch.setattr(settings, "allow_dev_user_header", True)
     with TestClient(_build_t09_test_app()) as client:
         seed = _insert_seed_data(client)
         try:

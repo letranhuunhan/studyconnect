@@ -66,12 +66,15 @@ class Settings(BaseSettings):
         if self.jwt_secret is not None:
             self.jwt_secret = self.jwt_secret.strip() or None
 
-        # [NFR-SEC-02] Chỉ bật fallback header X-User-Id ở development/test
+        # [NFR-SEC-02] Tắt tuyệt đối fallback header X-User-Id ở development & production
+        # để chống giả mạo Admin; chỉ cho phép khi APP_ENV=test phục vụ unit test.
         if self.allow_dev_user_header is None:
-            self.allow_dev_user_header = self.app_env in ("development", "test")
+            self.allow_dev_user_header = self.app_env == "test"
 
-        if self.app_env == "production" and self.allow_dev_user_header:
-            raise ValueError("ALLOW_DEV_USER_HEADER is not allowed in production")
+        if self.app_env != "test" and self.allow_dev_user_header:
+            raise ValueError(
+                "ALLOW_DEV_USER_HEADER is only allowed when APP_ENV=test"
+            )
 
         if self.app_env == "production" and "jwt_secret" in self.model_fields_set:
             if not self.jwt_secret or len(self.jwt_secret.encode("utf-8")) < 32:

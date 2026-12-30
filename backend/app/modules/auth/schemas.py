@@ -1,12 +1,36 @@
 from typing import Annotated
+from uuid import UUID
 
 from pydantic import AliasChoices, BaseModel, EmailStr, Field, field_validator
 
 
 class RegisterRequest(BaseModel):
     email: EmailStr
-    full_name: Annotated[str, Field(min_length=1, max_length=150)]
+    full_name: Annotated[
+        str,
+        Field(
+            min_length=1,
+            max_length=150,
+            validation_alias=AliasChoices("full_name", "fullName"),
+        ),
+    ]
     password: Annotated[str, Field(min_length=8, max_length=72)]
+    student_code: Annotated[
+        str | None,
+        Field(
+            default=None,
+            max_length=30,
+            validation_alias=AliasChoices("student_code", "studentCode"),
+        ),
+    ]
+    department_id: Annotated[
+        UUID | None,
+        Field(
+            default=None,
+            validation_alias=AliasChoices("department_id", "departmentId"),
+        ),
+    ]
+    major: Annotated[str | None, Field(default=None, max_length=150)]
 
     @field_validator("email", mode="before")
     @classmethod
@@ -17,6 +41,21 @@ class RegisterRequest(BaseModel):
     @classmethod
     def trim_full_name(cls, value: object) -> object:
         return value.strip() if isinstance(value, str) else value
+
+    @field_validator("student_code", "major", mode="before")
+    @classmethod
+    def normalize_optional_text(cls, value: object) -> object:
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned if cleaned else None
+        return value
+
+    @field_validator("department_id", mode="before")
+    @classmethod
+    def normalize_department_id(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @field_validator("password")
     @classmethod

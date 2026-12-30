@@ -18,6 +18,7 @@ from app.config.db import get_db_pool
 from app.config.env import settings
 from app.exceptions import AppError
 from app.modules.auth import service as auth_service
+from app.modules.auth.revocation import is_token_revoked
 from app.modules.chat import service as chat_service
 from app.modules.chat.schemas import (
     DeleteMessageInput,
@@ -135,6 +136,8 @@ def _verify_socket_user(token: str) -> dict[str, Any]:
     """[NFR-SEC-02] Fail-closed: giải mã JWT và xác minh tài khoản đang Active trong DB."""
     if not token:
         raise AppError(401, "UNAUTHORIZED", "Thiếu hoặc sai định dạng token xác thực.")
+    if is_token_revoked(token):
+        raise AppError(401, "TOKEN_REVOKED", "Phiên đăng nhập đã được đăng xuất.")
     pool = _resolve_db_pool()
     if pool is None:
         raise AppError(503, "DATABASE_UNAVAILABLE", "Cơ sở dữ liệu hiện không khả dụng.")

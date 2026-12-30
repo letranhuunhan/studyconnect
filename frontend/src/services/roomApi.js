@@ -1119,6 +1119,41 @@ export async function cancelJoinRequest(roomId) {
 }
 
 /**
+ * [FR-GROUP-06, FR-JOIN-05] Trưởng nhóm chỉnh sửa mô tả, mục tiêu, chế độ duyệt thành viên, mã mời, ngày hết hạn.
+ * API thật: PATCH /api/study-groups/{group_id}
+ */
+export async function updateRoomSettings(roomId, payload = {}) {
+  const currentUser = getAuthenticatedUser()
+  if (!currentUser) {
+    return buildAuthRequiredResult('Vui lòng đăng nhập để chỉnh sửa cài đặt phòng.')
+  }
+
+  if (USE_MOCK_API) {
+    return {
+      success: true,
+      message: 'Đã cập nhật cài đặt phòng (chế độ giả lập).',
+      data: null,
+    }
+  }
+
+  try {
+    const apiRes = await requestRoomApi(`/api/study-groups/${encodeId(roomId)}`, {
+      method: 'PATCH',
+      sendAuth: true,
+      body: payload,
+    })
+    const refreshed = await getRoomById(roomId)
+    return {
+      success: true,
+      message: apiRes?.message || 'Đã cập nhật cài đặt phòng học.',
+      data: refreshed?.success ? refreshed.data : null,
+    }
+  } catch (error) {
+    return mapApiErrorResult(error, 'Không thể cập nhật cài đặt phòng học.')
+  }
+}
+
+/**
  * Rời khỏi phòng học hiện tại. Nếu phòng có người trong Waitlist, tự động kích hoạt giữ chỗ 24h cho vị trí #1 (OPEN-02).
  * API thật: POST /api/study-groups/{group_id}/leave
  */

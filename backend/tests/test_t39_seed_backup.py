@@ -67,6 +67,9 @@ def _apply_base_schema(db_url: str) -> None:
 @pytest.fixture
 def isolated_db_url(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     """Tạo DB tạm sạch từ migration 001..003 để test T-39 không bao giờ đụng DB local .env."""
+    host = (urlparse(settings.database_url).hostname or "").lower()
+    if host not in {"localhost", "127.0.0.1", "::1"}:
+        pytest.skip("Bỏ qua test seed/backup phá hủy dữ liệu khi DATABASE_URL trỏ tới DB từ xa.")
     temp_db = f"studyconnect_t39_{uuid.uuid4().hex[:8]}"
     admin_url = _replace_db_name(settings.database_url, "postgres")
     temp_url = _replace_db_name(settings.database_url, temp_db)

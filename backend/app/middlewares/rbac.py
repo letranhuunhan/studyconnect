@@ -13,11 +13,13 @@ from typing import Any
 
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+import jwt
 from psycopg_pool import ConnectionPool
 
 from app.config.db import get_db_pool
 from app.config.env import settings
 from app.exceptions import AppError
+from app.modules.auth.revocation import is_token_revoked
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -134,8 +136,13 @@ def _parse_uuid(value: object) -> str | None:
 
 def _extract_bearer_user_id(auth_header: str) -> str:
     scheme, _, token = auth_header.partition(" ")
-    if scheme.lower() != "bearer" or not token.strip():
+    cleaned_token = token.strip()
+    if scheme.lower() != "bearer" or not cleaned_token:
         raise AppError(401, "INVALID_TOKEN", "Định dạng Authorization Bearer không hợp lệ.")
+    if is_token_revoked(cleaned_token):
+        raise AppError(401, "TOKEN_REVOKED", "Phiên đăng nhập đã được đăng xuất. Vui lòng đăng nhập lại.")
+
+    # [P1] Thống nhất dùng jwt_secret_key & jwt_algorithm chuẩn của toàn BE (chỉ fallback jwt_secret khi test set riêng)
     secret = (
         settings.jwt_secret
         if settings.jwt_secret is not None
@@ -144,8 +151,19 @@ def _extract_bearer_user_id(auth_header: str) -> str:
     if not secret:
         raise AppError(401, "INVALID_TOKEN", "Hệ thống chưa cấu hình khóa xác thực JWT.")
 
-    claims = decode_hs256_jwt(token.strip(), secret)
-    user_id = _parse_uuid(claims.get("sub") or claims.get("user_id") or claims.get("userId"))
+    try:
+        claims = jwt.decode(
+            cleaned_token,
+            secret,
+            algorithms=[settings.jwt_algorithm],
+            options={"require": ["exp", "sub"]},
+        )
+    except jwt.ExpiredSignatureError as error:
+        raise AppError(401, "TOKEN_EXPIRED", "Phiên đăng nhập đã hết hạn.") from error
+    except jwt.PyJWTError as error:
+        raise AppError(401, "INVALID_TOKEN", "Token xác thực không hợp lệ.") from error
+
+    user_id = _parse_uuid(claims.get("sub"))
     if user_id is None:
         raise AppError(401, "INVALID_TOKEN", "Token không chứa mã người dùng hợp lệ.")
     return user_id
@@ -156,8 +174,8 @@ def extract_user_id_from_request(request: Request) -> str:
     if auth_header:
         return _extract_bearer_user_id(auth_header)
 
-    # [NFR-SEC-02] Fallback X-User-Id chỉ bật ở dev/test khi chưa có /api/auth/login
-    allow_dev_header = settings.app_env in ("development", "test") and bool(
+    # [P0 / NFR-SEC-02] Chỉ cho phép X-User-Id trong APP_ENV=test để chặn tuyệt đối fake Admin ở dev/prod
+    allow_dev_header = settings.app_env == "test" and bool(
         settings.allow_dev_user_header
     )
     dev_header = request.headers.get("X-User-Id")

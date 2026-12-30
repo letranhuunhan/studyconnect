@@ -44,6 +44,7 @@ import DocumentPreviewModal from './documents/DocumentPreviewModal'
 import DownloadApprovalSection from './documents/DownloadApprovalSection'
 import DownloadRequestModal from './documents/DownloadRequestModal'
 import UploadDocumentModal from './documents/UploadDocumentModal'
+import ReportButton from './ReportModal'
 import {
   FILE_TYPE_FILTERS,
   OUTLINE_DANGER_BTN_CLASS,
@@ -1236,7 +1237,7 @@ export default function RoomDocumentsTab({
                             </button>
                           )}
 
-                          {isOwner && (
+                          {isOwner ? (
                             <button
                               type="button"
                               onClick={() => handleOpenDeleteModal(doc)}
@@ -1253,6 +1254,13 @@ export default function RoomDocumentsTab({
                               <Trash2 className="h-3.5 w-3.5" />
                               <span>Xóa</span>
                             </button>
+                          ) : (
+                            <ReportButton
+                              targetType="File"
+                              targetId={doc.fileId}
+                              targetLabel={doc.title || doc.fileName}
+                              label="Báo cáo"
+                            />
                           )}
                         </div>
                       </div>

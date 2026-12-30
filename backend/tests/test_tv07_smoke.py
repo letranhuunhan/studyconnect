@@ -28,6 +28,7 @@ from app.config.db import get_db_pool
 from app.config.env import Settings, settings
 from app.main import app, fastapi_app
 from app.middlewares.upload_security import has_valid_magic_bytes
+from app.modules.auth.dependencies import get_current_user
 from app.modules.chat import socket_service
 
 
@@ -176,10 +177,30 @@ class TestUploadAndStorage(unittest.TestCase):
         self._pool_patch = patch("app.main.create_pool")
         self._connect_patch.start()
         self._pool_patch.start()
+        fastapi_app.dependency_overrides[get_current_user] = lambda: {
+            "id": str(uuid4()),
+            "role": "Student",
+            "status": "Active",
+        }
 
     def tearDown(self) -> None:
+        fastapi_app.dependency_overrides.pop(get_current_user, None)
         self._pool_patch.stop()
         self._connect_patch.stop()
+
+    def test_upload_requires_authentication(self) -> None:
+        fastapi_app.dependency_overrides.pop(get_current_user, None)
+        fastapi_app.dependency_overrides[get_db_pool] = lambda: _FakePool(lambda *_args: None)
+        try:
+            with TestClient(fastapi_app) as client:
+                res = client.post(
+                    "/api/upload",
+                    files={"file": ("avatar.png", b"\x89PNG\r\n\x1a\n1234", "image/png")},
+                )
+                self.assertEqual(res.status_code, 401)
+        finally:
+            fastapi_app.dependency_overrides.pop(get_db_pool, None)
+
     def test_rejects_invalid_and_spoofed_files(self) -> None:
         with TestClient(fastapi_app) as client:
             txt_res = client.post(
@@ -328,6 +349,16 @@ class TestStudentProfilesPostgreSQL(unittest.TestCase):
 
         fastapi_app.dependency_overrides[get_db_pool] = lambda: _FakePool(handler)
 
+        # Không có JWT -> 401
+        with TestClient(fastapi_app) as client:
+            self.assertEqual(client.get(f"/api/students/profile/{uid}").status_code, 401)
+
+        # Chính chủ xem hồ sơ -> thấy đầy đủ email, studentCode, privacySettings
+        fastapi_app.dependency_overrides[get_current_user] = lambda: {
+            "id": str(uid),
+            "role": "Student",
+            "status": "Active",
+        }
         with TestClient(fastapi_app) as client:
             ok_res = client.get(f"/api/students/profile/{uid}")
             self.assertEqual(ok_res.status_code, 200)
@@ -335,6 +366,7 @@ class TestStudentProfilesPostgreSQL(unittest.TestCase):
             self.assertEqual(body["message"], "Lấy thông tin hồ sơ sinh viên thành công.")
             self.assertEqual(body["data"]["departmentId"], str(dept_id))
             self.assertEqual(body["data"]["cohortYear"], 2025)
+            self.assertEqual(body["data"]["email"], "sv@student.hcmus.edu.vn")
             self.assertEqual(
                 body["data"]["privacySettings"],
                 {"showStudentCode": True, "showBio": True},
@@ -347,12 +379,38 @@ class TestStudentProfilesPostgreSQL(unittest.TestCase):
             bad_uuid = client.get("/api/students/profile/not-a-uuid")
             self.assertEqual(bad_uuid.status_code, 400)
 
+        # Sinh viên khác xem hồ sơ -> ẩn email và privacySettings, bị chặn 403 nếu cố sửa
+        other_uid = uuid4()
+        fastapi_app.dependency_overrides[get_current_user] = lambda: {
+            "id": str(other_uid),
+            "role": "Student",
+            "status": "Active",
+        }
+        with TestClient(fastapi_app) as client:
+            peer_res = client.get(f"/api/students/profile/{uid}")
+            self.assertEqual(peer_res.status_code, 200)
+            peer_data = peer_res.json()["data"]
+            self.assertNotIn("email", peer_data)
+            self.assertNotIn("privacySettings", peer_data)
+            self.assertEqual(peer_data["studentCode"], "25120001")
+            forbidden_put = client.put(
+                f"/api/students/profile/{uid}",
+                json={"fullName": "Hacker"},
+            )
+            self.assertEqual(forbidden_put.status_code, 403)
+            self.assertEqual(forbidden_put.json()["errorCode"], "PROFILE_UPDATE_FORBIDDEN")
+
     def test_put_profile_validation_and_db_constraints(self) -> None:
         uid = uuid4()
         dept_id = uuid4()
         now = datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc)
         fake_pool = _FakePool(lambda *_args: None)
         fastapi_app.dependency_overrides[get_db_pool] = lambda: fake_pool
+        fastapi_app.dependency_overrides[get_current_user] = lambda: {
+            "id": str(uid),
+            "role": "Student",
+            "status": "Active",
+        }
 
         with TestClient(fastapi_app) as client:
             self.assertEqual(
@@ -458,6 +516,11 @@ class TestStudentProfilesPostgreSQL(unittest.TestCase):
 
         partial_pool = _FakePool(partial_handler)
         fastapi_app.dependency_overrides[get_db_pool] = lambda: partial_pool
+        fastapi_app.dependency_overrides[get_current_user] = lambda: {
+            "id": str(uid),
+            "role": "Student",
+            "status": "Active",
+        }
         with TestClient(fastapi_app) as client:
             res = client.put(
                 f"/api/students/profile/{uid}",

@@ -1,4 +1,5 @@
-import { Lock, LogIn } from 'lucide-react'
+import { Flag, Lock, LogIn } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { formatDateTime, getInitials } from './roomUtils'
 
 export default function RoomMemberList({
@@ -7,6 +8,7 @@ export default function RoomMemberList({
   isAuthenticated,
   membersAccess,
   onRequireLogin,
+  onReportMember,
 }) {
   const canViewMembers = Boolean(membersAccess?.canViewMembers)
   const members = Array.isArray(room.members) ? room.members : []
@@ -96,9 +98,12 @@ export default function RoomMemberList({
 
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <span className="truncate text-sm font-bold leading-[19px] text-ulc-text dark:text-ulc-dark-text">
+                      <Link
+                        to={isMe ? '/profile' : `/members/${encodeURIComponent(member.id)}`}
+                        className="truncate text-sm font-bold leading-[19px] text-ulc-text hover:text-ulc-primary hover:underline dark:text-ulc-dark-text dark:hover:text-ulc-dark-accent"
+                      >
                         {member.fullName}
-                      </span>
+                      </Link>
                       {isMe && (
                         <span className="rounded-ulc-badge bg-ulc-primary px-2 py-0.5 text-[10px] font-bold leading-3 text-white dark:bg-ulc-dark-accent dark:text-ulc-dark-bg">
                           Bạn
@@ -112,16 +117,30 @@ export default function RoomMemberList({
                   </div>
                 </div>
 
-                <span
-                  className={[
-                    'shrink-0 rounded-ulc-badge px-3 py-1 text-xs font-semibold leading-4',
-                    isLeader
-                      ? 'bg-ulc-accent-soft text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent'
-                      : 'bg-ulc-muted text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary',
-                  ].join(' ')}
-                >
-                  {member.role}
-                </span>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span
+                    className={[
+                      'rounded-ulc-badge px-3 py-1 text-xs font-semibold leading-4',
+                      isLeader
+                        ? 'bg-ulc-accent-soft text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent'
+                        : 'bg-ulc-muted text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary',
+                    ].join(' ')}
+                  >
+                    {member.role}
+                  </span>
+                  {!isMe && onReportMember && (
+                    <button
+                      type="button"
+                      onClick={() => onReportMember(member)}
+                      title={`Báo cáo thành viên ${member.fullName}`}
+                      aria-label={`Báo cáo thành viên ${member.fullName}`}
+                      className="inline-flex items-center gap-1 rounded-ulc-sm border border-ulc-border bg-ulc-surface px-2 py-1 text-[11px] font-semibold text-ulc-secondary transition-colors hover:border-ulc-danger/50 hover:text-ulc-danger dark:border-ulc-dark-border dark:bg-ulc-dark-surface dark:text-ulc-dark-secondary dark:hover:border-ulc-dark-danger/50 dark:hover:text-ulc-dark-danger"
+                    >
+                      <Flag className="h-3 w-3" aria-hidden="true" />
+                      <span className="hidden sm:inline">Báo cáo</span>
+                    </button>
+                  )}
+                </div>
               </li>
             )
           })}

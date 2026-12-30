@@ -1,9 +1,15 @@
 import { ArrowRight } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AuthAlert, AuthField, AuthHeader } from '../components/AuthUi'
 import { AUTH_LINK, AUTH_PRIMARY_BUTTON } from '../components/authStyles'
-import { ALLOWED_EMAIL_DOMAINS, ApiError, registerUser, savePendingOtpEmail } from '../services/authApi'
+import {
+  ALLOWED_EMAIL_DOMAINS,
+  ApiError,
+  fetchRegisterDepartments,
+  registerUser,
+  savePendingOtpEmail,
+} from '../services/authApi'
 
 // [T-04] Màn Đăng ký theo Figma A02 (bước 1/2) và lỗi sai miền email A05
 
@@ -43,10 +49,29 @@ function validate(values) {
 
 export default function RegisterPage() {
   const navigate = useNavigate()
-  const [values, setValues] = useState({ email: '', fullName: '', password: '', confirmPassword: '' })
+  const [values, setValues] = useState({
+    email: '',
+    fullName: '',
+    studentCode: '',
+    departmentId: '',
+    major: '',
+    password: '',
+    confirmPassword: '',
+  })
+  const [departments, setDepartments] = useState([])
   const [fieldErrors, setFieldErrors] = useState({})
   const [formError, setFormError] = useState(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    fetchRegisterDepartments().then((list) => {
+      if (!cancelled) setDepartments(list)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   function handleChange(event) {
     const { name, value } = event.target
@@ -77,7 +102,14 @@ export default function RegisterPage() {
     setIsSubmitting(true)
     setFormError(null)
     try {
-      const response = await registerUser({ email, fullName: values.fullName, password: values.password })
+      const response = await registerUser({
+        email,
+        fullName: values.fullName,
+        password: values.password,
+        studentCode: values.studentCode,
+        departmentId: values.departmentId,
+        major: values.major,
+      })
       goToVerify(response?.data?.email || email, response?.message)
     } catch (error) {
       const code = error instanceof ApiError ? error.errorCode : ''
@@ -85,6 +117,8 @@ export default function RegisterPage() {
         setFieldErrors((current) => ({ ...current, email: DOMAIN_ERROR }))
       } else if (code === 'EMAIL_ALREADY_REGISTERED') {
         setFieldErrors((current) => ({ ...current, email: 'Email này đã có tài khoản. Hãy đăng nhập.' }))
+      } else if (code === 'STUDENT_CODE_ALREADY_EXISTS') {
+        setFieldErrors((current) => ({ ...current, studentCode: 'Mã số sinh viên này đã được đăng ký.' }))
       } else if (code === 'EMAIL_VERIFICATION_PENDING') {
         setFormError({ code, message: error.message || 'Email này đang chờ xác thực.' })
       } else {
@@ -130,6 +164,50 @@ export default function RegisterPage() {
           onChange={handleChange}
           disabled={isSubmitting}
           error={fieldErrors.fullName}
+        />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <AuthField
+            id="register-student-code"
+            name="studentCode"
+            label="Mã số sinh viên (MSSV)"
+            placeholder="VD: 22120001"
+            value={values.studentCode}
+            onChange={handleChange}
+            disabled={isSubmitting}
+            error={fieldErrors.studentCode}
+          />
+          <div className="flex flex-col gap-1.5">
+            <label
+              htmlFor="register-department"
+              className="text-sm font-semibold leading-[19px] text-ulc-text dark:text-ulc-dark-text"
+            >
+              Khoa
+            </label>
+            <select
+              id="register-department"
+              name="departmentId"
+              value={values.departmentId}
+              onChange={handleChange}
+              disabled={isSubmitting}
+              className="ulc-select"
+            >
+              <option value="">Chọn khoa (tùy chọn)</option>
+              {departments.map((dept) => (
+                <option key={dept.departmentId} value={dept.departmentId}>
+                  {dept.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <AuthField
+          id="register-major"
+          name="major"
+          label="Ngành học"
+          placeholder="VD: Kỹ thuật phần mềm (tùy chọn)"
+          value={values.major}
+          onChange={handleChange}
+          disabled={isSubmitting}
         />
         <AuthField
           id="register-password"

@@ -15,6 +15,7 @@ import {
   Lock,
   MessageCircle,
   RotateCcw,
+  Settings,
   ShieldAlert,
   ShieldCheck,
   Timer,
@@ -33,12 +34,15 @@ import {
   useSearchParams,
 } from 'react-router-dom'
 import GroupChatTab from '../components/GroupChatTab'
+import ReportButton, { ReportModal } from '../components/ReportModal'
 import RoomDocumentsTab from '../components/RoomDocumentsTab'
 import LeaveRoomModal from '../components/room/LeaveRoomModal'
 import RoomActionSidebar from '../components/room/RoomActionSidebar'
 import RoomHeaderCard from '../components/room/RoomHeaderCard'
 import RoomMemberList from '../components/room/RoomMemberList'
+import RoomSettingsModal from '../components/room/RoomSettingsModal'
 import WaitlistPanel from '../components/room/WaitlistPanel'
+import GroupMembersTab from './GroupMembersTab'
 import {
   BLOCKED_ROOM_STATUS_META,
   OUTLINE_NEUTRAL_BTN_CLASS,
@@ -64,6 +68,7 @@ import {
   setMockGroupLimitReached,
   simulateFillWaitlist,
   simulateMemberLeave,
+  updateRoomSettings,
 } from '../services/roomApi'
 
 const MAX_EXPIRED_REFRESH_ATTEMPTS = 2
@@ -88,12 +93,15 @@ export default function RoomDetailPage() {
   const [waitlistInviteError, setWaitlistInviteError] = useState('')
   const [actionError, setActionError] = useState('')
 
-  // Modal xác nhận rời phòng
+  // Modal xác nhận rời phòng, cài đặt phòng (Leader) & báo cáo thành viên
   const [showLeaveModal, setShowLeaveModal] = useState(false)
+  const [showSettingsModal, setShowSettingsModal] = useState(false)
+  const [settingsError, setSettingsError] = useState('')
+  const [reportingMember, setReportingMember] = useState(null)
 
-  // Đồng bộ tab giữa Tổng quan/Thành viên (T-16), Tài liệu (T-26) và Chat nhóm (T-28) lên URL (?tab=...)
+  // Đồng bộ tab giữa Tổng quan/Thành viên (T-16), Quản lý thành viên (T-18), Tài liệu (T-26) và Chat nhóm (T-28)
   const tabParam = searchParams.get('tab')
-  const requestedTab = ['documents', 'chat'].includes(tabParam)
+  const requestedTab = ['documents', 'chat', 'members'].includes(tabParam)
     ? tabParam
     : 'overview'
   const [documentsCount, setDocumentsCount] = useState(null)
@@ -463,10 +471,12 @@ export default function RoomDetailPage() {
     }
   }
 
-  const handleLeaveRoom = async () => {
+  const handleLeaveRoom = async (successorId = null) => {
     const currentRoomName = detail?.room?.name || ''
     const leavingUserId = detail?.currentUser?.id
-    const result = await runAction('leave-room', () => leaveRoom(roomId))
+    const result = await runAction('leave-room', () =>
+      leaveRoom(roomId, successorId ? { successorId } : {}),
+    )
     if (result?.success) {
       // [OPEN-05 / FR-FILE-07] Chỉ dọn state mock cục bộ khi VITE_USE_MOCK_API === 'true';
       // ở chế độ API thật, Backend tự thu hồi quyền tải trong POST /leave.
@@ -484,6 +494,18 @@ export default function RoomDetailPage() {
           message: result.message,
         })
       }
+    }
+  }
+
+  const handleSaveRoomSettings = async (payload) => {
+    setSettingsError('')
+    const result = await runAction('update-settings', () =>
+      updateRoomSettings(roomId, payload),
+    )
+    if (result?.success) {
+      setShowSettingsModal(false)
+    } else if (result?.message) {
+      setSettingsError(result.message)
     }
   }
 
@@ -735,11 +757,15 @@ export default function RoomDetailPage() {
   }
 
   const isPendingApproval = room.status === ROOM_STATUS.PENDING_APPROVAL
-  // [OPEN-05] Chỉ thành viên đang hoạt động mới mở được tab chat, kể cả khi gõ ?tab=chat
+  // [OPEN-05] Chỉ thành viên đang hoạt động mới mở được tab chat / quản lý thành viên
   const activeTab =
-    requestedTab === 'chat' && (isPendingApproval || !membership.isMember)
+    ['chat', 'members'].includes(requestedTab) &&
+    (isPendingApproval || !membership.isMember)
       ? 'overview'
       : requestedTab
+  const isLeader = Boolean(
+    membership.isMember && membership.groupRole === 'Leader',
+  )
   const isFullState =
     !isPendingApproval && (room.isEffectivelyFull || forceWaitlistMode)
   const isAtGroupLimit = Boolean(isAuthenticated && groupLimit?.isAtLimit)
@@ -796,16 +822,41 @@ export default function RoomDetailPage() {
         </div>
       )}
 
-      {/* Modal xác nhận Rời phòng học */}
+      {/* Modal xác nhận Rời phòng học (có chọn kế nhiệm cho Trưởng nhóm - BR-10) */}
       <LeaveRoomModal
         isOpen={showLeaveModal}
         room={room}
+        currentUser={currentUser}
         membership={membership}
         waitlistCount={waitlistInfo.count}
         isLeaving={busyAction === 'leave-room'}
         onClose={() => setShowLeaveModal(false)}
         onConfirm={handleLeaveRoom}
       />
+
+      {/* Modal Cài đặt phòng học (chỉ Trưởng nhóm - FR-GROUP-06, FR-JOIN-05) */}
+      <RoomSettingsModal
+        key={`${room.id}-${showSettingsModal ? 'open' : 'closed'}`}
+        isOpen={showSettingsModal}
+        room={room}
+        isSaving={busyAction === 'update-settings'}
+        errorMessage={settingsError}
+        onClose={() => {
+          setShowSettingsModal(false)
+          setSettingsError('')
+        }}
+        onSave={handleSaveRoomSettings}
+      />
+
+      {/* Modal Báo cáo thành viên (FR-REPORT-01) */}
+      {reportingMember && (
+        <ReportModal
+          targetType="User"
+          targetId={reportingMember.id}
+          targetLabel={reportingMember.fullName}
+          onClose={() => setReportingMember(null)}
+        />
+      )}
 
       {/* Header trang Chi tiết phòng (Figma C02 / ULC) */}
       <section className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
@@ -846,6 +897,29 @@ export default function RoomDetailPage() {
             <ArrowLeft className="h-3.5 w-3.5" />
             <span>Quay lại</span>
           </Link>
+
+          {!isPendingApproval && isLeader && (
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsError('')
+                setShowSettingsModal(true)
+              }}
+              className={OUTLINE_NEUTRAL_BTN_CLASS}
+            >
+              <Settings className="h-3.5 w-3.5" />
+              <span>Cài đặt phòng</span>
+            </button>
+          )}
+
+          {!isPendingApproval && (
+            <ReportButton
+              targetType="Group"
+              targetId={room.id}
+              targetLabel={room.name}
+              label="Báo cáo phòng"
+            />
+          )}
 
           <button
             type="button"
@@ -935,6 +1009,26 @@ export default function RoomDetailPage() {
           <button
             type="button"
             role="tab"
+            aria-selected={activeTab === 'members'}
+            aria-controls="room-tabpanel-members"
+            id="room-tab-members"
+            onClick={() => handleTabChange('members')}
+            className={[
+              'inline-flex items-center gap-2 rounded-ulc-control border px-4 py-2 text-xs font-semibold transition-colors',
+              activeTab === 'members'
+                ? 'border-ulc-primary bg-ulc-primary text-white shadow-sm dark:border-ulc-dark-accent/35 dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent'
+                : 'border-ulc-border bg-ulc-surface text-ulc-secondary hover:bg-ulc-muted hover:text-ulc-text dark:border-ulc-dark-border dark:bg-ulc-dark-surface dark:text-ulc-dark-secondary dark:hover:bg-ulc-dark-muted dark:hover:text-ulc-dark-text',
+            ].join(' ')}
+          >
+            <UserCheck className="h-3.5 w-3.5" />
+            <span>Quản lý thành viên</span>
+          </button>
+        )}
+
+        {!isPendingApproval && membership.isMember && (
+          <button
+            type="button"
+            role="tab"
             aria-selected={activeTab === 'chat'}
             aria-controls="room-tabpanel-chat"
             id="room-tab-chat"
@@ -953,7 +1047,18 @@ export default function RoomDetailPage() {
       </nav>
 
       {/* Nội dung theo tab đang chọn */}
-      {activeTab === 'chat' ? (
+      {activeTab === 'members' ? (
+        <div
+          id="room-tabpanel-members"
+          role="tabpanel"
+          aria-labelledby="room-tab-members"
+        >
+          <GroupMembersTab
+            groupId={room.id}
+            onLeftGroup={() => navigate('/rooms')}
+          />
+        </div>
+      ) : activeTab === 'chat' ? (
         <div
           id="room-tabpanel-chat"
           role="tabpanel"
@@ -1183,6 +1288,7 @@ export default function RoomDetailPage() {
             isAuthenticated={isAuthenticated}
             membersAccess={membersAccess}
             onRequireLogin={redirectToLogin}
+            onReportMember={(member) => setReportingMember(member)}
           />
         </div>
 

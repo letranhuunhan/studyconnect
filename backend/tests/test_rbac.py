@@ -84,19 +84,41 @@ def test_moderator_blocked_from_admin_endpoints_with_403(
     assert resp.json()["errorCode"] == "FORBIDDEN"
 
 
-def test_jwt_hs256_supports_sub_user_id_camel_case_and_rejects_expired(
+def test_jwt_hs256_requires_sub_claim_and_rejects_expired_and_revoked(
     api_env: tuple[TestClient, SeedData],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from app.modules.auth.revocation import clear_revoked_tokens, revoke_token
+
     client, seed = api_env
     secret = "test-studyconnect-jwt-secret-key-32bytes"
     monkeypatch.setattr(settings, "jwt_secret", secret)
     now = int(time.time())
 
-    for claim_key in ("sub", "user_id", "userId"):
-        token = make_hs256_jwt({claim_key: seed.school_admin_id, "exp": now + 300}, secret)
-        resp = client.get("/api/admin/study-groups", headers={"Authorization": f"Bearer {token}"})
-        assert resp.status_code == 200
+    # Chỉ chấp nhận chuẩn claim "sub" thống nhất với auth/dependencies.py
+    token = make_hs256_jwt({"sub": seed.school_admin_id, "exp": now + 300}, secret)
+    resp = client.get("/api/admin/study-groups", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+
+    # Token không có "sub" (dùng user_id / userId cũ) phải bị từ chối
+    for legacy_key in ("user_id", "userId"):
+        legacy_token = make_hs256_jwt({legacy_key: seed.school_admin_id, "exp": now + 300}, secret)
+        legacy_resp = client.get(
+            "/api/admin/study-groups", headers={"Authorization": f"Bearer {legacy_token}"}
+        )
+        assert legacy_resp.status_code == 401
+        assert legacy_resp.json()["errorCode"] == "INVALID_TOKEN"
+
+    # Token bị thu hồi sau khi logout phải bị chặn ngay 401 TOKEN_REVOKED
+    revoke_token(token, now + 300)
+    try:
+        revoked_resp = client.get(
+            "/api/admin/study-groups", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert revoked_resp.status_code == 401
+        assert revoked_resp.json()["errorCode"] == "TOKEN_REVOKED"
+    finally:
+        clear_revoked_tokens()
 
     bad_sig = make_hs256_jwt({"sub": seed.school_admin_id, "exp": now + 300}, "wrong-secret")
     assert client.get("/api/admin/study-groups", headers={"Authorization": f"Bearer {bad_sig}"}).status_code == 401
@@ -125,17 +147,25 @@ def test_jwt_rejects_alg_none_missing_exp_and_non_finite_exp(
         assert resp.json()["errorCode"] == "INVALID_TOKEN"
 
 
-def test_dev_header_fallback_disabled_and_weak_jwt_rejected_in_production(
+def test_dev_header_fallback_disabled_in_development_and_production(
     api_env: tuple[TestClient, SeedData],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client, seed = api_env
-    monkeypatch.setattr(settings, "app_env", "production")
-    monkeypatch.setattr(settings, "allow_dev_user_header", False)
+    # [P0] Chặn tuyệt đối X-User-Id ở cả development lẫn production (kể cả khi allow_dev_user_header=True)
+    for env_name in ("development", "production"):
+        monkeypatch.setattr(settings, "app_env", env_name)
+        resp = client.get("/api/admin/study-groups", headers={"X-User-Id": seed.school_admin_id})
+        assert resp.status_code == 401
+        assert resp.json()["errorCode"] == "UNAUTHORIZED"
 
-    resp = client.get("/api/admin/study-groups", headers={"X-User-Id": seed.school_admin_id})
-    assert resp.status_code == 401
-    assert resp.json()["errorCode"] == "UNAUTHORIZED"
+    with pytest.raises(ValidationError):
+        Settings(
+            app_env="development",
+            database_url="postgresql://postgres:postgres@localhost:5432/studyconnect",
+            jwt_secret_key="a" * 32,
+            allow_dev_user_header=True,
+        )
 
     with pytest.raises(ValidationError):
         Settings(

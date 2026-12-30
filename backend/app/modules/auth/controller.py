@@ -1,11 +1,15 @@
 from typing import Any
 
 from fastapi import APIRouter, Depends, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+import jwt
 from psycopg_pool import ConnectionPool
 
 from app.config.db import get_db_pool
+from app.config.env import settings
 from app.modules.auth import service
 from app.modules.auth.dependencies import get_current_user
+from app.modules.auth.revocation import revoke_token
 from app.modules.auth.schemas import (
     LoginRequest,
     RegisterRequest,
@@ -14,6 +18,7 @@ from app.modules.auth.schemas import (
 )
 
 router = APIRouter()
+_optional_bearer = HTTPBearer(auto_error=False)
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
@@ -70,8 +75,25 @@ def login(
 
 
 @router.post("/logout", status_code=status.HTTP_200_OK)
-def logout() -> dict[str, object]:
-    """Endpoint logout nhẹ cho mô hình JWT stateless ở giai đoạn MVP."""
+def logout(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_optional_bearer),
+) -> dict[str, object]:
+    """[FR-AUTH-04] Đăng xuất và thu hồi ngay Bearer token hiện tại trong phiên máy chủ."""
+    if credentials is not None and credentials.scheme.lower() == "bearer":
+        token = credentials.credentials.strip()
+        if token:
+            try:
+                decoded = jwt.decode(
+                    token,
+                    settings.jwt_secret_key,
+                    algorithms=[settings.jwt_algorithm],
+                    options={"require": ["exp", "sub"]},
+                )
+                exp_val = decoded.get("exp")
+                if isinstance(exp_val, (int, float)):
+                    revoke_token(token, float(exp_val))
+            except jwt.PyJWTError:
+                pass
     return {
         "success": True,
         "message": "Đăng xuất thành công.",
