@@ -272,7 +272,7 @@ def create_admin_audit_log(
     actor_id: str,
     action: str,
     group_id: str,
-    reason: str,
+    reason: str | None,
     metadata: dict[str, Any],
 ) -> None:
     connection.execute(
@@ -282,3 +282,70 @@ def create_admin_audit_log(
         """,
         (actor_id, action, group_id, reason, json.dumps(metadata)),
     )
+
+
+def lock_group_for_admin_action(
+    connection: Connection[Any], group_id: str
+) -> dict[str, Any] | None:
+    """Khóa dòng phòng học để Admin thực hiện lock / unlock / archive (FOR UPDATE)."""
+    row = connection.execute(
+        """
+        SELECT group_id::text, name, department_id::text, status::text, max_members
+        FROM study_groups
+        WHERE group_id = %s::uuid
+        FOR UPDATE
+        """,
+        (group_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    return {
+        "groupId": str(row[0]),
+        "name": str(row[1]),
+        "departmentId": str(row[2]) if row[2] is not None else None,
+        "status": str(row[3]),
+        "maxMembers": int(row[4]),
+    }
+
+
+def set_group_locked(connection: Connection[Any], group_id: str) -> Any:
+    row = connection.execute(
+        """
+        UPDATE study_groups
+        SET status = 'Locked'::group_status, updated_at = NOW()
+        WHERE group_id = %s::uuid
+        RETURNING updated_at
+        """,
+        (group_id,),
+    ).fetchone()
+    return row[0] if row else None
+
+
+def set_group_unlocked(
+    connection: Connection[Any], group_id: str, new_status: str
+) -> Any:
+    row = connection.execute(
+        """
+        UPDATE study_groups
+        SET status = %s::group_status, updated_at = NOW()
+        WHERE group_id = %s::uuid
+        RETURNING updated_at
+        """,
+        (new_status, group_id),
+    ).fetchone()
+    return row[0] if row else None
+
+
+def set_group_archived_by_admin(connection: Connection[Any], group_id: str) -> Any:
+    row = connection.execute(
+        """
+        UPDATE study_groups
+        SET status = 'Archived'::group_status,
+            archived_at = NOW(),
+            updated_at = NOW()
+        WHERE group_id = %s::uuid
+        RETURNING archived_at
+        """,
+        (group_id,),
+    ).fetchone()
+    return row[0] if row else None

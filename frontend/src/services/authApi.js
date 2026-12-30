@@ -95,11 +95,26 @@ export function getPendingOtpEmail() {
 }
 
 /**
- * POST /api/auth/register (API contract mục A1)
- * { email, full_name, password } — student_code / department_id là tùy chọn, form Figma A02 không có.
+ * POST /api/auth/register (FR-AUTH-01, OPEN-10, AC-01)
+ * { email, full_name, password, student_code?, department_id?, major? }
  */
-export async function registerUser({ email, fullName, password }) {
+export async function registerUser({
+  email,
+  fullName,
+  password,
+  studentCode = '',
+  departmentId = '',
+  major = '',
+}) {
   const normalizedEmail = email.trim().toLowerCase()
+  const requestBody = {
+    email: normalizedEmail,
+    full_name: fullName.trim(),
+    password,
+  }
+  if (studentCode.trim()) requestBody.student_code = studentCode.trim()
+  if (departmentId.trim()) requestBody.department_id = departmentId.trim()
+  if (major.trim()) requestBody.major = major.trim()
 
   const result = USE_MOCK_API
     ? await mockDelay().then(() => ({
@@ -109,15 +124,34 @@ export async function registerUser({ email, fullName, password }) {
       }))
     : await requestJson('/api/auth/register', {
         method: 'POST',
-        body: {
-          email: normalizedEmail,
-          full_name: fullName.trim(),
-          password,
-        },
+        body: requestBody,
       })
 
   savePendingOtpEmail(normalizedEmail)
   return result
+}
+
+export async function fetchRegisterDepartments() {
+  if (USE_MOCK_API) {
+    return [
+      { departmentId: '11111111-1111-4111-8111-111111111101', code: 'CNTT', name: 'Công nghệ thông tin' },
+      { departmentId: '11111111-1111-4111-8111-111111111102', code: 'TOAN', name: 'Toán - Tin học' },
+    ]
+  }
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/study-groups/departments`, {
+      headers: { Accept: 'application/json' },
+    })
+    const payload = await res.json().catch(() => null)
+    const list = Array.isArray(payload?.data) ? payload.data : []
+    return list.map((d) => ({
+      departmentId: String(d.departmentId || d.department_id || d.id || ''),
+      code: d.code || '',
+      name: d.name || '',
+    }))
+  } catch {
+    return []
+  }
 }
 
 /**
@@ -284,4 +318,65 @@ export function clearAuthSession() {
   if (typeof window === 'undefined') return
   window.localStorage.removeItem(AUTH_TOKEN_KEY)
   window.localStorage.removeItem(AUTH_USER_KEY)
+}
+
+/** [FR-AUTH-04] Đăng xuất: gọi POST /api/auth/logout đồng bộ và xóa token ở client. */
+export async function logoutUser() {
+  const session = getAuthSession()
+  const token = session?.accessToken || session?.token || ''
+  clearAuthSession()
+  if (USE_MOCK_API || !token) return
+  try {
+    await fetch(`${API_BASE_URL}/api/auth/logout`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+    })
+  } catch {
+    // Bỏ qua lỗi mạng khi đã xóa phiên cục bộ
+  }
+}
+
+/**
+ * [NFR-SEC-02] Đồng bộ vai trò & thông tin tài khoản thật từ GET /api/auth/me
+ * để ngăn chỉnh sửa localStorage (UI spoofing vai trò Admin).
+ */
+export async function syncAuthSessionFromServer(signal) {
+  const session = getAuthSession()
+  const token = session?.accessToken || session?.token || ''
+  if (USE_MOCK_API || !token) return session
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/auth/me`, {
+      method: 'GET',
+      signal,
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+    })
+    if (res.status === 401 || res.status === 403) {
+      clearAuthSession()
+      return null
+    }
+    if (!res.ok) return session
+    const payload = await res.json().catch(() => null)
+    const serverUser = payload?.data
+    if (!serverUser?.id) return session
+    const syncedUser = {
+      ...(session.user || {}),
+      id: String(serverUser.id),
+      userId: String(serverUser.id),
+      email: serverUser.email || session.user?.email || '',
+      fullName: serverUser.full_name || serverUser.fullName || session.user?.fullName || '',
+      role: serverUser.role || 'Student',
+      facultyId: serverUser.faculty_id ?? serverUser.facultyId ?? null,
+      status: serverUser.status || 'Active',
+    }
+    saveAuthSession({ accessToken: token, user: syncedUser })
+    return { accessToken: token, user: syncedUser }
+  } catch {
+    return session
+  }
 }

@@ -7,7 +7,7 @@ import uuid
 import bcrypt
 import jwt
 from psycopg import Connection
-from psycopg.errors import UniqueViolation
+from psycopg.errors import ForeignKeyViolation, UniqueViolation
 from psycopg_pool import ConnectionPool
 
 from app.config.env import settings
@@ -184,6 +184,27 @@ def register_user(pool: ConnectionPool, payload: RegisterRequest) -> dict[str, A
                 ).fetchone()
                 user_id = str(user_row[0])
 
+                # [FR-AUTH-01, OPEN-10, AC-01] Lưu MSSV & Khoa/Ngành tự khai báo khi đăng ký
+                if (
+                    payload.student_code is not None
+                    or payload.department_id is not None
+                    or payload.major is not None
+                ):
+                    connection.execute(
+                        """
+                        INSERT INTO student_profiles (
+                            user_id, student_code, department_id, major
+                        )
+                        VALUES (%s, %s, %s, %s)
+                        """,
+                        (
+                            user_row[0],
+                            payload.student_code,
+                            payload.department_id,
+                            payload.major,
+                        ),
+                    )
+
                 connection.execute(
                     """
                     INSERT INTO email_otps (user_id, otp_code_hash, expires_at)
@@ -191,7 +212,20 @@ def register_user(pool: ConnectionPool, payload: RegisterRequest) -> dict[str, A
                     """,
                     (user_row[0], otp_code_hash, settings.otp_ttl_minutes),
                 )
+        except ForeignKeyViolation as error:
+            raise AppError(
+                400,
+                "INVALID_DEPARTMENT",
+                "Khoa/Bộ môn (department_id) không tồn tại.",
+            ) from error
         except UniqueViolation as error:
+            constraint = getattr(getattr(error, "diag", None), "constraint_name", "") or ""
+            if "student_code" in constraint or "student_profiles" in constraint:
+                raise AppError(
+                    409,
+                    "STUDENT_CODE_ALREADY_EXISTS",
+                    "Mã số sinh viên này đã được đăng ký.",
+                ) from error
             raise AppError(
                 409,
                 "EMAIL_ALREADY_REGISTERED",

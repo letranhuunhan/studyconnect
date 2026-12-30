@@ -1,5 +1,6 @@
 import {
   Archive,
+  BarChart3,
   BookOpen,
   ClipboardCheck,
   Flag,
@@ -7,17 +8,24 @@ import {
   HeartHandshake,
   KeyRound,
   LogIn,
+  LogOut,
   Menu,
   Plus,
+  ScrollText,
   Search,
+  User,
   UserCog,
   UserPlus,
   X,
 } from 'lucide-react'
-import { useState } from 'react'
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useTheme } from '../context/ThemeContext'
-import { getAuthSession } from '../services/authApi'
+import {
+  getAuthSession,
+  logoutUser,
+  syncAuthSessionFromServer,
+} from '../services/authApi'
 import NotificationDropdown from './NotificationDropdown'
 
 const workspaceNavItems = [
@@ -35,6 +43,12 @@ const authNavItems = [
 
 // Mục quản trị: chỉ hiện với vai trò quản trị tương ứng (server vẫn kiểm tra quyền)
 const adminNavItems = [
+  {
+    to: '/admin/dashboard',
+    label: 'Dashboard thống kê',
+    icon: BarChart3,
+    roles: ['SchoolAdmin', 'DepartmentAdmin'],
+  },
   {
     to: '/admin/rooms/approval',
     label: 'Duyệt phòng',
@@ -59,6 +73,12 @@ const adminNavItems = [
     icon: Flag,
     roles: ['Moderator', 'DepartmentAdmin', 'SchoolAdmin'],
   },
+  {
+    to: '/admin/audit-logs',
+    label: 'Nhật ký hệ thống',
+    icon: ScrollText,
+    roles: ['SchoolAdmin', 'DepartmentAdmin'],
+  },
 ]
 
 const ROUTE_BREADCRUMBS = {
@@ -68,16 +88,20 @@ const ROUTE_BREADCRUMBS = {
   '/login': 'Tài khoản  /  Đăng nhập',
   '/register': 'Tài khoản  /  Đăng ký',
   '/verify-otp': 'Tài khoản  /  Xác thực OTP',
+  '/admin/dashboard': 'Quản trị  /  Dashboard thống kê',
+  '/admin/audit-logs': 'Quản trị  /  Nhật ký hệ thống',
   '/admin/rooms/approval': 'Quản trị  /  Duyệt phòng',
   '/admin/rooms/lifecycle': 'Quản trị  /  Quản lý & Lưu trữ phòng',
   '/admin/accounts': 'Quản trị  /  Tài khoản',
   '/moderation/reports': 'Kiểm duyệt  /  Báo cáo',
   '/reports/me': 'Tài khoản  /  Báo cáo của tôi',
+  '/profile': 'Tài khoản  /  Hồ sơ cá nhân',
 }
 // Trang có tham số (:roomId) không khớp khóa cố định ở trên nên nhận diện bằng biểu thức chính quy
 const DYNAMIC_BREADCRUMBS = [
   { pattern: /^\/rooms\/[^/]+\/schedule$/, label: 'Cộng đồng  /  Lịch rảnh nhóm' },
   { pattern: /^\/rooms\/[^/]+\/call$/, label: 'Cộng đồng  /  Video call' },
+  { pattern: /^\/members\/[^/]+$/, label: 'Cộng đồng  /  Hồ sơ thành viên' },
   {
     pattern: /^\/rooms\/[^/]+\/contributions$/,
     label: ROUTE_BREADCRUMBS['/contributions'],
@@ -93,10 +117,29 @@ function getBreadcrumb(pathname) {
 export default function Layout() {
   const { isDark, setTheme } = useTheme()
   const location = useLocation()
+  const navigate = useNavigate()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [, setSessionTick] = useState(0)
 
   const session = getAuthSession()
   const hasToken = Boolean(session?.accessToken || session?.token)
+
+  useEffect(() => {
+    if (!hasToken) return undefined
+    const controller = new AbortController()
+    syncAuthSessionFromServer(controller.signal).then(() => {
+      if (!controller.signal.aborted) {
+        setSessionTick((tick) => tick + 1)
+      }
+    })
+    return () => controller.abort()
+  }, [hasToken])
+
+  async function handleLogout() {
+    setMobileMenuOpen(false)
+    await logoutUser()
+    navigate('/login', { replace: true })
+  }
   const displayName = session?.user?.fullName || 'Sinh viên HCMUS'
   const roleLabel = session?.user?.role || 'Sinh viên'
   const visibleAdminNavItems = adminNavItems.filter((item) =>
@@ -188,20 +231,41 @@ export default function Layout() {
           <span className="px-1 text-[11px] font-bold uppercase leading-[15px] tracking-wider text-ulc-secondary dark:text-ulc-dark-secondary">
             Tài khoản
           </span>
-          {authNavItems.map((item) => {
-            const Icon = item.icon
-            return (
+          {hasToken ? (
+            <>
               <NavLink
-                key={item.to}
-                to={item.to}
+                to="/profile"
                 onClick={() => setMobileMenuOpen(false)}
                 className={getSidebarLinkClass}
               >
-                <Icon className="h-[18px] w-[18px] shrink-0" />
-                <span>{item.label}</span>
+                <User className="h-[18px] w-[18px] shrink-0" />
+                <span>Hồ sơ của tôi</span>
               </NavLink>
-            )
-          })}
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="flex w-full items-center gap-2.5 rounded-ulc-sm px-2.5 py-2.5 text-left text-sm font-medium leading-[19px] text-ulc-danger transition-colors hover:bg-ulc-danger-bg dark:text-ulc-dark-danger dark:hover:bg-ulc-dark-danger-bg"
+              >
+                <LogOut className="h-[18px] w-[18px] shrink-0" />
+                <span>Đăng xuất</span>
+              </button>
+            </>
+          ) : (
+            authNavItems.map((item) => {
+              const Icon = item.icon
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={getSidebarLinkClass}
+                >
+                  <Icon className="h-[18px] w-[18px] shrink-0" />
+                  <span>{item.label}</span>
+                </NavLink>
+              )
+            })
+          )}
         </div>
       </nav>
 

@@ -6,7 +6,10 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from app.exceptions import AppError
-from app.modules.students.schemas import StudentProfileUpdateRequest
+from app.modules.students.schemas import (
+    PrivacySettingsUpdateRequest,
+    StudentProfileUpdateRequest,
+)
 
 DEFAULT_PRIVACY_SETTINGS: dict[str, bool] = {
     "show_student_code": False,
@@ -37,6 +40,18 @@ def _serialize_privacy_settings(raw: object) -> dict[str, bool]:
     }
 
 
+def _derive_contribution_label(avg_score: float | None) -> str:
+    if avg_score is None:
+        return "Chưa có đánh giá"
+    if avg_score >= 4.5:
+        return "Xuất sắc"
+    if avg_score >= 3.5:
+        return "Tích cực"
+    if avg_score >= 2.5:
+        return "Đóng góp tốt"
+    return "Cần cố gắng"
+
+
 def _format_profile_row(
     *,
     user_id: object,
@@ -45,32 +60,58 @@ def _format_profile_row(
     avatar_url: str | None,
     student_code: str | None,
     department_id: object | None,
+    department_name: str | None = None,
     major: str | None,
     cohort_year: int | None,
     bio: str | None,
     privacy_settings: object,
     updated_at: datetime | None,
+    avg_contribution_score: float | None = None,
+    is_owner_or_admin: bool = True,
 ) -> dict[str, object]:
-    """Chuẩn hóa dữ liệu hồ sơ sinh viên trả về cho Frontend (T-08)."""
-    return {
+    """Chuẩn hóa dữ liệu hồ sơ sinh viên trả về cho Frontend (T-08) kèm lọc quyền riêng tư (FR-PROFILE-03, NFR-SEC-04)."""
+    merged_privacy = _merge_privacy_settings(privacy_settings)
+    base: dict[str, object] = {
         "userId": str(user_id),
-        "email": email,
         "fullName": full_name,
         "avatarUrl": avatar_url,
-        "studentCode": student_code,
         "departmentId": str(department_id) if department_id is not None else None,
+        "departmentName": department_name,
         "major": major,
         "cohortYear": cohort_year,
-        "bio": bio,
-        "privacySettings": _serialize_privacy_settings(privacy_settings),
+        "contributionLabel": _derive_contribution_label(avg_contribution_score),
+        "averageContributionScore": (
+            round(float(avg_contribution_score), 2)
+            if avg_contribution_score is not None
+            else None
+        ),
         "updatedAt": updated_at.isoformat() if updated_at is not None else None,
     }
+    if is_owner_or_admin:
+        base["email"] = email
+        base["studentCode"] = student_code
+        base["bio"] = bio
+        base["privacySettings"] = _serialize_privacy_settings(merged_privacy)
+        return base
+
+    # [FR-PROFILE-03, NFR-SEC-04] Người xem khác: không lộ email cá nhân; ẩn MSSV / bio theo privacy_settings
+    if merged_privacy["show_student_code"]:
+        base["studentCode"] = student_code
+    if merged_privacy["show_bio"]:
+        base["bio"] = bio
+    return base
 
 
-def get_profile_by_id(pool: ConnectionPool, student_id: UUID) -> dict[str, object]:
+def get_profile_by_id(
+    pool: ConnectionPool,
+    student_id: UUID,
+    *,
+    viewer_id: UUID | str | None = None,
+    viewer_role: str | None = None,
+) -> dict[str, object]:
     """
-    [SRS/FR-PROFILE-01..04, OPEN-10] Lấy thông tin hồ sơ sinh viên từ PostgreSQL
-    (kết hợp bảng users và student_profiles).
+    [SRS/FR-PROFILE-01..04, OPEN-10, NFR-SEC-04] Lấy thông tin hồ sơ sinh viên từ PostgreSQL
+    (kết hợp bảng users, student_profiles và departments), áp dụng lọc quyền riêng tư theo người xem.
     """
     with pool.connection() as connection:
         row = connection.execute(
@@ -86,13 +127,29 @@ def get_profile_by_id(pool: ConnectionPool, student_id: UUID) -> dict[str, objec
                 sp.cohort_year,
                 sp.bio,
                 sp.privacy_settings,
-                COALESCE(sp.updated_at, u.updated_at) AS updated_at
+                COALESCE(sp.updated_at, u.updated_at) AS updated_at,
+                d.name AS department_name
             FROM users u
             LEFT JOIN student_profiles sp ON sp.user_id = u.user_id
+            LEFT JOIN departments d ON d.department_id = sp.department_id
             WHERE u.user_id = %s
             """,
             (student_id,),
         ).fetchone()
+
+        contrib_row = connection.execute(
+            """
+            SELECT AVG(final_score)::float
+            FROM contribution_metrics
+            WHERE user_id = %s
+            """,
+            (student_id,),
+        ).fetchone()
+        avg_score = (
+            float(contrib_row[0])
+            if contrib_row is not None and contrib_row[0] is not None
+            else None
+        )
 
     if row is None:
         raise AppError(
@@ -100,6 +157,12 @@ def get_profile_by_id(pool: ConnectionPool, student_id: UUID) -> dict[str, objec
             "STUDENT_NOT_FOUND",
             "Không tìm thấy hồ sơ sinh viên.",
         )
+
+    is_owner_or_admin = (
+        viewer_id is None
+        or str(viewer_id) == str(student_id)
+        or viewer_role == "SchoolAdmin"
+    )
 
     return _format_profile_row(
         user_id=row[0],
@@ -113,7 +176,58 @@ def get_profile_by_id(pool: ConnectionPool, student_id: UUID) -> dict[str, objec
         bio=row[8],
         privacy_settings=row[9],
         updated_at=row[10],
+        department_name=row[11] if len(row) > 11 else None,
+        avg_contribution_score=avg_score,
+        is_owner_or_admin=is_owner_or_admin,
     )
+
+
+def update_privacy_by_id(
+    pool: ConnectionPool,
+    student_id: UUID,
+    payload: PrivacySettingsUpdateRequest,
+) -> dict[str, bool]:
+    """[SRS/FR-PROFILE-03..04] Cập nhật riêng thiết lập ẩn/hiện quyền riêng tư của sinh viên."""
+    with pool.connection() as connection:
+        with connection.transaction():
+            user_row = connection.execute(
+                "SELECT user_id FROM users WHERE user_id = %s FOR UPDATE",
+                (student_id,),
+            ).fetchone()
+            if user_row is None:
+                raise AppError(404, "STUDENT_NOT_FOUND", "Không tìm thấy hồ sơ sinh viên.")
+
+            existing_profile = connection.execute(
+                "SELECT privacy_settings FROM student_profiles WHERE user_id = %s FOR UPDATE",
+                (student_id,),
+            ).fetchone()
+            next_privacy = _merge_privacy_settings(
+                existing_profile[0] if existing_profile else None
+            )
+
+            if payload.privacy_settings is not None:
+                ps_fields = payload.privacy_settings.model_fields_set
+                if "show_student_code" in ps_fields:
+                    next_privacy["show_student_code"] = payload.privacy_settings.show_student_code
+                if "show_bio" in ps_fields:
+                    next_privacy["show_bio"] = payload.privacy_settings.show_bio
+            if payload.show_student_code is not None:
+                next_privacy["show_student_code"] = payload.show_student_code
+            if payload.show_bio is not None:
+                next_privacy["show_bio"] = payload.show_bio
+
+            connection.execute(
+                """
+                INSERT INTO student_profiles (user_id, privacy_settings, updated_at)
+                VALUES (%s, %s, NOW())
+                ON CONFLICT (user_id) DO UPDATE SET
+                    privacy_settings = EXCLUDED.privacy_settings,
+                    updated_at = NOW()
+                """,
+                (student_id, Jsonb(next_privacy)),
+            )
+
+    return _serialize_privacy_settings(next_privacy)
 
 
 def update_profile_by_id(

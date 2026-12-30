@@ -11,6 +11,7 @@ import {
   PAGE_LIMIT,
   SYSTEM_ROLE,
   SYSTEM_ROLE_LABELS,
+  createStaffAccount,
   fetchAdminUsers,
   fetchDepartments,
   revokeUserRole,
@@ -115,6 +116,213 @@ function RoleBadge({ assignment }) {
   }
   if (assignment.assignedCategory) parts.push(categoryLabel(assignment.assignedCategory))
   return <span className={BADGE_CLASS}>{parts.join(' · ')}</span>
+}
+
+// Hộp thoại tạo mới tài khoản quản trị (Admin khoa / Người kiểm duyệt - FR-ADMIN-01)
+function CreateStaffDialog({ departments, onCancel, onCreated }) {
+  const [email, setEmail] = useState('')
+  const [fullName, setFullName] = useState('')
+  const [password, setPassword] = useState('')
+  const [role, setRole] = useState(SYSTEM_ROLE.DEPARTMENT_ADMIN)
+  const [departmentIds, setDepartmentIds] = useState([])
+  const [assignedCategory, setAssignedCategory] = useState('')
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    function handleKeyDown(event) {
+      if (event.key === 'Escape' && !isSubmitting) onCancel()
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [isSubmitting, onCancel])
+
+  function toggleDept(deptId) {
+    setDepartmentIds((prev) =>
+      prev.includes(deptId) ? prev.filter((id) => id !== deptId) : [...prev, deptId],
+    )
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault()
+    if (!email.trim() || !fullName.trim() || password.length < 8) {
+      setError('Vui lòng nhập đầy đủ email trường, họ tên và mật khẩu tối thiểu 8 ký tự.')
+      return
+    }
+    if (role === SYSTEM_ROLE.DEPARTMENT_ADMIN && departmentIds.length === 0) {
+      setError('Admin khoa bắt buộc phải chọn ít nhất 1 khoa phụ trách.')
+      return
+    }
+    setIsSubmitting(true)
+    setError('')
+    try {
+      const created = await createStaffAccount({
+        email,
+        fullName,
+        password,
+        role,
+        departmentIds,
+        assignedCategory,
+      })
+      onCreated(created, `Đã tạo tài khoản ${SYSTEM_ROLE_LABELS[role]} cho ${email.trim().toLowerCase()}.`)
+    } catch (err) {
+      setError(err?.message || 'Không thể tạo tài khoản quản trị.')
+      setIsSubmitting(false)
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="create-staff-title">
+      <div
+        className="absolute inset-0 bg-[rgba(5,9,18,0.48)] dark:bg-[rgba(5,9,18,0.72)]"
+        onClick={isSubmitting ? undefined : onCancel}
+      />
+      <form
+        onSubmit={handleSubmit}
+        className="ulc-card relative z-10 flex max-h-[90vh] w-full max-w-lg flex-col gap-4 overflow-y-auto p-6"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <h2 id="create-staff-title" className={`text-lg font-semibold ${STRONG_TEXT_CLASS}`}>
+            Tạo tài khoản quản trị (FR-ADMIN-01)
+          </h2>
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={isSubmitting}
+            aria-label="Đóng"
+            className={`-mr-2 -mt-1 rounded-ulc-control px-2 text-xl leading-none ${MUTED_TEXT_CLASS} hover:text-ulc-text dark:hover:text-ulc-dark-text`}
+          >
+            ×
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+          <div className="flex flex-col gap-1 sm:col-span-2">
+            <label htmlFor="staff-email" className={`font-semibold ${STRONG_TEXT_CLASS}`}>
+              Email trường *
+            </label>
+            <input
+              id="staff-email"
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              disabled={isSubmitting}
+              placeholder="VD: admin.cntt@hcmus.edu.vn"
+              className="ulc-input py-2.5 text-xs"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="staff-fullname" className={`font-semibold ${STRONG_TEXT_CLASS}`}>
+              Họ và tên *
+            </label>
+            <input
+              id="staff-fullname"
+              type="text"
+              required
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              disabled={isSubmitting}
+              placeholder="Nguyễn Văn A"
+              className="ulc-input py-2.5 text-xs"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="staff-password" className={`font-semibold ${STRONG_TEXT_CLASS}`}>
+              Mật khẩu tạm (≥ 8 ký tự) *
+            </label>
+            <input
+              id="staff-password"
+              type="password"
+              required
+              minLength={8}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              disabled={isSubmitting}
+              placeholder="Tối thiểu 8 ký tự"
+              className="ulc-input py-2.5 text-xs"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="staff-role" className={`font-semibold ${STRONG_TEXT_CLASS}`}>
+              Vai trò *
+            </label>
+            <select
+              id="staff-role"
+              value={role}
+              onChange={(e) => setRole(e.target.value)}
+              disabled={isSubmitting}
+              className="ulc-select py-2.5 text-xs"
+            >
+              {ASSIGNABLE_ROLES.map((r) => (
+                <option key={r} value={r}>
+                  {SYSTEM_ROLE_LABELS[r]}
+                </option>
+              ))}
+            </select>
+          </div>
+          {role === SYSTEM_ROLE.MODERATOR && (
+            <div className="flex flex-col gap-1">
+              <label htmlFor="staff-category" className={`font-semibold ${STRONG_TEXT_CLASS}`}>
+                Chuyên mục hàng đợi (tùy chọn)
+              </label>
+              <select
+                id="staff-category"
+                value={assignedCategory}
+                onChange={(e) => setAssignedCategory(e.target.value)}
+                disabled={isSubmitting}
+                className="ulc-select py-2.5 text-xs"
+              >
+                <option value="">Tất cả chuyên mục</option>
+                {MODERATOR_CATEGORIES.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-col gap-1.5 text-xs">
+          <span className={`font-semibold ${STRONG_TEXT_CLASS}`}>
+            Phạm vi Khoa phụ trách {role === SYSTEM_ROLE.DEPARTMENT_ADMIN ? '*' : '(để trống = toàn trường)'}
+          </span>
+          <div className="grid max-h-36 grid-cols-1 gap-1.5 overflow-y-auto rounded-ulc-md border border-ulc-border bg-ulc-muted/50 p-2.5 dark:border-ulc-dark-border dark:bg-ulc-dark-muted/50 sm:grid-cols-2">
+            {departments.map((dept) => {
+              const id = String(dept.departmentId || dept.id)
+              return (
+                <label key={id} className={`flex cursor-pointer items-center gap-2 ${STRONG_TEXT_CLASS}`}>
+                  <input
+                    type="checkbox"
+                    checked={departmentIds.includes(id)}
+                    onChange={() => toggleDept(id)}
+                    disabled={isSubmitting}
+                  />
+                  <span className="truncate">{dept.name}</span>
+                </label>
+              )
+            })}
+          </div>
+        </div>
+
+        {error && (
+          <p role="alert" className="rounded-ulc-sm border border-ulc-danger/40 bg-ulc-danger-bg px-3 py-2 text-xs font-medium text-ulc-danger dark:border-ulc-dark-danger/40 dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger">
+            {error}
+          </p>
+        )}
+
+        <div className="flex justify-end gap-2 border-t border-ulc-border pt-3 dark:border-ulc-dark-border">
+          <button type="button" onClick={onCancel} disabled={isSubmitting} className="ulc-btn-secondary py-2 text-xs">
+            Hủy
+          </button>
+          <button type="submit" disabled={isSubmitting} className="ulc-btn-primary py-2 text-xs">
+            {isSubmitting ? 'Đang tạo...' : 'Tạo tài khoản'}
+          </button>
+        </div>
+      </form>
+    </div>
+  )
 }
 
 // Hộp thoại nhập lý do — bắt buộc hay không theo từng thao tác
@@ -787,6 +995,7 @@ export default function AccountManagementPage() {
   const [actionError, setActionError] = useState(null)
   const [notice, setNotice] = useState('')
   const [editTarget, setEditTarget] = useState(null)
+  const [showCreateStaff, setShowCreateStaff] = useState(false)
 
   const currentRole = session?.user?.role
   const currentEmail = session?.user?.email?.toLowerCase()
@@ -899,9 +1108,14 @@ export default function AccountManagementPage() {
             Khóa/mở khóa tài khoản vi phạm và phân công Admin khoa, Người kiểm duyệt.
           </p>
         </div>
-        <button type="button" className="ulc-btn-secondary" onClick={refresh}>
-          Tải lại
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="ulc-btn-primary text-xs" onClick={() => setShowCreateStaff(true)}>
+            + Tạo tài khoản quản trị
+          </button>
+          <button type="button" className="ulc-btn-secondary text-xs" onClick={refresh}>
+            Tải lại
+          </button>
+        </div>
       </header>
 
       {notice && (
@@ -958,6 +1172,18 @@ export default function AccountManagementPage() {
           onRevoke={(user, assignment) => {
             setActionError(null)
             setDialog({ kind: 'revoke', user, assignment })
+          }}
+        />
+      )}
+
+      {showCreateStaff && (
+        <CreateStaffDialog
+          departments={departments}
+          onCancel={() => setShowCreateStaff(false)}
+          onCreated={(_created, message) => {
+            setShowCreateStaff(false)
+            setNotice(message)
+            refresh()
           }}
         />
       )}

@@ -181,3 +181,29 @@ export async function revokeUserRole({ userId, assignmentId, reason }) {
   )
   return payload?.data
 }
+
+/**
+ * [FR-ADMIN-01] POST /api/admin/users/staff — Tạo mới tài khoản Admin khoa / Người kiểm duyệt.
+ */
+export async function createStaffAccount({
+  email,
+  fullName,
+  password,
+  role,
+  departmentIds = [],
+  assignedCategory = '',
+}) {
+  const payload = await requestApi(`${ADMIN_USERS_PATH}/staff`, {
+    method: 'POST',
+    body: {
+      email: (email || '').trim().toLowerCase(),
+      full_name: (fullName || '').trim(),
+      password,
+      role,
+      department_ids: departmentIds,
+      assigned_category:
+        role === SYSTEM_ROLE.MODERATOR ? assignedCategory || null : null,
+    },
+  })
+  return payload?.data
+}

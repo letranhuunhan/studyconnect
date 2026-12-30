@@ -50,11 +50,28 @@ def test_request_validation_error_returns_400_details() -> None:
 
 
 def test_storage_upload_route_is_mounted_without_empty_path_error() -> None:
-    """Kiểm tra POST /api/upload hoạt động và middleware từ chối file sai định dạng."""
+    """Kiểm tra POST /api/upload chặn 401 khi chưa đăng nhập và từ chối file sai định dạng khi đã auth."""
+    from app.modules.auth.dependencies import get_current_user
+
     with TestClient(fastapi_app) as client:
-        res = client.post(
+        unauth_res = client.post(
             "/api/upload",
             files={"file": ("note.txt", b"hello", "text/plain")},
         )
+    assert unauth_res.status_code == 401
+
+    fastapi_app.dependency_overrides[get_current_user] = lambda: {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "role": "Student",
+        "status": "Active",
+    }
+    try:
+        with TestClient(fastapi_app) as client:
+            res = client.post(
+                "/api/upload",
+                files={"file": ("note.txt", b"hello", "text/plain")},
+            )
+    finally:
+        fastapi_app.dependency_overrides.pop(get_current_user, None)
     assert res.status_code == 400
     assert res.json()["success"] is False

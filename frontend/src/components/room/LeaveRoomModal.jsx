@@ -1,15 +1,18 @@
 import { Loader2, LogOut, X } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 
 export default function LeaveRoomModal({
   isOpen,
   room,
+  currentUser,
   membership,
   waitlistCount,
   isLeaving,
   onClose,
   onConfirm,
 }) {
+  const [successorId, setSuccessorId] = useState('')
+
   useEffect(() => {
     if (!isOpen) return undefined
     const handleKeyDown = (event) => {
@@ -25,6 +28,9 @@ export default function LeaveRoomModal({
 
   const isLeader = membership?.groupRole === 'Leader'
   const isLastMember = Number(room.currentMembers) <= 1
+  const candidates = (Array.isArray(room.members) ? room.members : []).filter(
+    (m) => m?.id && String(m.id) !== String(currentUser?.id || ''),
+  )
 
   let extraNotice =
     'Bạn có thể tham gia lại phòng bất kỳ lúc nào khi phòng còn chỗ trống.'
@@ -33,7 +39,7 @@ export default function LeaveRoomModal({
       'Bạn là thành viên cuối cùng của phòng. Khi rời đi, phòng sẽ tự động chuyển sang trạng thái Lưu trữ (Archived).'
   } else if (isLeader) {
     extraNotice =
-      'Quyền Trưởng nhóm sẽ tự động chuyển giao cho Phó nhóm hoặc thành viên lâu năm nhất theo quy tắc kế nhiệm (BR-10).'
+      'Bạn có thể chỉ định người kế nhiệm bên dưới, hoặc bỏ trống để hệ thống tự chuyển cho Phó nhóm / thành viên lâu năm nhất (BR-10).'
   } else if (waitlistCount > 0) {
     extraNotice =
       'Suất trống sẽ được tự động giữ chỗ 24 giờ cho sinh viên vị trí #1 trong danh sách chờ (OPEN-02).'
@@ -79,6 +85,34 @@ export default function LeaveRoomModal({
           ? {extraNotice}
         </p>
 
+        {/* [FR-MEMBER-03, BR-10, AC-07] Cho phép Trưởng nhóm chọn người kế nhiệm trước khi rời phòng */}
+        {isLeader && !isLastMember && candidates.length > 0 && (
+          <div className="mt-4 flex flex-col gap-1.5">
+            <label
+              htmlFor="leave-successor-select"
+              className="text-xs font-semibold text-ulc-text dark:text-ulc-dark-text"
+            >
+              Chỉ định Trưởng nhóm kế nhiệm (tùy chọn)
+            </label>
+            <select
+              id="leave-successor-select"
+              value={successorId}
+              onChange={(event) => setSuccessorId(event.target.value)}
+              disabled={isLeaving}
+              className="ulc-select py-2 text-xs"
+            >
+              <option value="">
+                Tự động theo quy tắc BR-10 (Phó nhóm → lâu năm nhất)
+              </option>
+              {candidates.map((member) => (
+                <option key={member.id} value={member.id}>
+                  {member.fullName} ({member.role})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         <div className="mt-6 flex items-center justify-end gap-2.5">
           <button
             type="button"
@@ -90,7 +124,7 @@ export default function LeaveRoomModal({
           </button>
           <button
             type="button"
-            onClick={onConfirm}
+            onClick={() => onConfirm(successorId || null)}
             disabled={isLeaving}
             className="inline-flex items-center justify-center gap-1.5 rounded-ulc-control bg-ulc-danger-solid px-4 py-2.5 text-xs font-semibold leading-4 text-white transition-colors hover:bg-ulc-danger focus:outline-none focus:ring-2 focus:ring-ulc-danger/35 disabled:cursor-not-allowed disabled:opacity-60"
           >

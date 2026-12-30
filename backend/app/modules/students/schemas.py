@@ -18,6 +18,23 @@ class PrivacySettingsSchema(BaseModel):
     )
 
 
+class PrivacySettingsUpdateRequest(BaseModel):
+    """[SRS/FR-PROFILE-03..04] Schema cập nhật riêng phần quyền riêng tư hồ sơ."""
+
+    privacy_settings: PrivacySettingsSchema | None = Field(
+        default=None,
+        validation_alias=AliasChoices("privacy_settings", "privacySettings"),
+    )
+    show_student_code: bool | None = Field(
+        default=None,
+        validation_alias=AliasChoices("show_student_code", "showStudentCode"),
+    )
+    show_bio: bool | None = Field(
+        default=None,
+        validation_alias=AliasChoices("show_bio", "showBio"),
+    )
+
+
 class StudentProfileUpdateRequest(BaseModel):
     """[SRS/FR-PROFILE-01..04, OPEN-10] Schema cập nhật hồ sơ sinh viên khớp bảng users + student_profiles."""
 

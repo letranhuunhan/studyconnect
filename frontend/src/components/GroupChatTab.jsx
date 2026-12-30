@@ -2,6 +2,7 @@ import { Video } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import useGroupChatSocket from '../hooks/useGroupChatSocket'
+import ReportButton from './ReportModal'
 import {
   deleteGroupMessage,
   fetchGroupMessages,
@@ -509,6 +510,17 @@ function GroupChat({
                     busy={deletingId === getId(msg)}
                     onRecall={handleRecall}
                   />
+                )}
+                {!mine && !deleted && getId(msg) && (
+                  <div className="mt-1">
+                    <ReportButton
+                      targetType="Message"
+                      targetId={getId(msg)}
+                      targetLabel={`Tin nhắn của ${getSenderName(msg)}`}
+                      label="Báo cáo"
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-ulc-secondary transition-colors hover:text-ulc-danger dark:text-ulc-dark-secondary dark:hover:text-ulc-dark-danger"
+                    />
+                  </div>
                 )}
               </div>
             </div>

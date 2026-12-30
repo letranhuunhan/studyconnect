@@ -1,3 +1,10 @@
+import {
+  ALLOWED_EMAIL_DOMAINS,
+  API_BASE_URL,
+  clearAuthSession,
+  getAuthSession,
+} from "./authApi";
+
 export const ACCESS_TOKEN_STORAGE_KEY = "studyconnect_access_token";
 
 export interface PrivacySettings {
@@ -62,25 +69,28 @@ export class ApiError extends Error {
   }
 }
 
-// FR-PROFILE-00: Đọc base URL từ biến môi trường, không hard-code URL trong mã nguồn.
+export function getAllowedEmailDomains(): string[] {
+  return Array.isArray(ALLOWED_EMAIL_DOMAINS) ? ALLOWED_EMAIL_DOMAINS : [];
+}
+
 function getApiBaseUrl(): string {
-  const rawUrl = import.meta.env.VITE_API_BASE_URL;
-  if (!rawUrl || typeof rawUrl !== "string" || rawUrl.trim() === "") {
-    throw new ApiError(
-      "Thiếu cấu hình VITE_API_BASE_URL trong tệp môi trường (.env).",
-      0,
-      false
-    );
-  }
-  return rawUrl.trim().replace(/\/+$/, "");
+  const rawUrl = API_BASE_URL || import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
+  return String(rawUrl).trim().replace(/\/+$/, "");
+}
+
+function getBearerToken(): string {
+  const session = getAuthSession?.();
+  if (session?.accessToken) return String(session.accessToken);
+  if (session?.token) return String(session.token);
+  return localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY) || "";
 }
 
 function buildHeaders(includeJson = true): Record<string, string> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { Accept: "application/json" };
   if (includeJson) {
     headers["Content-Type"] = "application/json";
   }
-  const token = localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY);
+  const token = getBearerToken();
   if (token) {
     headers["Authorization"] = `Bearer ${token}`;
   }
@@ -109,6 +119,9 @@ async function parseHttpError(
   res: Response,
   fallbackMessage: string
 ): Promise<never> {
+  if (res.status === 401) {
+    clearAuthSession();
+  }
   let serverMessage: string | undefined;
 
   try {
@@ -121,7 +134,6 @@ async function parseHttpError(
       serverMessage = body.detail.trim();
     }
   } catch (parseErr) {
-    // Không nuốt lỗi parse nếu cần chẩn đoán; giữ thông báo mặc định theo HTTP status.
     void parseErr;
   }
 
@@ -162,7 +174,6 @@ async function executeRequest<T>(
   }
 
   const envelope = (await res.json()) as ApiEnvelope<T>;
-  // FR-PROFILE-00: Kiểm tra cờ res.success theo chuẩn JSON chung của team.
   if (typeof envelope?.success === "boolean" && !envelope.success) {
     throw new ApiError(
       envelope.message || fallbackErrorMessage,
@@ -174,60 +185,162 @@ async function executeRequest<T>(
   return envelope.data;
 }
 
-// FR-PROFILE-01: Lấy thông tin hồ sơ cá nhân hiện tại.
-export function fetchMyProfile(signal?: AbortSignal): Promise<MyProfileData> {
-  return executeRequest<MyProfileData>(
-    "/api/users/me",
-    {
-      method: "GET",
-      headers: buildHeaders(false),
-      signal,
-    },
-    "Không thể tải hồ sơ cá nhân."
-  );
+type RawProfile = Record<string, unknown>;
+type RawDept = Record<string, unknown>;
+
+function mapPrivacy(raw: unknown): PrivacySettings {
+  const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  return {
+    show_student_code: Boolean(obj.showStudentCode ?? obj.show_student_code ?? false),
+    show_bio: Boolean(obj.showBio ?? obj.show_bio ?? true),
+  };
+}
+
+function mapDepartments(rawList: unknown): DepartmentOption[] {
+  if (!Array.isArray(rawList)) return [];
+  return rawList
+    .map((item) => {
+      const d = (item || {}) as RawDept;
+      return {
+        department_id: String(d.departmentId ?? d.department_id ?? d.id ?? ""),
+        name: String(d.name ?? d.departmentName ?? ""),
+      };
+    })
+    .filter((d) => d.department_id !== "");
+}
+
+function mapMyProfile(raw: RawProfile, departments: DepartmentOption[] = []): MyProfileData {
+  const departmentId = (raw.departmentId ?? raw.department_id ?? null) as string | null;
+  const matchedDept = departments.find((d) => d.department_id === departmentId);
+  return {
+    id: String(raw.userId ?? raw.id ?? ""),
+    full_name: String(raw.fullName ?? raw.full_name ?? ""),
+    email: String(raw.email ?? ""),
+    student_code: (raw.studentCode ?? raw.student_code ?? null) as string | null,
+    department_id: departmentId,
+    department_name:
+      ((raw.departmentName ?? raw.department_name) as string | null) ??
+      matchedDept?.name ??
+      null,
+    major: (raw.major ?? null) as string | null,
+    cohort_year:
+      raw.cohortYear !== undefined && raw.cohortYear !== null
+        ? Number(raw.cohortYear)
+        : raw.cohort_year !== undefined && raw.cohort_year !== null
+          ? Number(raw.cohort_year)
+          : null,
+    bio: (raw.bio ?? null) as string | null,
+    privacy_settings: mapPrivacy(raw.privacySettings ?? raw.privacy_settings),
+    departments,
+  };
+}
+
+function mapMemberProfile(raw: RawProfile): MemberProfileData {
+  const result: MemberProfileData = {
+    id: String(raw.userId ?? raw.id ?? ""),
+    full_name: String(raw.fullName ?? raw.full_name ?? ""),
+    department_name: (raw.departmentName ?? raw.department_name ?? null) as string | null,
+    major: (raw.major ?? null) as string | null,
+    cohort_year:
+      raw.cohortYear !== undefined && raw.cohortYear !== null
+        ? Number(raw.cohortYear)
+        : raw.cohort_year !== undefined && raw.cohort_year !== null
+          ? Number(raw.cohort_year)
+          : null,
+  };
+  // FR-PROFILE-03: Giữ đúng quy ước ẩn key khi server lược bỏ trường riêng tư
+  if (
+    Object.prototype.hasOwnProperty.call(raw, "studentCode") ||
+    Object.prototype.hasOwnProperty.call(raw, "student_code")
+  ) {
+    result.student_code = (raw.studentCode ?? raw.student_code ?? null) as string | null;
+  }
+  if (Object.prototype.hasOwnProperty.call(raw, "bio")) {
+    result.bio = (raw.bio ?? null) as string | null;
+  }
+  return result;
+}
+
+// FR-PROFILE-01: Lấy thông tin hồ sơ cá nhân hiện tại + danh sách Khoa.
+export async function fetchMyProfile(signal?: AbortSignal): Promise<MyProfileData> {
+  const [rawProfile, rawDepts] = await Promise.all([
+    executeRequest<RawProfile>(
+      "/api/students/profile/me",
+      {
+        method: "GET",
+        headers: buildHeaders(false),
+        signal,
+      },
+      "Không thể tải hồ sơ cá nhân."
+    ),
+    executeRequest<RawDept[]>(
+      "/api/study-groups/departments",
+      {
+        method: "GET",
+        headers: buildHeaders(false),
+        signal,
+      },
+      "Không thể tải danh sách khoa."
+    ).catch(() => []),
+  ]);
+  return mapMyProfile(rawProfile, mapDepartments(rawDepts));
 }
 
 // FR-PROFILE-02: Cập nhật thông tin hồ sơ cá nhân.
-export function updateMyProfile(
+export async function updateMyProfile(
   payload: UpdateMyProfilePayload,
   signal?: AbortSignal
 ): Promise<MyProfileData> {
-  return executeRequest<MyProfileData>(
-    "/api/users/me",
+  const raw = await executeRequest<RawProfile>(
+    "/api/students/profile/me",
     {
       method: "PUT",
       headers: buildHeaders(true),
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        fullName: payload.full_name,
+        studentCode: payload.student_code,
+        departmentId: payload.department_id,
+        major: payload.major,
+        cohortYear: payload.cohort_year,
+        bio: payload.bio,
+      }),
       signal,
     },
     "Lưu hồ sơ thất bại."
   );
+  return mapMyProfile(raw);
 }
 
 // FR-PROFILE-04: Cập nhật cài đặt quyền riêng tư (show_student_code, show_bio).
-export function updateMyPrivacy(
+export async function updateMyPrivacy(
   privacySettings: PrivacySettings,
   signal?: AbortSignal
 ): Promise<PrivacySettings> {
-  return executeRequest<PrivacySettings>(
-    "/api/users/me/privacy",
+  const raw = await executeRequest<Record<string, unknown>>(
+    "/api/students/profile/me/privacy",
     {
       method: "PATCH",
       headers: buildHeaders(true),
-      body: JSON.stringify({ privacy_settings: privacySettings }),
+      body: JSON.stringify({
+        privacySettings: {
+          showStudentCode: privacySettings.show_student_code,
+          showBio: privacySettings.show_bio,
+        },
+      }),
       signal,
     },
     "Cập nhật quyền riêng tư thất bại."
   );
+  return mapPrivacy(raw);
 }
 
 // FR-PROFILE-03: Xem hồ sơ thành viên khác (đã được lọc trường riêng tư ở server).
-export function fetchMemberProfile(
+export async function fetchMemberProfile(
   userId: string,
   signal?: AbortSignal
 ): Promise<MemberProfileData> {
-  return executeRequest<MemberProfileData>(
-    `/api/users/${encodeURIComponent(userId)}`,
+  const raw = await executeRequest<RawProfile>(
+    `/api/students/profile/${encodeURIComponent(userId)}`,
     {
       method: "GET",
       headers: buildHeaders(false),
@@ -235,4 +348,5 @@ export function fetchMemberProfile(
     },
     "Không thể tải hồ sơ thành viên."
   );
+  return mapMemberProfile(raw);
 }
