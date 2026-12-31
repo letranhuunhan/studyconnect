@@ -98,3 +98,43 @@ class LoginRequest(BaseModel):
     @classmethod
     def normalize_email(cls, value: object) -> object:
         return value.strip().lower() if isinstance(value, str) else value
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email(cls, value: object) -> object:
+        return value.strip().lower() if isinstance(value, str) else value
+
+
+class ResetPasswordRequest(BaseModel):
+    email: EmailStr
+    otp: Annotated[
+        str,
+        Field(
+            pattern=r"^[0-9]{6}$",
+            validation_alias=AliasChoices("otp", "otp_code"),
+        ),
+    ]
+    new_password: Annotated[
+        str,
+        Field(
+            min_length=8,
+            max_length=72,
+            validation_alias=AliasChoices("new_password", "newPassword", "password"),
+        ),
+    ]
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email(cls, value: object) -> object:
+        return value.strip().lower() if isinstance(value, str) else value
+
+    @field_validator("new_password")
+    @classmethod
+    def limit_new_password_bytes(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Password must not exceed 72 UTF-8 bytes")
+        return value

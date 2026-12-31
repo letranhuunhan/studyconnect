@@ -1,4 +1,4 @@
-import { CheckCircle2, Eye, EyeOff, Lock, Pencil, ShieldCheck } from "lucide-react";
+import { Eye, EyeOff, Pencil, ShieldCheck } from "lucide-react";
 import {
   ChangeEvent,
   FormEvent,
@@ -11,7 +11,6 @@ import {
   ApiError,
   DepartmentOption,
   fetchMyProfile,
-  getAllowedEmailDomains,
   MyProfileData,
   PrivacySettings,
   updateMyPrivacy,
@@ -83,13 +82,6 @@ function getSafeErrorMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
-function formatMaskedStudentCode(code: string): string {
-  const clean = code.trim();
-  if (!clean) return "Chưa cập nhật";
-  if (clean.length <= 4) return "•".repeat(clean.length);
-  return `${"•".repeat(clean.length - 4)}${clean.slice(-4)}`;
-}
-
 export default function MyProfilePage() {
   // FR-PROFILE-01: Quản lý đủ 4 trạng thái hiển thị: loading | ready | empty | error.
   const [status, setStatus] = useState<ProfileViewStatus>("loading");
@@ -111,8 +103,6 @@ export default function MyProfilePage() {
   const [savedForm, setSavedForm] = useState<ProfileFormState>(EMPTY_FORM);
   const [privacy, setPrivacy] = useState<PrivacySettings>(DEFAULT_PRIVACY);
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
-
-  const allowedEmailDomains = getAllowedEmailDomains();
 
   const loadControllerRef = useRef<AbortController | null>(null);
   const actionControllerRef = useRef<AbortController | null>(null);
@@ -292,10 +282,6 @@ export default function MyProfilePage() {
         show_student_code: Boolean(confirmed.show_student_code),
         show_bio: Boolean(confirmed.show_bio),
       });
-      setFeedback({
-        type: "success",
-        message: "Đã cập nhật cài đặt quyền riêng tư.",
-      });
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
         return;
@@ -388,11 +374,6 @@ export default function MyProfilePage() {
     departmentName ||
     departments.find((d) => d.department_id === form.department_id)?.name ||
     "Chưa cập nhật khoa";
-  const heroSubtitleParts = [
-    displayDepartment,
-    form.major.trim() ? `Ngành ${form.major.trim()}` : null,
-    form.cohort_year.trim() ? `Khóa ${form.cohort_year.trim()}` : null,
-  ].filter(Boolean);
 
   return (
     <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-6">
@@ -405,9 +386,6 @@ export default function MyProfilePage() {
           <h1 className="text-3xl font-bold tracking-tight text-ulc-text dark:text-ulc-dark-text sm:text-[38px] sm:leading-[52px]">
             Hồ sơ của tôi
           </h1>
-          <p className="text-[15px] leading-[21px] text-ulc-secondary dark:text-ulc-dark-secondary">
-            Xem thông tin tài khoản, dữ liệu học tập và quản lý quyền riêng tư của bạn.
-          </p>
         </div>
 
         {!isEditing ? (
@@ -481,9 +459,6 @@ export default function MyProfilePage() {
             <h2 className="mt-2 text-2xl font-bold leading-tight text-ulc-text dark:text-ulc-dark-text sm:text-[32px] sm:leading-[44px]">
               {form.full_name || "Sinh viên HCMUS"}
             </h2>
-            <p className="mt-1.5 text-sm leading-[20px] text-ulc-secondary dark:text-ulc-dark-secondary">
-              {heroSubtitleParts.join(" · ")}
-            </p>
           </div>
 
           {!isEditing ? (
@@ -722,60 +697,16 @@ export default function MyProfilePage() {
           )}
         </section>
 
-        {/* Cột phải: Dữ liệu tài khoản & Quyền riêng tư theo Figma B01 */}
-        <aside className="ulc-card flex flex-col gap-5 p-6">
-          <div className="flex flex-col gap-3">
+        {/* Cột phải: Quyền riêng tư */}
+        <aside className="ulc-card flex flex-col gap-3.5 p-6">
+          <div>
             <h2 className="text-xl font-bold text-ulc-text dark:text-ulc-dark-text">
-              Dữ liệu tài khoản
+              Quyền riêng tư
             </h2>
-
-            <span className="inline-flex w-fit items-center gap-1.5 rounded-ulc-badge bg-ulc-success-bg px-3 py-1.5 text-xs font-semibold text-ulc-success dark:bg-ulc-dark-success-bg dark:text-ulc-dark-success">
-              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Email đã xác thực</span>
-            </span>
-
-            <div className="rounded-ulc-md border border-ulc-border bg-ulc-muted px-3.5 py-3 dark:border-ulc-dark-border dark:bg-ulc-dark-muted">
-              <div className="text-xs font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
-                Email trường
-                {allowedEmailDomains.length > 0
-                  ? ` (${allowedEmailDomains.join(", ")})`
-                  : ""}
-              </div>
-              <div className="mt-0.5 break-all text-sm font-semibold text-ulc-text dark:text-ulc-dark-text">
-                {form.email || "—"}
-              </div>
-              <p className="mt-1.5 text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                Email trường không xuất hiện trong phần hồ sơ chia sẻ với thành viên khác.
-              </p>
-            </div>
-
-            {form.student_code.trim() && (
-              <div className="flex items-center gap-2 rounded-ulc-md border border-ulc-border px-3.5 py-2.5 text-xs text-ulc-secondary dark:border-ulc-dark-border dark:text-ulc-dark-secondary">
-                <Lock className="h-3.5 w-3.5 shrink-0 text-ulc-primary dark:text-ulc-dark-accent" aria-hidden="true" />
-                <span>
-                  MSSV:{" "}
-                  <strong className="font-semibold text-ulc-text dark:text-ulc-dark-text">
-                    {privacy.show_student_code
-                      ? form.student_code
-                      : formatMaskedStudentCode(form.student_code)}
-                  </strong>{" "}
-                  · {privacy.show_student_code ? "Đang hiện" : "Chỉ bạn thấy"}
-                </span>
-              </div>
-            )}
+            <p className="mt-1 text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
+              Chọn thông tin được phép hiển thị khi thành viên khác xem hồ sơ của bạn.
+            </p>
           </div>
-
-          <div className="h-px w-full bg-ulc-border dark:bg-ulc-dark-border" />
-
-          <div className="flex flex-col gap-3.5">
-            <div>
-              <h3 className="text-base font-bold text-ulc-text dark:text-ulc-dark-text">
-                Quyền riêng tư
-              </h3>
-              <p className="mt-0.5 text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                Chọn thông tin được phép hiển thị khi thành viên khác xem hồ sơ của bạn.
-              </p>
-            </div>
 
             <label className="flex cursor-pointer items-center justify-between gap-3 rounded-ulc-md border border-ulc-border p-3 transition-colors hover:bg-ulc-muted/60 dark:border-ulc-dark-border dark:hover:bg-ulc-dark-muted/60">
               <div className="min-w-0">
@@ -816,11 +747,10 @@ export default function MyProfilePage() {
                   onChange={() => void handleTogglePrivacy("show_bio")}
                   className="peer sr-only"
                 />
-                <span className="h-6 w-11 rounded-full bg-ulc-border transition-colors peer-checked:bg-ulc-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ulc-primary/40 peer-disabled:opacity-60 dark:bg-ulc-dark-border dark:peer-checked:bg-ulc-dark-accent" />
-                <span className="pointer-events-none absolute left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform peer-checked:translate-x-5 dark:bg-ulc-dark-bg" />
-              </span>
-            </label>
-          </div>
+              <span className="h-6 w-11 rounded-full bg-ulc-border transition-colors peer-checked:bg-ulc-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ulc-primary/40 peer-disabled:opacity-60 dark:bg-ulc-dark-border dark:peer-checked:bg-ulc-dark-accent" />
+              <span className="pointer-events-none absolute left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform peer-checked:translate-x-5 dark:bg-ulc-dark-bg" />
+            </span>
+          </label>
         </aside>
       </div>
     </div>

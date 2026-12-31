@@ -5,6 +5,7 @@ import { ThemeProvider } from './context/ThemeContext'
 import ContributionPage from './pages/ContributionPage'
 import CreateRoomPage from './pages/CreateRoomPage'
 import LoginPage from './pages/LoginPage'
+import ForgotPasswordPage from './pages/ForgotPasswordPage'
 import RegisterPage from './pages/RegisterPage'
 import RoomDetailPage from './pages/RoomDetailPage'
 import RoomsPage from './pages/RoomsPage'
@@ -26,10 +27,11 @@ export default function App() {
     <ThemeProvider>
       <BrowserRouter>
         <Routes>
+          <Route path="/login" element={<LoginPage />} />
           <Route element={<AuthLayout />}>
-            <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
             <Route path="/verify-otp" element={<VerifyOtpPage />} />
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           </Route>
           <Route element={<Layout />}>
             <Route path="/" element={<Navigate to="/rooms" replace />} />

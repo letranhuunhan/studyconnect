@@ -195,7 +195,6 @@ export default function ModerationQueuePage() {
         <div className="min-w-0">
           <p className="text-xs font-bold uppercase tracking-wider text-ulc-primary dark:text-ulc-dark-accent">Kiểm duyệt / Báo cáo</p>
           <h1 className={`text-3xl font-bold leading-tight ${STRONG_TEXT_CLASS}`}>Hàng đợi kiểm duyệt</h1>
-          <p className={`mt-1 text-sm ${MUTED_TEXT_CLASS}`}>Tiếp nhận, xem bằng chứng, kết luận hoặc chuyển cấp các báo cáo trong phạm vi của bạn.</p>
         </div>
         <button type="button" className="ulc-btn-secondary" onClick={() => setReloadKey((key) => key + 1)}>
           Tải lại

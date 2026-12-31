@@ -132,19 +132,27 @@ def create_study_group(
             )
             waitlist_limit = payload.waitlist_limit or default_waitlist
 
-            # [FR-GROUP-05, BR-05] SchoolAdmin tạo phòng trực tiếp ở trạng thái Active (không cần chờ duyệt)
-            is_school_admin = (
+            # [FR-GROUP-05, BR-05] SchoolAdmin (toàn trường) hoặc DepartmentAdmin (đúng khoa phụ trách)
+            # tạo phòng trực tiếp ở trạng thái Active, không cần qua hàng đợi duyệt.
+            is_direct_admin = (
                 connection.execute(
                     """
                     SELECT 1 FROM user_role_assignments
-                    WHERE user_id = %s AND role = 'SchoolAdmin'
+                    WHERE user_id = %s
+                      AND (
+                        role = 'SchoolAdmin'
+                        OR (
+                          role = 'DepartmentAdmin'
+                          AND (department_id IS NULL OR department_id = %s)
+                        )
+                      )
                     LIMIT 1
                     """,
-                    (user_id,),
+                    (user_id, payload.department_id),
                 ).fetchone()
                 is not None
             )
-            initial_status = "Active" if is_school_admin else "Pending Approval"
+            initial_status = "Active" if is_direct_admin else "Pending Approval"
 
             group_row = connection.execute(
                 """

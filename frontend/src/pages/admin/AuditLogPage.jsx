@@ -671,10 +671,6 @@ export default function AuditLogPage() {
           >
             Nhật ký kiểm toán hệ thống (AuditLog)
           </h1>
-          <p className={`text-sm ${MUTED_TEXT}`}>
-            Tra cứu lịch sử bất biến của mọi thao tác quản trị, kiểm duyệt, phân
-            quyền và vòng đời phòng học (FR-ADMIN-09, NFR-AUD-01).
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">

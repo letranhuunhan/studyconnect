@@ -504,9 +504,6 @@ export default function RoomsPage() {
           <h1 className="text-3xl font-bold leading-tight tracking-tight text-ulc-text dark:text-ulc-dark-text sm:text-[38px] sm:leading-[52px]">
             Khám phá phòng học
           </h1>
-          <p className="text-[15px] leading-[21px] text-ulc-secondary dark:text-ulc-dark-secondary">
-            Tìm nhóm cùng môn hoặc ngành và xem thông tin trước khi tham gia.
-          </p>
         </div>
 
         <Link to="/rooms/create" className="ulc-btn-primary shrink-0">
@@ -515,10 +512,10 @@ export default function RoomsPage() {
         </Link>
       </section>
 
-      {/* Banner tổng quan màu xanh HCMUS (Figma C01) */}
+      {/* Banner tổng quan Sapphire Liquid Glass */}
       <section
         aria-label="Tổng quan phòng học đang hoạt động"
-        className="flex flex-col gap-2 rounded-ulc-card bg-ulc-primary p-[22px] text-white dark:bg-ulc-primary-dark"
+        className="flex flex-col gap-2 rounded-[22px] border border-white/35 border-l-[1.5px] border-t-[1.5px] border-l-white/60 border-t-white/70 bg-gradient-to-br from-[#11359A]/75 via-[#1b49c9]/58 to-[#0e2a7d]/70 p-[22px] text-white shadow-[0_18px_38px_rgba(17,53,154,0.28),inset_0_1px_1px_rgba(255,255,255,0.45)] backdrop-blur-[12px] backdrop-saturate-[180%]"
       >
         <span className="text-[11px] font-bold uppercase leading-[15px] tracking-wider text-ulc-on-primary-soft dark:text-ulc-dark-on-primary-soft">
           TỔNG QUAN PHÒNG HỌC
@@ -556,7 +553,7 @@ export default function RoomsPage() {
       {pendingCreatedRooms.length > 0 && (
         <section
           aria-label="Phòng học bạn đã gửi yêu cầu tạo"
-          className="rounded-ulc-card border border-ulc-border bg-ulc-muted p-5 dark:border-ulc-dark-border dark:bg-ulc-dark-muted"
+          className="ulc-card p-5"
         >
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-col gap-1">

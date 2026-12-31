@@ -103,6 +103,26 @@ def capture_otp(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return captured_otps
 
 
+@pytest.fixture
+def capture_reset_otp(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Thay thế send_password_reset_otp bằng hàm giả để bắt lại otp_code khôi phục."""
+    captured_otps: list[str] = []
+
+    def fake_send_reset_otp(
+        email: str,
+        full_name: str,
+        otp_code: str,
+        expires_in_minutes: int,
+    ) -> None:
+        captured_otps.append(otp_code)
+
+    monkeypatch.setattr(
+        "app.modules.auth.service.send_password_reset_otp",
+        fake_send_reset_otp,
+    )
+    return captured_otps
+
+
 def test_register_rejects_non_school_domain(
     client: TestClient,
     capture_otp: list[str],
@@ -621,3 +641,151 @@ def test_login_unknown_email_runs_dummy_bcrypt_timing_guard(
     assert res.json()["errorCode"] == "INVALID_CREDENTIALS"
     assert len(verify_calls) == 1
     assert verify_calls[0][1] == auth_service.DUMMY_PASSWORD_HASH
+
+
+def test_forgot_and_reset_password_happy_path(
+    client: TestClient,
+    created_emails: list[str],
+    capture_otp: list[str],
+    capture_reset_otp: list[str],
+) -> None:
+    """Khôi phục mật khẩu bằng OTP thành công, mật khẩu cũ bị từ chối và mật khẩu mới đăng nhập được."""
+    unknown_res = client.post(
+        "/api/auth/forgot-password",
+        json={"email": _make_school_email()},
+    )
+    assert unknown_res.status_code == 200
+    assert len(capture_reset_otp) == 0
+
+    email = _make_school_email()
+    created_emails.append(email)
+    old_password = "OldPassword123!"
+    new_password = "NewPassword456!"
+
+    reg_res = client.post(
+        "/api/auth/register",
+        json=_register_payload(email, password=old_password),
+    )
+    assert reg_res.status_code == 201
+    verify_res = client.post(
+        "/api/auth/verify-otp",
+        json={"email": email, "otp": capture_otp[-1]},
+    )
+    assert verify_res.status_code == 200
+
+    forgot_res = client.post("/api/auth/forgot-password", json={"email": email})
+    assert forgot_res.status_code == 200
+    assert len(capture_reset_otp) == 1
+
+    reset_res = client.post(
+        "/api/auth/reset-password",
+        json={
+            "email": email,
+            "otp": capture_reset_otp[-1],
+            "newPassword": new_password,
+        },
+    )
+    assert reset_res.status_code == 200
+    assert reset_res.json()["data"]["email"] == email
+
+    old_login = client.post(
+        "/api/auth/login",
+        json={"email": email, "password": old_password},
+    )
+    assert old_login.status_code == 401
+
+    new_login = client.post(
+        "/api/auth/login",
+        json={"email": email, "password": new_password},
+    )
+    assert new_login.status_code == 200
+    assert new_login.json()["data"]["access_token"]
+
+
+def test_reset_password_lockout_after_five_wrong_attempts(
+    client: TestClient,
+    created_emails: list[str],
+    capture_otp: list[str],
+    capture_reset_otp: list[str],
+) -> None:
+    """Nhập sai OTP khôi phục 5 lần liên tiếp -> khóa chức năng OTP 5 phút."""
+    email = _make_school_email()
+    created_emails.append(email)
+
+    assert client.post("/api/auth/register", json=_register_payload(email)).status_code == 201
+    assert (
+        client.post(
+            "/api/auth/verify-otp",
+            json={"email": email, "otp": capture_otp[-1]},
+        ).status_code
+        == 200
+    )
+    assert client.post("/api/auth/forgot-password", json={"email": email}).status_code == 200
+
+    real_otp = capture_reset_otp[-1]
+    wrong_otp = _pick_wrong_otp(real_otp)
+
+    for _ in range(4):
+        res = client.post(
+            "/api/auth/reset-password",
+            json={"email": email, "otp": wrong_otp, "newPassword": "NewPassword456!"},
+        )
+        assert res.status_code == 400
+        assert res.json()["errorCode"] == "OTP_INVALID"
+
+    fifth = client.post(
+        "/api/auth/reset-password",
+        json={"email": email, "otp": wrong_otp, "newPassword": "NewPassword456!"},
+    )
+    assert fifth.status_code == 429
+    assert fifth.json()["errorCode"] == "OTP_ATTEMPTS_EXCEEDED"
+
+    locked = client.post(
+        "/api/auth/reset-password",
+        json={"email": email, "otp": real_otp, "newPassword": "NewPassword456!"},
+    )
+    assert locked.status_code == 429
+    assert locked.json()["errorCode"] == "OTP_LOCKED"
+
+
+def test_reset_password_expired_otp_rejected(
+    client: TestClient,
+    created_emails: list[str],
+    capture_otp: list[str],
+    capture_reset_otp: list[str],
+) -> None:
+    """OTP khôi phục hết hạn 2 phút bị từ chối với 400 OTP_EXPIRED."""
+    email = _make_school_email()
+    created_emails.append(email)
+
+    assert client.post("/api/auth/register", json=_register_payload(email)).status_code == 201
+    assert (
+        client.post(
+            "/api/auth/verify-otp",
+            json={"email": email, "otp": capture_otp[-1]},
+        ).status_code
+        == 200
+    )
+    assert client.post("/api/auth/forgot-password", json={"email": email}).status_code == 200
+
+    with _get_pool(client.app).connection() as conn:
+        conn.execute(
+            """
+            UPDATE email_otps
+            SET expires_at = NOW() - INTERVAL '1 second'
+            WHERE user_id = (SELECT user_id FROM users WHERE email = %s)
+              AND purpose = 'password_reset'
+            """,
+            (email,),
+        )
+
+    res = client.post(
+        "/api/auth/reset-password",
+        json={
+            "email": email,
+            "otp": capture_reset_otp[-1],
+            "newPassword": "NewPassword456!",
+        },
+    )
+    assert res.status_code == 400
+    assert res.json()["errorCode"] == "OTP_EXPIRED"

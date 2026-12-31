@@ -408,9 +408,6 @@ export default function RoomApprovalPage() {
             Quản trị / Duyệt phòng
           </p>
           <h1 className={`text-3xl font-bold leading-tight ${STRONG_TEXT_CLASS}`}>Duyệt phòng học</h1>
-          <p className={`mt-1 text-sm ${MUTED_TEXT_CLASS}`}>
-            Phòng do sinh viên tạo chỉ hoạt động sau khi được phê duyệt.
-          </p>
         </div>
         <button type="button" className="ulc-btn-secondary" onClick={reload} disabled={loadState === 'loading'}>
           Tải lại

@@ -175,7 +175,7 @@ const loadNotifications = useCallback(() => {
         <div
           role="menu"
           aria-label="Danh sách thông báo"
-          className="absolute left-0 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-ulc-md border border-ulc-border bg-ulc-surface shadow-lg dark:border-ulc-dark-border dark:bg-ulc-dark-surface sm:w-96"
+          className="liquid-popover ulc-card absolute left-0 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden sm:w-96"
         >
           <div className="flex items-center justify-between border-b border-ulc-border px-4 py-3 dark:border-ulc-dark-border">
             <span className="text-sm font-semibold text-ulc-text dark:text-ulc-dark-text">

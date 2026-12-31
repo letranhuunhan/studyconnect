@@ -500,7 +500,6 @@ export default function ContributionPage() {
         <div>
           <p className="text-xs font-bold uppercase tracking-wider text-ulc-primary dark:text-ulc-dark-accent">Nhóm học / Đóng góp</p>
           <h1 className={`text-3xl font-bold leading-tight ${STRONG_TEXT_CLASS}`}>Đánh giá đóng góp</h1>
-          <p className={`mt-1 text-sm ${MUTED_TEXT_CLASS}`}>Xem mức đóng góp của bạn và đánh giá ẩn danh các thành viên cùng nhóm.</p>
         </div>
         <div className="flex min-w-[240px] flex-col gap-1">
           <label htmlFor="contribution-group" className={`text-xs font-semibold ${MUTED_TEXT_CLASS}`}>
