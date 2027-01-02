@@ -1129,7 +1129,7 @@ export default function AdminDashboardPage() {
   const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
 
-  const session = getAuthSession()
+  const [session] = useState(getAuthSession)
   const role = session?.user?.role || ''
   const isSchoolAdmin = role === 'SchoolAdmin'
   const hasRoleAccess = ANALYTICS_ROLES.includes(role)
