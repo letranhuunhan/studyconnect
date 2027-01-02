@@ -11,6 +11,7 @@ from app.modules.auth import service
 from app.modules.auth.dependencies import get_current_user
 from app.modules.auth.revocation import revoke_token
 from app.modules.auth.schemas import (
+    ChangePasswordRequest,
     ForgotPasswordRequest,
     LoginRequest,
     RegisterRequest,
@@ -100,6 +101,21 @@ def reset_password(
     return {
         "success": True,
         "message": "Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới.",
+        "data": result,
+    }
+
+
+@router.post("/change-password", status_code=status.HTTP_200_OK)
+def change_password(
+    payload: ChangePasswordRequest,
+    current_user: dict[str, Any] = Depends(get_current_user),
+    pool: ConnectionPool = Depends(get_db_pool),
+) -> dict[str, object]:
+    """Đổi mật khẩu cho tài khoản đang đăng nhập bằng mật khẩu cũ."""
+    result = service.change_password(pool, str(current_user["id"]), payload)
+    return {
+        "success": True,
+        "message": "Đổi mật khẩu thành công.",
         "data": result,
     }
 

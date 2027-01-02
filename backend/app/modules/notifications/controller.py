@@ -104,3 +104,28 @@ def mark_as_read(
         "message": "Đã đánh dấu đọc thông báo.",
         "data": updated,
     }
+
+
+@router.delete("", status_code=status.HTTP_200_OK)
+def delete_all(
+    ctx: NotificationContext = Depends(get_notification_context),
+) -> dict[str, object]:
+    result = service.delete_all_notifications(ctx.pool, ctx.actor.user_id)
+    return {
+        "success": True,
+        "message": "Đã xóa toàn bộ thông báo.",
+        "data": result,
+    }
+
+
+@router.delete("/{notification_id}", status_code=status.HTTP_200_OK)
+def delete_one(
+    notification_id: uuid.UUID,
+    ctx: NotificationContext = Depends(get_notification_context),
+) -> dict[str, object]:
+    result = service.delete_notification(ctx.pool, ctx.actor.user_id, str(notification_id))
+    return {
+        "success": True,
+        "message": "Đã xóa thông báo.",
+        "data": result,
+    }

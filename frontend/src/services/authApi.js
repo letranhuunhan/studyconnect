@@ -383,6 +383,47 @@ export function clearAuthSession() {
   window.localStorage.removeItem(AUTH_USER_KEY)
 }
 
+/**
+ * POST /api/auth/change-password
+ * Đổi mật khẩu cho người dùng đang đăng nhập bằng mật khẩu hiện tại.
+ */
+export async function changePassword({ currentPassword, newPassword }) {
+  if (USE_MOCK_API) {
+    await mockDelay(300)
+    return {
+      success: true,
+      message: 'Đổi mật khẩu thành công (giả lập).',
+      data: null,
+    }
+  }
+  const session = getAuthSession()
+  const token = session?.accessToken || session?.token || ''
+  if (!token) {
+    throw new ApiError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', {
+      status: 401,
+      errorCode: 'UNAUTHORIZED',
+    })
+  }
+  const res = await fetch(`${API_BASE_URL}/api/auth/change-password`, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ currentPassword, newPassword }),
+  })
+  const payload = await res.json().catch(() => ({}))
+  if (!res.ok || payload?.success === false) {
+    if (res.status === 401) clearAuthSession()
+    throw new ApiError(payload?.message || 'Đổi mật khẩu thất bại.', {
+      status: res.status,
+      errorCode: payload?.errorCode || '',
+    })
+  }
+  return payload
+}
+
 /** [FR-AUTH-04] Đăng xuất: gọi POST /api/auth/logout đồng bộ và xóa token ở client. */
 export async function logoutUser() {
   const session = getAuthSession()

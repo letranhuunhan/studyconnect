@@ -358,7 +358,7 @@ function mapApiErrorResult(error, fallbackMessage = 'Thao tác chưa thể hoàn
         status: 403,
         code,
         message:
-          'Mã mời phòng riêng tư không chính xác. Vui lòng kiểm tra lại với Trưởng nhóm.',
+          'Mật khẩu phòng riêng tư không chính xác. Vui lòng kiểm tra lại với Trưởng nhóm.',
       }
     }
     if (code === 'GROUP_NOT_ACCESSIBLE') {
@@ -656,7 +656,7 @@ export async function searchRooms(filters = {}) {
 
     const payload = await requestRoomApi('/api/study-groups', {
       method: 'GET',
-      sendAuth: false,
+      sendAuth: true,
       query: {
         q: keyword.trim() || undefined,
         subject_name: subject.trim() || undefined,

@@ -17,5 +17,12 @@ export default defineConfig([
       globals: globals.browser,
       parserOptions: { ecmaFeatures: { jsx: true } },
     },
+    rules: {
+      // Chặn lỗi TDZ (dùng biến const/let trước khi khai báo -> màn hình trắng/xanh lúc runtime)
+      'no-use-before-define': [
+        'error',
+        { functions: false, classes: true, variables: true },
+      ],
+    },
   },
 ])

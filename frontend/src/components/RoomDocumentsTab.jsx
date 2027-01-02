@@ -891,10 +891,6 @@ export default function RoomDocumentsTab({
                     <span>Xem trước bảo mật</span>
                   </span>
                 </div>
-                <p className="text-xs leading-[18px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                  Xem trước trực tiếp có dấu định danh bảo mật. Muốn tải tệp gốc
-                  cần được Chủ sở hữu tài liệu phê duyệt (BR-14 / AC-08).
-                </p>
               </div>
 
               <button
@@ -903,7 +899,7 @@ export default function RoomDocumentsTab({
                 className="ulc-btn-primary shrink-0 py-2.5 text-xs"
               >
                 <Upload className="h-4 w-4" />
-                <span>Tải tài liệu lên</span>
+                <span>Thêm tài liệu</span>
               </button>
             </div>
 
@@ -1055,7 +1051,7 @@ export default function RoomDocumentsTab({
                     className="ulc-btn-primary py-2 text-xs"
                   >
                     <Upload className="h-3.5 w-3.5" />
-                    <span>Tải tài liệu đầu tiên</span>
+                    <span>Thêm tài liệu</span>
                   </button>
                 ) : (
                   <button

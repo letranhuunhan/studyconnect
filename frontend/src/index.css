@@ -296,18 +296,18 @@ html.dark .liquid-header {
     inset 0 -1px 0 rgba(255, 255, 255, 0.08);
 }
 
-/* Chuyển toàn bộ các hộp con dùng bg-ulc-surface / bg-ulc-muted sang kính trong mờ */
-.bg-ulc-surface {
+/* Chuyển toàn bộ các hộp con dùng bg-ulc-surface / bg-ulc-muted sang kính trong mờ (chỉ áp đúng theo theme) */
+html:not(.dark) .bg-ulc-surface {
   background-color: rgba(255, 255, 255, 0.46) !important;
   backdrop-filter: blur(10px) saturate(165%);
   -webkit-backdrop-filter: blur(10px) saturate(165%);
 }
 
-.bg-ulc-muted {
+html:not(.dark) .bg-ulc-muted {
   background-color: rgba(240, 246, 255, 0.38) !important;
 }
 
-.border-ulc-border {
+html:not(.dark) .border-ulc-border {
   border-color: rgba(255, 255, 255, 0.62) !important;
 }
 
@@ -330,20 +330,26 @@ html.dark .dark\:border-ulc-dark-border {
 [role='menu'].liquid-popover {
   background: linear-gradient(
     135deg,
-    rgba(255, 255, 255, 0.76) 0%,
-    rgba(244, 248, 255, 0.62) 100%
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(244, 248, 255, 0.88) 100%
   ) !important;
-  backdrop-filter: blur(22px) saturate(190%) !important;
-  -webkit-backdrop-filter: blur(22px) saturate(190%) !important;
+  backdrop-filter: blur(28px) saturate(195%) !important;
+  -webkit-backdrop-filter: blur(28px) saturate(195%) !important;
+  box-shadow:
+    0 20px 48px rgba(15, 23, 42, 0.22),
+    inset 0 1px 1px rgba(255, 255, 255, 0.9) !important;
 }
 
 html.dark [role='dialog'] .ulc-card,
 html.dark [role='menu'].liquid-popover {
   background: linear-gradient(
     135deg,
-    rgba(16, 24, 42, 0.80) 0%,
-    rgba(10, 16, 30, 0.68) 100%
+    rgba(16, 24, 42, 0.94) 0%,
+    rgba(10, 16, 30, 0.90) 100%
   ) !important;
+  box-shadow:
+    0 20px 48px rgba(0, 0, 0, 0.55),
+    inset 0 1px 1px rgba(255, 255, 255, 0.14) !important;
 }
 
 /* Bảo đảm tiêu đề nằm trực tiếp trên nền ảnh trường luôn sắc nét */
@@ -620,4 +626,90 @@ html.dark main h1 {
     padding: 32px 24px;
     border-radius: 24px;
   }
+}
+
+/* =====================================================================
+   THANH CUỘN 2px TRONG SUỐT (Không nền đen, chỉ hiện khi cuộn)
+   Áp dụng cho mọi thanh cuộn trên trang (cửa sổ chính, sidebar, modal, chat...)
+   ===================================================================== */
+/* Chỉ dùng scrollbar-width/color cho Firefox; không ghi đè ::-webkit-scrollbar trên Chrome/Edge */
+@supports not selector(::-webkit-scrollbar) {
+  html,
+  body,
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+
+  html.is-scrolling,
+  body.is-scrolling,
+  *.is-scrolling {
+    scrollbar-color: rgba(15, 23, 42, 0.35) transparent;
+  }
+
+  html.dark.is-scrolling,
+  html.dark body.is-scrolling,
+  html.dark *.is-scrolling {
+    scrollbar-color: rgba(255, 255, 255, 0.35) transparent;
+  }
+}
+
+html::-webkit-scrollbar,
+body::-webkit-scrollbar,
+*::-webkit-scrollbar {
+  width: 4px !important;
+  height: 4px !important;
+  background: transparent !important;
+}
+
+html::-webkit-scrollbar-track,
+body::-webkit-scrollbar-track,
+*::-webkit-scrollbar-track,
+html::-webkit-scrollbar-corner,
+body::-webkit-scrollbar-corner,
+*::-webkit-scrollbar-corner,
+html::-webkit-scrollbar-button,
+body::-webkit-scrollbar-button,
+*::-webkit-scrollbar-button {
+  background: transparent !important;
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+html::-webkit-scrollbar-thumb,
+body::-webkit-scrollbar-thumb,
+*::-webkit-scrollbar-thumb {
+  background-color: transparent !important;
+  border-radius: 9999px;
+}
+
+html.is-scrolling::-webkit-scrollbar-thumb,
+body.is-scrolling::-webkit-scrollbar-thumb,
+*.is-scrolling::-webkit-scrollbar-thumb {
+  background-color: rgba(15, 23, 42, 0.38) !important;
+}
+
+html.dark.is-scrolling::-webkit-scrollbar-thumb,
+html.dark body.is-scrolling::-webkit-scrollbar-thumb,
+html.dark *.is-scrolling::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.42) !important;
+}
+
+html::-webkit-scrollbar-thumb:hover,
+body::-webkit-scrollbar-thumb:hover,
+*::-webkit-scrollbar-thumb:hover,
+html::-webkit-scrollbar-thumb:active,
+body::-webkit-scrollbar-thumb:active,
+*::-webkit-scrollbar-thumb:active {
+  background-color: rgba(15, 23, 42, 0.55) !important;
+}
+
+html.dark::-webkit-scrollbar-thumb:hover,
+html.dark body::-webkit-scrollbar-thumb:hover,
+html.dark *::-webkit-scrollbar-thumb:hover,
+html.dark::-webkit-scrollbar-thumb:active,
+html.dark body::-webkit-scrollbar-thumb:active,
+html.dark *::-webkit-scrollbar-thumb:active {
+  background-color: rgba(255, 255, 255, 0.6) !important;
 }

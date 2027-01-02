@@ -85,6 +85,7 @@ def search_study_groups(
     privacy: Literal["Public", "Private"] | None = Query(default=None),
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=12, ge=1, le=50),
+    viewer_id: UUID | None = Depends(get_optional_user_id),
     pool: ConnectionPool = Depends(get_db_pool),
 ) -> dict[str, object]:
     filters = StudyGroupSearchParams(
@@ -100,7 +101,7 @@ def search_study_groups(
     return {
         "success": True,
         "message": "Tìm kiếm phòng học thành công.",
-        "data": service.search_study_groups(pool, filters),
+        "data": service.search_study_groups(pool, filters, viewer_id=viewer_id),
     }
 
 

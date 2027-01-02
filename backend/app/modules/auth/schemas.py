@@ -138,3 +138,29 @@ class ResetPasswordRequest(BaseModel):
         if len(value.encode("utf-8")) > 72:
             raise ValueError("Password must not exceed 72 UTF-8 bytes")
         return value
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: Annotated[
+        str,
+        Field(
+            min_length=1,
+            max_length=256,
+            validation_alias=AliasChoices("current_password", "currentPassword"),
+        ),
+    ]
+    new_password: Annotated[
+        str,
+        Field(
+            min_length=8,
+            max_length=72,
+            validation_alias=AliasChoices("new_password", "newPassword"),
+        ),
+    ]
+
+    @field_validator("new_password")
+    @classmethod
+    def limit_changed_password_bytes(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Password must not exceed 72 UTF-8 bytes")
+        return value

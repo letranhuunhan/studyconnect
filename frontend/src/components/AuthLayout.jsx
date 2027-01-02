@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import { Outlet } from 'react-router-dom'
 import campusBg from '../assets/hcmus-campus.jpg'
 import hcmusLogo from '../assets/hcmus-logo-transparent.png'
+import hcmusLogoWhite from '../assets/hcmus-logo-white.png'
 
 // Khung Liquid Glass đồng bộ cho các màn Auth (Đăng ký, Xác thực OTP, Quên mật khẩu)
 
@@ -11,7 +12,12 @@ function BrandLogo() {
       <img
         src={hcmusLogo}
         alt="Logo Trường ĐH Khoa học Tự nhiên"
-        className="h-24 w-28 shrink-0 object-contain drop-shadow-[0_0_10px_rgba(255,255,255,0.88)]"
+        className="h-24 w-28 shrink-0 object-contain drop-shadow-[0_0_10px_rgba(255,255,255,0.88)] dark:hidden"
+      />
+      <img
+        src={hcmusLogoWhite}
+        alt="Logo Trường ĐH Khoa học Tự nhiên"
+        className="hidden h-24 w-28 shrink-0 object-contain drop-shadow-[0_2px_12px_rgba(0,0,0,0.45)] dark:block"
       />
     </div>
   )

@@ -101,7 +101,7 @@ class JoinStudyGroupRequest(BaseModel):
     @classmethod
     def validate_invite_code_bytes(cls, value: str | None) -> str | None:
         if value is not None and len(value.encode("utf-8")) > 72:
-            raise ValueError("Mã mời không được vượt quá 72 byte UTF-8.")
+            raise ValueError("Mật khẩu không được vượt quá 72 byte UTF-8.")
         return value
 
 
@@ -133,7 +133,7 @@ class UpdateStudyGroupRequest(BaseModel):
     @classmethod
     def validate_invite_code_bytes(cls, value: str | None) -> str | None:
         if value is not None and len(value.encode("utf-8")) > 72:
-            raise ValueError("Mã mời không được vượt quá 72 byte UTF-8.")
+            raise ValueError("Mật khẩu không được vượt quá 72 byte UTF-8.")
         return value
 
     @field_validator("expires_at")

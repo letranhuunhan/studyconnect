@@ -54,7 +54,7 @@ def _notify_expired_offer(
                 f"Lời mời tham gia phòng học '{ctx.group_name}' "
                 f"đã hết hạn sau {ctx.hold_hours} giờ không phản hồi."
             ),
-            link_url=f"/groups/{ctx.group_id}",
+            link_url=f"/rooms/{ctx.group_id}",
         ),
     )
 
@@ -97,7 +97,7 @@ def _try_promote_one_candidate(
                 user_id=user_id,
                 title="Yêu cầu chờ tham gia nhóm đã bị hủy",
                 body=f"Không thể giữ chỗ tại phòng '{ctx.group_name}': {ineligible_reason}",
-                link_url=f"/groups/{ctx.group_id}",
+                link_url=f"/rooms/{ctx.group_id}",
             ),
         )
         return False, None
@@ -112,7 +112,7 @@ def _try_promote_one_candidate(
                 f"Phòng học '{ctx.group_name}' vừa có chỗ trống. "
                 f"Vui lòng xác nhận tham gia trong vòng {ctx.hold_hours} giờ."
             ),
-            link_url=f"/groups/{ctx.group_id}",
+            link_url=f"/rooms/{ctx.group_id}",
         ),
     )
     return False, request_id

@@ -1,6 +1,5 @@
 import {
   CalendarDays,
-  CheckCircle2,
   Clock,
   KeyRound,
   Loader2,
@@ -11,7 +10,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { ROOM_PRIVACY, formatGroupRoleLabel } from '../../services/roomApi'
+import { ROOM_PRIVACY } from '../../services/roomApi'
 import { OUTLINE_DANGER_BTN_CLASS, formatDateTime } from './roomUtils'
 
 export default function RoomActionSidebar({
@@ -46,7 +45,7 @@ export default function RoomActionSidebar({
     <section className="ulc-card overflow-hidden">
       <div className="flex items-center justify-between gap-2 border-b border-ulc-border px-5 py-4 dark:border-ulc-dark-border">
         <h2 className="text-base font-bold leading-[22px] text-ulc-text dark:text-ulc-dark-text xl:text-lg xl:leading-7">
-          Tham gia phòng học
+          {!isPendingApproval && membership.isMember ? 'Tiện ích phòng học' : 'Tham gia phòng học'}
         </h2>
         {isAuthenticated && groupLimit && (
           <span
@@ -75,20 +74,9 @@ export default function RoomActionSidebar({
           </div>
         )}
 
-        {/* Trường hợp 2: Người dùng đã là thành viên (duy nhất 1 nút Rời phòng trên toàn trang) */}
+        {/* Trường hợp 2: Người dùng đã là thành viên (giữ 3 nút thao tác chính) */}
         {!isPendingApproval && membership.isMember && (
           <div className="flex flex-col gap-3">
-            <div className="flex items-start gap-2.5 rounded-ulc-md border border-ulc-success/30 bg-ulc-success-bg p-3.5 text-ulc-success dark:border-ulc-dark-success/30 dark:bg-ulc-dark-success-bg dark:text-ulc-dark-success">
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-              <div className="flex flex-col gap-0.5">
-                <span className="text-[13px] font-bold leading-[18px]">
-                  Bạn đang là {formatGroupRoleLabel(membership.groupRole).toLowerCase()} phòng này
-                </span>
-                <span className="text-xs leading-[17px] opacity-90">
-                  Nếu rời phòng khi có người chờ, suất trống sẽ tự động giữ chỗ 24 giờ cho vị trí #1 (OPEN-02).
-                </span>
-              </div>
-            </div>
             <div className="grid grid-cols-2 gap-2">
               <Link
                 to={`/rooms/${room.id}/schedule`}
@@ -110,7 +98,7 @@ export default function RoomActionSidebar({
               type="button"
               onClick={onOpenLeaveModal}
               disabled={Boolean(busyAction)}
-              className={`${OUTLINE_DANGER_BTN_CLASS} w-full py-2.5`}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-[14px] border border-white/30 border-t-white/50 bg-gradient-to-br from-[#C81E3A]/90 to-[#991B31]/90 px-4 py-2.5 text-xs font-semibold text-white shadow-[0_8px_20px_-4px_rgba(165,35,60,0.45),inset_0_1px_1px_rgba(255,255,255,0.35)] backdrop-blur-sm transition-all hover:brightness-110 focus:outline-none focus:ring-2 focus:ring-red-400/50 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {busyAction === 'leave-room' ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -173,8 +161,8 @@ export default function RoomActionSidebar({
                   ? 'Vui lòng đăng nhập bằng tài khoản sinh viên để tham gia phòng học này.'
                   : isPrivate
                     ? room.requireApproval
-                      ? 'Đây là phòng Riêng tư có bật duyệt thành viên: hãy nhập mã mời do Trưởng nhóm cung cấp để gửi yêu cầu xét duyệt.'
-                      : 'Đây là phòng Riêng tư: nhập mã mời hợp lệ do Trưởng nhóm cung cấp để vào phòng.'
+                      ? 'Đây là phòng Riêng tư có bật duyệt thành viên: hãy nhập mật khẩu do Trưởng nhóm cung cấp để gửi yêu cầu xét duyệt.'
+                      : 'Đây là phòng Riêng tư: nhập mật khẩu hợp lệ do Trưởng nhóm cung cấp để vào phòng.'
                     : room.requireApproval
                       ? 'Phòng bật chế độ duyệt thành viên: gửi yêu cầu để Trưởng nhóm xét duyệt.'
                       : 'Đây là phòng Công khai, bạn có thể tham gia ngay lập tức.'}
@@ -187,7 +175,7 @@ export default function RoomActionSidebar({
                     htmlFor="detail-invite-code"
                     className="text-xs font-semibold text-ulc-text dark:text-ulc-dark-text"
                   >
-                    Mã mời phòng riêng tư (Invite Code){' '}
+                    Mật khẩu phòng riêng tư{' '}
                     <span className="text-ulc-danger dark:text-ulc-dark-danger">
                       *
                     </span>
@@ -201,7 +189,7 @@ export default function RoomActionSidebar({
                       onChange={(event) =>
                         onInviteCodeChange(event.target.value)
                       }
-                      placeholder="Nhập mã mời do Trưởng nhóm cung cấp"
+                      placeholder="Nhập mật khẩu do Trưởng nhóm cung cấp"
                       disabled={Boolean(busyAction) || isAtLimit}
                       className={[
                         'ulc-input py-2.5 pl-9 text-xs',

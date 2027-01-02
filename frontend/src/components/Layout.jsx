@@ -15,12 +15,14 @@ import {
   User,
   UserCog,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import campusBg from '../assets/hcmus-campus.jpg'
 import hcmusLogo from '../assets/hcmus-logo-transparent.png'
+import hcmusLogoWhite from '../assets/hcmus-logo-white.png'
 import { useTheme } from '../context/ThemeContext'
 import {
   getAuthSession,
@@ -31,6 +33,7 @@ import NotificationDropdown from './NotificationDropdown'
 
 const workspaceNavItems = [
   { to: '/rooms', label: 'Khám phá phòng', icon: Search, end: true },
+  { to: '/rooms/joined', label: 'Phòng đã tham gia', icon: Users, end: true },
   { to: '/rooms/create', label: 'Tạo phòng', icon: Plus, end: false },
   { to: '/contributions', label: 'Đánh giá đóng góp', icon: HeartHandshake, end: false },
   { to: '/reports/me', label: 'Báo cáo của tôi', icon: FileWarning, end: true },
@@ -84,6 +87,7 @@ const adminNavItems = [
 
 const ROUTE_BREADCRUMBS = {
   '/rooms': 'Cộng đồng  /  Phòng học',
+  '/rooms/joined': 'Cộng đồng  /  Phòng đã tham gia',
   '/rooms/create': 'Cộng đồng  /  Phòng học',
   '/contributions': 'Nhóm học  /  Đánh giá đóng góp',
   '/login': 'Tài khoản  /  Đăng nhập',
@@ -161,32 +165,40 @@ export default function Layout() {
     ].join(' ')
 
   const sidebarContent = (
-    <div className="flex h-full flex-col gap-6 p-5">
-      {/* Nhận diện thương hiệu (theo Figma ULC · studyconnect) */}
-      <Link
-        to="/rooms"
-        onClick={() => setMobileMenuOpen(false)}
-        className="flex items-center gap-2.5"
-      >
-        <img
-          src={hcmusLogo}
-          alt="Logo Trường ĐH Khoa học Tự nhiên"
-          className="h-10 w-11 shrink-0 object-contain drop-shadow-[0_0_8px_rgba(255,255,255,0.85)]"
-        />
-        <div className="min-w-0">
-          <div className="truncate text-[15px] font-bold leading-[21px] text-ulc-text dark:text-ulc-dark-text">
-            studyconnect
+    <div className="flex h-full flex-col overflow-hidden">
+      {/* Nhận diện thương hiệu cố định ở đỉnh sidebar */}
+      <div className="shrink-0 px-5 pb-4 pt-5">
+        <Link
+          to="/rooms"
+          onClick={() => setMobileMenuOpen(false)}
+          className="flex items-center gap-2.5"
+        >
+          <img
+            src={hcmusLogo}
+            alt="Logo Trường ĐH Khoa học Tự nhiên"
+            className="h-10 w-11 shrink-0 object-contain drop-shadow-[0_0_8px_rgba(255,255,255,0.85)] dark:hidden"
+          />
+          <img
+            src={hcmusLogoWhite}
+            alt="Logo Trường ĐH Khoa học Tự nhiên"
+            className="hidden h-10 w-11 shrink-0 object-contain drop-shadow-[0_2px_8px_rgba(0,0,0,0.45)] dark:block"
+          />
+          <div className="min-w-0">
+            <div className="truncate text-[15px] font-bold leading-[21px] text-ulc-text dark:text-ulc-dark-text">
+              studyconnect
+            </div>
+            <div className="truncate text-xs font-medium leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
+              Cộng đồng học tập
+            </div>
           </div>
-          <div className="truncate text-xs font-medium leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
-            Cộng đồng học tập
-          </div>
-        </div>
-      </Link>
+        </Link>
+        <div className="mt-5 h-px w-full bg-ulc-border dark:bg-ulc-dark-border" />
+      </div>
 
-      <div className="h-px w-full bg-ulc-border dark:bg-ulc-dark-border" />
-
-      {/* Không gian học tập */}
-      <nav aria-label="Điều hướng chính" className="flex flex-col gap-5">
+      {/* Chỉ cuộn từ Không gian học tập trở xuống */}
+      <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-5 pb-5 pt-1">
+        {/* Không gian học tập */}
+        <nav aria-label="Điều hướng chính" className="flex flex-col gap-5">
         <div className="flex flex-col gap-1.5">
           <span className="px-1 text-[11px] font-bold uppercase leading-[15px] tracking-wider text-ulc-secondary dark:text-ulc-dark-secondary">
             Không gian học tập
@@ -277,13 +289,14 @@ export default function Layout() {
 
       <div className="h-px w-full bg-ulc-border dark:bg-ulc-dark-border" />
 
-      {/* Tài khoản hiện tại */}
-      <div className="flex flex-col gap-0.5">
-        <div className="truncate text-sm font-semibold leading-[19px] text-ulc-text dark:text-ulc-dark-text">
-          {displayName}
-        </div>
-        <div className="truncate text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
-          {session?.user?.email || 'Tài khoản sinh viên'}
+        {/* Tài khoản hiện tại */}
+        <div className="flex flex-col gap-0.5">
+          <div className="truncate text-sm font-semibold leading-[19px] text-ulc-text dark:text-ulc-dark-text">
+            {displayName}
+          </div>
+          <div className="truncate text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
+            {session?.user?.email || 'Tài khoản sinh viên'}
+          </div>
         </div>
       </div>
     </div>
@@ -303,7 +316,7 @@ export default function Layout() {
       />
 
       {/* Sidebar Desktop (238px Liquid Glass) */}
-      <aside className="liquid-sidebar relative z-10 hidden w-[238px] shrink-0 lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col">
+      <aside className="liquid-sidebar relative z-10 hidden w-[238px] shrink-0 overflow-hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col">
         {sidebarContent}
       </aside>
 
@@ -319,7 +332,7 @@ export default function Layout() {
             className="fixed inset-0 bg-[rgba(5,9,18,0.45)] backdrop-blur-[3px] dark:bg-[rgba(5,9,18,0.70)]"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="liquid-sidebar relative z-10 flex h-full w-[260px] flex-col !bg-white/75 dark:!bg-[#0d1424]/80">
+          <aside className="liquid-sidebar relative z-10 flex h-full w-[260px] flex-col overflow-hidden !bg-white/75 dark:!bg-[#0d1424]/80">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(false)}

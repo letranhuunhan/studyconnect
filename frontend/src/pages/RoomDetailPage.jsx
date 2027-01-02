@@ -38,11 +38,11 @@ import ReportButton, { ReportModal } from '../components/ReportModal'
 import RoomDocumentsTab from '../components/RoomDocumentsTab'
 import LeaveRoomModal from '../components/room/LeaveRoomModal'
 import RoomActionSidebar from '../components/room/RoomActionSidebar'
+import JoinRequestsPanel from '../components/room/JoinRequestsPanel'
 import RoomHeaderCard from '../components/room/RoomHeaderCard'
 import RoomMemberList from '../components/room/RoomMemberList'
 import RoomSettingsModal from '../components/room/RoomSettingsModal'
 import WaitlistPanel from '../components/room/WaitlistPanel'
-import GroupMembersTab from './GroupMembersTab'
 import {
   BLOCKED_ROOM_STATUS_META,
   OUTLINE_NEUTRAL_BTN_CLASS,
@@ -50,6 +50,13 @@ import {
   formatCountdown,
 } from '../components/room/roomUtils'
 import { revokeMemberDocumentAccess } from '../services/documentApi'
+import { fetchGroupMessages } from '../services/groupChatApi'
+import {
+  GROUP_ROLES,
+  removeMember as removeGroupMember,
+  transferLeadership,
+  updateMemberRole,
+} from '../services/groupMemberApi'
 import {
   MAX_WAITLIST_SIZE,
   ROOM_PRIVACY,
@@ -98,13 +105,28 @@ export default function RoomDetailPage() {
   const [showSettingsModal, setShowSettingsModal] = useState(false)
   const [settingsError, setSettingsError] = useState('')
   const [reportingMember, setReportingMember] = useState(null)
+  const [busyMemberId, setBusyMemberId] = useState(null)
 
-  // Đồng bộ tab giữa Tổng quan/Thành viên (T-16), Quản lý thành viên (T-18), Tài liệu (T-26) và Chat nhóm (T-28)
+  // Đồng bộ tab giữa Tổng quan/Thành viên (T-16), Tài liệu (T-26) và Chat nhóm (T-28)
   const tabParam = searchParams.get('tab')
-  const requestedTab = ['documents', 'chat', 'members'].includes(tabParam)
+  const requestedTab = ['documents', 'chat'].includes(tabParam)
     ? tabParam
     : 'overview'
   const [documentsCount, setDocumentsCount] = useState(null)
+  const [unreadChatCount, setUnreadChatCount] = useState(0)
+
+  const markChatSeen = useCallback(() => {
+    if (!roomId) return
+    try {
+      window.localStorage.setItem(
+        `studyconnect_chat_seen_${roomId}`,
+        new Date().toISOString(),
+      )
+    } catch {
+      // ignore storage errors
+    }
+    setUnreadChatCount(0)
+  }, [roomId])
 
   const handleTabChange = useCallback(
     (nextTab) => {
@@ -156,6 +178,62 @@ export default function RoomDetailPage() {
       }
     }
   }, [])
+
+  // Đếm số tin nhắn mới khi đang ở tab khác để hiện badge trên nút "Chat nhóm"
+  useEffect(() => {
+    if (!detail?.isAuthenticated || !detail?.membership?.isMember || !roomId) {
+      return undefined
+    }
+    if (detail?.room?.status === ROOM_STATUS.PENDING_APPROVAL) {
+      return undefined
+    }
+    if (requestedTab === 'chat') {
+      return undefined
+    }
+
+    let cancelled = false
+    const checkUnread = async () => {
+      try {
+        const data = await fetchGroupMessages(roomId)
+        if (cancelled) return
+        const list = Array.isArray(data)
+          ? data
+          : (data?.messages ?? data?.items ?? [])
+        let lastSeenMs = 0
+        try {
+          const raw = window.localStorage.getItem(
+            `studyconnect_chat_seen_${roomId}`,
+          )
+          lastSeenMs = raw ? new Date(raw).getTime() || 0 : 0
+        } catch {
+          lastSeenMs = 0
+        }
+        const myId = String(detail?.currentUser?.id ?? '')
+        const count = list.filter((m) => {
+          const deleted = Boolean(
+            m?.isDeleted ?? m?.is_deleted ?? m?.deletedAt ?? m?.deleted_at,
+          )
+          if (deleted) return false
+          const senderId = String(
+            m?.senderId ?? m?.sender_id ?? m?.userId ?? '',
+          )
+          if (myId && senderId === myId) return false
+          const msgMs = new Date(m?.createdAt ?? m?.created_at).getTime() || 0
+          return msgMs > lastSeenMs
+        }).length
+        setUnreadChatCount(count)
+      } catch {
+        // ignore background count errors
+      }
+    }
+
+    void checkUnread()
+    const timer = window.setInterval(() => void checkUnread(), 10000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [detail?.isAuthenticated, detail?.membership?.isMember, detail?.room?.status, roomId, requestedTab, detail?.currentUser?.id])
 
   // Chặn thao tác khi chưa đăng nhập (NFR-SEC-02) và điều hướng sang /login kèm đường dẫn quay lại
   const redirectToLogin = useCallback(() => {
@@ -351,16 +429,12 @@ export default function RoomDetailPage() {
     return () => window.clearInterval(intervalId)
   }, [hasAnyHoldingSlot, roomId, expirySignature, loadRoomDetail])
 
-  const directRoomUrl = useMemo(() => {
-    if (typeof window === 'undefined') return `/rooms/${roomId}`
-    return `${window.location.origin}/rooms/${roomId}`
-  }, [roomId])
-
-  const handleCopyDirectLink = async () => {
+  const handleCopyRoomCode = async () => {
+    const code = detail?.room?.id || roomId || ''
     try {
-      await copyTextToClipboard(directRoomUrl)
+      await copyTextToClipboard(code)
       setCopiedLink(true)
-      showToast('success', 'Đã sao chép link trực tiếp phòng học vào bộ nhớ tạm.')
+      showToast('success', 'Đã sao chép mã phòng vào bộ nhớ tạm.')
       if (copyLinkTimerRef.current) {
         window.clearTimeout(copyLinkTimerRef.current)
       }
@@ -371,7 +445,7 @@ export default function RoomDetailPage() {
     } catch {
       showToast(
         'error',
-        'Không thể sao chép link. Vui lòng chép thủ công từ thanh địa chỉ.',
+        'Không thể sao chép mã phòng. Vui lòng chép thủ công.',
       )
     }
   }
@@ -440,7 +514,7 @@ export default function RoomDetailPage() {
     const cleanedCode = joinInviteCode.trim()
     if (isPrivate && !cleanedCode) {
       setJoinInviteError(
-        'Vui lòng nhập mã mời phòng riêng tư do Trưởng nhóm cung cấp.',
+        'Vui lòng nhập mật khẩu phòng riêng tư do Trưởng nhóm cung cấp.',
       )
       return
     }
@@ -459,7 +533,7 @@ export default function RoomDetailPage() {
     } else if (result?.code === 'INVALID_INVITE_CODE') {
       setJoinInviteError(
         result.message ||
-          'Mã mời phòng riêng tư không chính xác. Vui lòng kiểm tra lại.',
+          'Mật khẩu phòng riêng tư không chính xác. Vui lòng kiểm tra lại.',
       )
     } else if (
       result?.forceWaitlistMode &&
@@ -525,7 +599,7 @@ export default function RoomDetailPage() {
     const cleanedCode = waitlistInviteCode.trim()
     if (isPrivate && !cleanedCode) {
       setWaitlistInviteError(
-        'Vui lòng nhập mã mời phòng riêng tư để đăng ký Danh sách chờ.',
+        'Vui lòng nhập mật khẩu phòng riêng tư để đăng ký Danh sách chờ.',
       )
       return
     }
@@ -541,7 +615,7 @@ export default function RoomDetailPage() {
     } else if (result?.code === 'INVALID_INVITE_CODE') {
       setWaitlistInviteError(
         result.message ||
-          'Mã mời phòng riêng tư không chính xác. Vui lòng kiểm tra lại.',
+          'Mật khẩu phòng riêng tư không chính xác. Vui lòng kiểm tra lại.',
       )
     }
   }
@@ -584,6 +658,70 @@ export default function RoomDetailPage() {
 
   const handleSimulateFillWaitlist = () =>
     runAction('fill-waitlist', () => simulateFillWaitlist(roomId))
+
+  const handleToggleViceLeader = async (member) => {
+    const isCurrentlyVice =
+      member.groupRole === GROUP_ROLES.VICE_LEADER ||
+      (member.role || '').includes('Phó nhóm')
+    const nextRole = isCurrentlyVice
+      ? GROUP_ROLES.MEMBER
+      : GROUP_ROLES.VICE_LEADER
+
+    setBusyMemberId(member.id)
+    try {
+      await updateMemberRole({ groupId: roomId, userId: member.id, role: nextRole })
+      showToast(
+        'success',
+        nextRole === GROUP_ROLES.VICE_LEADER
+          ? `Đã phong ${member.fullName} làm Phó nhóm.`
+          : `Đã gỡ quyền Phó nhóm của ${member.fullName}.`,
+      )
+      await loadRoomDetail({ silent: true })
+    } catch (err) {
+      showToast('error', err?.message || 'Cập nhật vai trò thất bại.')
+    } finally {
+      setBusyMemberId(null)
+    }
+  }
+
+  const handleTransferLeader = async (member) => {
+    if (!window.confirm(`Chuyển quyền Trưởng nhóm cho ${member.fullName}?`)) {
+      return
+    }
+    setBusyMemberId(member.id)
+    try {
+      await transferLeadership(roomId, member.id)
+      showToast(
+        'success',
+        `Đã chuyển quyền Trưởng nhóm cho ${member.fullName}.`,
+      )
+      await loadRoomDetail({ silent: true })
+    } catch (err) {
+      showToast('error', err?.message || 'Chuyển quyền Trưởng nhóm thất bại.')
+    } finally {
+      setBusyMemberId(null)
+    }
+  }
+
+  const handleKickMember = async (member) => {
+    if (
+      !window.confirm(
+        `Bạn chắc chắn muốn trục xuất ${member.fullName} khỏi phòng học?`,
+      )
+    ) {
+      return
+    }
+    setBusyMemberId(member.id)
+    try {
+      await removeGroupMember({ groupId: roomId, userId: member.id })
+      showToast('success', `Đã trục xuất ${member.fullName} khỏi phòng học.`)
+      await loadRoomDetail({ silent: true })
+    } catch (err) {
+      showToast('error', err?.message || 'Trục xuất thành viên thất bại.')
+    } finally {
+      setBusyMemberId(null)
+    }
+  }
 
   const handleResetDemo = () =>
     runAction('reset-demo', () => resetMockRoomState(roomId))
@@ -757,15 +895,14 @@ export default function RoomDetailPage() {
   }
 
   const isPendingApproval = room.status === ROOM_STATUS.PENDING_APPROVAL
-  // [OPEN-05] Chỉ thành viên đang hoạt động mới mở được tab chat / quản lý thành viên
-  const activeTab =
-    ['chat', 'members'].includes(requestedTab) &&
-    (isPendingApproval || !membership.isMember)
-      ? 'overview'
-      : requestedTab
   const isLeader = Boolean(
     membership.isMember && membership.groupRole === 'Leader',
   )
+  // [OPEN-05] Chỉ thành viên đang hoạt động mới mở được tab chat
+  const activeTab =
+    requestedTab === 'chat' && (isPendingApproval || !membership.isMember)
+      ? 'overview'
+      : requestedTab
   const isFullState =
     !isPendingApproval && (room.isEffectivelyFull || forceWaitlistMode)
   const isAtGroupLimit = Boolean(isAuthenticated && groupLimit?.isAtLimit)
@@ -858,18 +995,37 @@ export default function RoomDetailPage() {
         />
       )}
 
-      {/* Header trang Chi tiết phòng (Figma C02 / ULC) */}
-      <section className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
+      {/* Header trang Chi tiết phòng (Liquid Glass) */}
+      <section className="ulc-card flex flex-col justify-between gap-4 px-6 py-5 lg:flex-row lg:items-end">
         <div className="flex min-w-0 flex-col gap-2">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="text-xs font-bold uppercase leading-[17px] tracking-wide text-ulc-primary dark:text-ulc-dark-accent">
               PHÒNG HỌC  /  CHI TIẾT PHÒNG
             </span>
-            <span className="text-xs text-ulc-secondary/80 dark:text-ulc-dark-secondary/80">
-              · Mã phòng:{' '}
-              <code className="font-mono font-semibold text-ulc-text dark:text-ulc-dark-text">
-                {room.id}
-              </code>
+            <span className="inline-flex items-center gap-2 whitespace-nowrap text-xs text-ulc-secondary/80 dark:text-ulc-dark-secondary/80">
+              <span>
+                · Mã phòng:{' '}
+                <code className="font-mono font-semibold text-ulc-text dark:text-ulc-dark-text">
+                  {room.id}
+                </code>
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyRoomCode}
+                className="inline-flex shrink-0 items-center justify-center gap-1 rounded-ulc-control bg-ulc-primary px-2.5 py-1 text-[11px] font-semibold leading-4 text-white transition-colors hover:bg-ulc-primary-hover focus:outline-none focus:ring-2 focus:ring-ulc-primary/35 dark:focus:ring-ulc-dark-accent/35"
+              >
+                {copiedLink ? (
+                  <>
+                    <Check className="h-3 w-3" />
+                    <span>Đã sao chép</span>
+                  </>
+                ) : (
+                  <>
+                    <Link2 className="h-3 w-3" />
+                    <span>Sao chép</span>
+                  </>
+                )}
+              </button>
             </span>
           </div>
 
@@ -893,7 +1049,7 @@ export default function RoomDetailPage() {
             </span>
           )}
 
-          <Link to="/rooms" className={OUTLINE_NEUTRAL_BTN_CLASS}>
+          <Link to="/rooms/joined" className={OUTLINE_NEUTRAL_BTN_CLASS}>
             <ArrowLeft className="h-3.5 w-3.5" />
             <span>Quay lại</span>
           </Link>
@@ -920,24 +1076,6 @@ export default function RoomDetailPage() {
               label="Báo cáo phòng"
             />
           )}
-
-          <button
-            type="button"
-            onClick={handleCopyDirectLink}
-            className="inline-flex items-center justify-center gap-1.5 rounded-ulc-control bg-ulc-primary px-3.5 py-2 text-xs font-semibold leading-4 text-white transition-colors hover:bg-ulc-primary-hover focus:outline-none focus:ring-2 focus:ring-ulc-primary/35 dark:focus:ring-ulc-dark-accent/35"
-          >
-            {copiedLink ? (
-              <>
-                <Check className="h-3.5 w-3.5" />
-                <span>Đã sao chép link</span>
-              </>
-            ) : (
-              <>
-                <Link2 className="h-3.5 w-3.5" />
-                <span>Sao chép link trực tiếp</span>
-              </>
-            )}
-          </button>
         </div>
       </section>
 
@@ -1009,30 +1147,13 @@ export default function RoomDetailPage() {
           <button
             type="button"
             role="tab"
-            aria-selected={activeTab === 'members'}
-            aria-controls="room-tabpanel-members"
-            id="room-tab-members"
-            onClick={() => handleTabChange('members')}
-            className={[
-              'inline-flex items-center gap-2 rounded-ulc-control border px-4 py-2 text-xs font-semibold transition-colors',
-              activeTab === 'members'
-                ? 'border-ulc-primary bg-ulc-primary text-white shadow-sm dark:border-ulc-dark-accent/35 dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent'
-                : 'border-ulc-border bg-ulc-surface text-ulc-secondary hover:bg-ulc-muted hover:text-ulc-text dark:border-ulc-dark-border dark:bg-ulc-dark-surface dark:text-ulc-dark-secondary dark:hover:bg-ulc-dark-muted dark:hover:text-ulc-dark-text',
-            ].join(' ')}
-          >
-            <UserCheck className="h-3.5 w-3.5" />
-            <span>Quản lý thành viên</span>
-          </button>
-        )}
-
-        {!isPendingApproval && membership.isMember && (
-          <button
-            type="button"
-            role="tab"
             aria-selected={activeTab === 'chat'}
             aria-controls="room-tabpanel-chat"
             id="room-tab-chat"
-            onClick={() => handleTabChange('chat')}
+            onClick={() => {
+              markChatSeen()
+              handleTabChange('chat')
+            }}
             className={[
               'inline-flex items-center gap-2 rounded-ulc-control border px-4 py-2 text-xs font-semibold transition-colors',
               activeTab === 'chat'
@@ -1042,23 +1163,17 @@ export default function RoomDetailPage() {
           >
             <MessageCircle className="h-3.5 w-3.5" />
             <span>Chat nhóm</span>
+            {activeTab !== 'chat' && unreadChatCount > 0 && (
+              <span className="rounded-ulc-badge bg-ulc-danger-solid px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                {unreadChatCount > 99 ? '99+' : unreadChatCount}
+              </span>
+            )}
           </button>
         )}
       </nav>
 
       {/* Nội dung theo tab đang chọn */}
-      {activeTab === 'members' ? (
-        <div
-          id="room-tabpanel-members"
-          role="tabpanel"
-          aria-labelledby="room-tab-members"
-        >
-          <GroupMembersTab
-            groupId={room.id}
-            onLeftGroup={() => navigate('/rooms')}
-          />
-        </div>
-      ) : activeTab === 'chat' ? (
+      {activeTab === 'chat' ? (
         <div
           id="room-tabpanel-chat"
           role="tabpanel"
@@ -1067,6 +1182,8 @@ export default function RoomDetailPage() {
           <GroupChatTab
             groupId={room.id}
             currentUserId={currentUser?.id}
+            members={room.members}
+            onMessagesSeen={markChatSeen}
             onOpenVideoCall={() =>
               navigate(`/rooms/${encodeURIComponent(room.id)}/call`)
             }
@@ -1287,8 +1404,13 @@ export default function RoomDetailPage() {
             currentUser={currentUser}
             isAuthenticated={isAuthenticated}
             membersAccess={membersAccess}
+            isLeader={isLeader}
+            busyMemberId={busyMemberId}
             onRequireLogin={redirectToLogin}
             onReportMember={(member) => setReportingMember(member)}
+            onToggleViceLeader={handleToggleViceLeader}
+            onTransferLeader={handleTransferLeader}
+            onKickMember={handleKickMember}
           />
         </div>
 
@@ -1314,6 +1436,19 @@ export default function RoomDetailPage() {
               onRequireLogin={redirectToLogin}
             />
           )}
+
+          {!isPendingApproval &&
+            membership.isMember &&
+            (membership.groupRole === 'Leader' ||
+              membership.groupRole === 'ViceLeader') &&
+            room.privacy === ROOM_PRIVACY.PRIVATE &&
+            Boolean(room.requireApproval) && (
+              <JoinRequestsPanel
+                groupId={room.id}
+                onNotify={showToast}
+                onRequestProcessed={() => loadRoomDetail({ silent: true })}
+              />
+            )}
 
           {showWaitlistSection && (
             <WaitlistPanel

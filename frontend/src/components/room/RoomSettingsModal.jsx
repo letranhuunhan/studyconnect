@@ -153,7 +153,7 @@ export default function RoomSettingsModal({
                 htmlFor="settings-invite-code"
                 className="font-semibold text-ulc-text dark:text-ulc-dark-text"
               >
-                Đặt lại mã mời phòng riêng tư (để trống nếu giữ nguyên)
+                Đặt lại mật khẩu phòng riêng tư (để trống nếu giữ nguyên)
               </label>
               <input
                 id="settings-invite-code"
@@ -162,7 +162,7 @@ export default function RoomSettingsModal({
                 value={inviteCode}
                 onChange={(e) => setInviteCode(e.target.value)}
                 disabled={isSaving}
-                placeholder="Nhập mã mời mới (4–64 ký tự)..."
+                placeholder="Nhập mật khẩu mới (4–64 ký tự)..."
                 className="ulc-input py-2.5 text-xs"
               />
             </div>

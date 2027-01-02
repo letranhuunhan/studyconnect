@@ -82,6 +82,13 @@ class LeaveGroupInput:
 
 
 @dataclass(frozen=True)
+class RemoveMemberInput:
+    group_id: UUID
+    actor_id: UUID
+    target_user_id: UUID
+
+
+@dataclass(frozen=True)
 class AuditLogInput:
     actor_id: UUID
     action: str

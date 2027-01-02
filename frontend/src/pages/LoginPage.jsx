@@ -272,7 +272,6 @@ export default function LoginPage() {
   const navigate = useNavigate()
   const [session, setSession] = useState(getAuthSession)
   const [values, setValues] = useState({ email: location.state?.email || '', password: '' })
-  const [rememberMe, setRememberMe] = useState(true)
   const [showPassword, setShowPassword] = useState(false)
   const [fieldErrors, setFieldErrors] = useState({})
   const [formError, setFormError] = useState('')
@@ -433,17 +432,7 @@ export default function LoginPage() {
           )}
         </div>
 
-        <div className="flex items-center justify-between pt-0.5 pb-1 text-[13px]">
-          <label className="inline-flex cursor-pointer select-none items-center gap-2 text-white/90 transition-colors hover:text-white">
-            <input
-              type="checkbox"
-              checked={rememberMe}
-              onChange={(e) => setRememberMe(e.target.checked)}
-              className="glass-checkbox"
-            />
-            <span>Ghi nhớ đăng nhập</span>
-          </label>
-
+        <div className="flex items-center justify-end pt-0.5 pb-1 text-[13px]">
           <Link
             to="/forgot-password"
             state={{ email: values.email.trim().toLowerCase() }}

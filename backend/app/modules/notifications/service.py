@@ -55,3 +55,27 @@ def mark_all_notifications_as_read(
         "updatedCount": updated_count,
         "unreadCount": 0,
     }
+
+
+def delete_notification(
+    pool: ConnectionPool,
+    user_id: str,
+    notification_id: str,
+) -> dict[str, Any]:
+    with pool.connection() as connection:
+        with connection.transaction():
+            deleted = repository.delete_notification(connection, user_id, notification_id)
+            if not deleted:
+                raise AppError(404, "NOTIFICATION_NOT_FOUND", "Không tìm thấy thông báo.")
+            unread_count = repository.count_unread_notifications(connection, user_id)
+    return {"notificationId": notification_id, "unreadCount": unread_count}
+
+
+def delete_all_notifications(
+    pool: ConnectionPool,
+    user_id: str,
+) -> dict[str, int]:
+    with pool.connection() as connection:
+        with connection.transaction():
+            deleted_count = repository.delete_all_notifications(connection, user_id)
+    return {"deletedCount": deleted_count, "unreadCount": 0}

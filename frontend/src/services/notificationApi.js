@@ -148,3 +148,47 @@ export async function markAllNotificationsAsRead(signal) {
       typeof payload?.unreadCount === 'number' ? Math.max(0, payload.unreadCount) : 0,
   }
 }
+
+export async function deleteNotification(notificationId, signal) {
+  const baseUrl = getBaseUrl()
+  const res = await fetch(
+    `${baseUrl}/api/notifications/${encodeURIComponent(notificationId)}`,
+    {
+      method: 'DELETE',
+      headers: buildAuthHeaders(),
+      signal,
+    },
+  )
+
+  if (!res.ok) {
+    throw new Error('Xóa thông báo thất bại.')
+  }
+
+  const json = await res.json()
+  const payload = json?.data ?? json
+  return {
+    unreadCount:
+      typeof payload?.unreadCount === 'number' ? Math.max(0, payload.unreadCount) : null,
+  }
+}
+
+export async function deleteAllNotifications(signal) {
+  const baseUrl = getBaseUrl()
+  const res = await fetch(`${baseUrl}/api/notifications`, {
+    method: 'DELETE',
+    headers: buildAuthHeaders(),
+    signal,
+  })
+
+  if (!res.ok) {
+    throw new Error('Xóa tất cả thông báo thất bại.')
+  }
+
+  const json = await res.json()
+  const payload = json?.data ?? json
+  return {
+    deletedCount: Number(payload?.deletedCount ?? 0),
+    unreadCount:
+      typeof payload?.unreadCount === 'number' ? Math.max(0, payload.unreadCount) : 0,
+  }
+}

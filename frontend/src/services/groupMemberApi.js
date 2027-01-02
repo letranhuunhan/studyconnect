@@ -13,6 +13,8 @@ export const GROUP_MEMBER_ENDPOINTS = {
     `/api/study-groups/${encodeURIComponent(groupId)}/join-requests/${encodeURIComponent(requestId)}/reject`,
   memberRole: (groupId, userId) =>
     `/api/study-groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(userId)}/role`,
+  removeMember: (groupId, userId) =>
+    `/api/study-groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(userId)}`,
   transferLeadership: (groupId) =>
     `/api/study-groups/${encodeURIComponent(groupId)}/transfer-leadership`,
   leave: (groupId) =>
@@ -149,10 +151,23 @@ export function updateMemberRole({ groupId, userId, role }, signal) {
     {
       method: "PATCH",
       headers: buildHeaders(true),
-      body: JSON.stringify({ role }),
+      body: JSON.stringify({ groupRole: role }),
       signal,
     },
     "Cập nhật vai trò thành viên thất bại."
+  );
+}
+
+// Trục xuất thành viên khỏi nhóm (chỉ Trưởng nhóm).
+export function removeMember({ groupId, userId }, signal) {
+  return requestEnvelope(
+    GROUP_MEMBER_ENDPOINTS.removeMember(groupId, userId),
+    {
+      method: "DELETE",
+      headers: buildHeaders(false),
+      signal,
+    },
+    "Trục xuất thành viên thất bại."
   );
 }
 

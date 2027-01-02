@@ -146,10 +146,10 @@ function validateCreateRoomForm(values) {
     const trimmedCode = values.joinCode.trim()
     if (!trimmedCode) {
       errors.joinCode =
-        'Phòng riêng tư bắt buộc phải có mã mời (tối thiểu 4 ký tự).'
+        'Phòng riêng tư bắt buộc phải có mật khẩu (tối thiểu 4 ký tự).'
     } else if (!JOIN_CODE_REGEX.test(trimmedCode)) {
       errors.joinCode =
-        'Mã mời dài 4–50 ký tự, chỉ gồm chữ cái, chữ số, gạch ngang (-) hoặc gạch dưới (_).'
+        'Mật khẩu dài 4–50 ký tự, chỉ gồm chữ cái, chữ số, gạch ngang (-) hoặc gạch dưới (_).'
     }
   }
 
@@ -278,25 +278,19 @@ export default function CreateRoomPage() {
           isAtLimit: activeCount >= maxGroups,
         })
 
-        const merged = new Map()
         const pendingList = Array.isArray(myData.pendingOrRejectedCreated)
           ? myData.pendingOrRejectedCreated
           : []
-        const joinedList = Array.isArray(myData.joinedGroups)
-          ? myData.joinedGroups
-          : []
-
-        for (const item of [...pendingList, ...joinedList]) {
-          const id = String(item?.groupId || item?.id || '')
-          if (!id || merged.has(id)) continue
-          merged.set(id, {
-            id,
-            name: item?.name || 'Phòng học',
-            status: item?.status || 'Active',
-            rejectionReason: item?.rejectionReason || item?.rejection_reason || '',
-          })
-        }
-        setMyRooms([...merged.values()])
+        setMyRooms(
+          pendingList
+            .map((item) => ({
+              id: String(item?.groupId || item?.id || ''),
+              name: item?.name || 'Phòng học',
+              status: item?.status || 'Pending Approval',
+              rejectionReason: item?.rejectionReason || item?.rejection_reason || '',
+            }))
+            .filter((item) => item.id),
+        )
       } catch (error) {
         if (isCancelled) return
         if (error?.status === 401) {
@@ -594,7 +588,7 @@ export default function CreateRoomPage() {
                     {createdRoom.hasJoinCode && (
                       <span className="inline-flex items-center gap-1.5 rounded-ulc-badge bg-ulc-warning-bg px-3 py-1.5 text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning">
                         <KeyRound className="h-3.5 w-3.5" />
-                        <span>Đã thiết lập mã mời bảo mật</span>
+                        <span>Đã thiết lập mật khẩu bảo mật</span>
                       </span>
                     )}
                   </dd>
@@ -671,7 +665,7 @@ export default function CreateRoomPage() {
 
   return (
     <div className="flex w-full flex-col gap-6">
-      <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+      <section className="ulc-card flex flex-col justify-between gap-4 px-6 py-5 sm:flex-row sm:items-center">
         <div className="flex flex-col gap-2">
           <span className="text-xs font-bold uppercase leading-[17px] tracking-wide text-ulc-primary dark:text-ulc-dark-accent">
             {isDirectActiveUser ? 'PHÒNG HỌC  /  QUẢN TRỊ VIÊN' : 'PHÒNG HỌC  /  YÊU CẦU MỚI'}
@@ -680,11 +674,6 @@ export default function CreateRoomPage() {
             Tạo phòng học
           </h1>
         </div>
-
-        <Link to="/rooms" className="ulc-btn-secondary shrink-0">
-          <ArrowLeft className="h-4 w-4" />
-          <span>Quay lại tìm phòng</span>
-        </Link>
       </section>
 
       {/* Thông báo yêu cầu đăng nhập (chỉ hiện ở chế độ Mock vì chế độ thật đã điều hướng thẳng sang /login) */}
@@ -1071,7 +1060,7 @@ export default function CreateRoomPage() {
                       Riêng tư (Private)
                     </div>
                     <p className="mt-0.5 text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                      Yêu cầu mã mời (Invite Code) và tùy chọn duyệt thành viên.
+                      Yêu cầu mật khẩu và tùy chọn duyệt thành viên.
                     </p>
                   </div>
                 </button>
@@ -1089,7 +1078,7 @@ export default function CreateRoomPage() {
                       htmlFor="room-join-code"
                       className="text-xs font-semibold leading-[17px] text-ulc-text dark:text-ulc-dark-text"
                     >
-                      Mã mời phòng riêng tư (Invite Code){' '}
+                      Mật khẩu phòng riêng tư{' '}
                       <span className="text-ulc-danger dark:text-ulc-dark-danger">
                         *
                       </span>
@@ -1114,7 +1103,7 @@ export default function CreateRoomPage() {
                       </p>
                     ) : (
                       <p className="text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                        Thành viên cần nhập mã mời này để tham gia hoặc đăng ký
+                        Thành viên cần nhập mật khẩu này để tham gia hoặc đăng ký
                         Danh sách chờ của phòng riêng tư.
                       </p>
                     )}
@@ -1135,7 +1124,7 @@ export default function CreateRoomPage() {
                       </strong>
                       <span className="mt-0.5 block text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
                         Trưởng nhóm hoặc Phó nhóm phải chấp thuận yêu cầu sau khi
-                        sinh viên nhập đúng mã mời.
+                        sinh viên nhập đúng mật khẩu.
                       </span>
                     </span>
                   </label>
@@ -1269,11 +1258,11 @@ export default function CreateRoomPage() {
         <aside className="ulc-card flex w-full shrink-0 flex-col gap-4 p-6 lg:w-[340px]">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-lg font-bold leading-[25px] text-ulc-text dark:text-ulc-dark-text">
-              Theo dõi trạng thái phòng
+              Trạng thái duyệt phòng
             </h2>
-            {groupLimitInfo && (
+            {myRooms.length > 0 && (
               <span className="rounded-ulc-badge bg-ulc-accent-soft px-2.5 py-0.5 text-xs font-semibold text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent">
-                {groupLimitInfo.activeCount}/{groupLimitInfo.maxGroups}
+                {myRooms.length}
               </span>
             )}
           </div>
@@ -1285,7 +1274,7 @@ export default function CreateRoomPage() {
             </div>
           ) : myRooms.length === 0 ? (
             <p className="text-sm text-ulc-secondary dark:text-ulc-dark-secondary">
-              Bạn chưa có phòng hoặc yêu cầu tạo phòng nào.
+              Bạn chưa có yêu cầu duyệt phòng nào.
             </p>
           ) : (
             <ul className="flex max-h-[420px] flex-col gap-2.5 overflow-y-auto pr-0.5">

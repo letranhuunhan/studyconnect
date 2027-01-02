@@ -209,7 +209,7 @@ export default function WaitlistPanel({
                   htmlFor="waitlist-invite-code"
                   className="text-xs font-semibold text-ulc-text dark:text-ulc-dark-text"
                 >
-                  Mã mời phòng riêng tư (Invite Code){' '}
+                  Mật khẩu phòng riêng tư{' '}
                   <span className="text-ulc-danger dark:text-ulc-dark-danger">
                     *
                   </span>
@@ -223,7 +223,7 @@ export default function WaitlistPanel({
                     onChange={(event) =>
                       onWaitlistInviteCodeChange(event.target.value)
                     }
-                    placeholder="Nhập mã mời để đăng ký danh sách chờ"
+                    placeholder="Nhập mật khẩu để đăng ký danh sách chờ"
                     disabled={isWaitlistJoinDisabled}
                     className={[
                       'ulc-input py-2.5 pl-9 text-xs',

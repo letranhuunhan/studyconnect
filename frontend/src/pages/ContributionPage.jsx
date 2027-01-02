@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { MessageSquare, FileText, CalendarClock, Star, ShieldCheck } from 'lucide-react'
+import { FileText, Star, ShieldCheck } from 'lucide-react'
 import ReportButton from '../components/ReportModal'
 import { buildLoginPath, getAuthSession } from '../services/authApi'
 import {
@@ -184,11 +184,9 @@ function MyScoreSection({ groupId, reloadKey }) {
             <ScoreBar label="Đánh giá thành viên (50%)" value={data.peerScore} hint="Trung bình điểm các thành viên chấm cho bạn." />
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3">
             {[
-              { icon: MessageSquare, label: 'Tin nhắn hợp lệ', value: data.validMessagesCnt },
               { icon: FileText, label: 'Tài liệu chia sẻ', value: data.filesUploadedCnt },
-              { icon: CalendarClock, label: 'Cập nhật lịch rảnh', value: data.scheduleUpdatesCnt },
             ].map(({ icon: Icon, label, value }) => (
               <div key={label} className="flex items-center gap-3 rounded-ulc-control border border-ulc-border p-3 dark:border-ulc-dark-border">
                 <Icon className="h-5 w-5 shrink-0 text-ulc-primary dark:text-ulc-dark-accent" />
@@ -496,34 +494,40 @@ export default function ContributionPage() {
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
-      <header className="flex flex-wrap items-end justify-between gap-3">
+      <header className="ulc-card flex flex-wrap items-end justify-between gap-3 px-6 py-5">
         <div>
           <p className="text-xs font-bold uppercase tracking-wider text-ulc-primary dark:text-ulc-dark-accent">Nhóm học / Đóng góp</p>
           <h1 className={`text-3xl font-bold leading-tight ${STRONG_TEXT_CLASS}`}>Đánh giá đóng góp</h1>
         </div>
-        <div className="flex min-w-[240px] flex-col gap-1">
-          <label htmlFor="contribution-group" className={`text-xs font-semibold ${MUTED_TEXT_CLASS}`}>
-            Nhóm học
-          </label>
-          <select
-            id="contribution-group"
-            className="ulc-input"
-            value={selectedGroup ? selectedGroup.groupId : ''}
-            disabled={groups.status !== 'ready' || groupList.length === 0}
-            onChange={(event) => {
-              setNotice('')
-              navigate(event.target.value ? `/rooms/${event.target.value}/contributions` : '/contributions')
-            }}
-          >
-            <option value="">{groups.status === 'loading' ? 'Đang tải nhóm...' : '— Chọn nhóm —'}</option>
-            {groupList.map((group) => (
-              <option key={group.groupId} value={group.groupId}>
-                {group.name}
-              </option>
-            ))}
-          </select>
-        </div>
       </header>
+
+      <div className="ulc-card flex flex-col gap-2 p-6">
+        <label htmlFor="contribution-group" className={`text-sm font-semibold ${STRONG_TEXT_CLASS}`}>
+          Nhóm học
+        </label>
+        <select
+          id="contribution-group"
+          className="ulc-select py-3.5 text-base font-medium"
+          value={selectedGroup ? selectedGroup.groupId : ''}
+          disabled={groups.status !== 'ready' || groupList.length === 0}
+          onChange={(event) => {
+            setNotice('')
+            navigate(event.target.value ? `/rooms/${event.target.value}/contributions` : '/contributions')
+          }}
+        >
+          <option value="">{groups.status === 'loading' ? 'Đang tải nhóm...' : '— Chọn một nhóm học —'}</option>
+          {groupList.map((group) => (
+            <option key={group.groupId} value={group.groupId}>
+              {group.name}
+            </option>
+          ))}
+        </select>
+        {groups.status === 'ready' && groupList.length > 0 && !selectedGroup && !isAdminOutsideGroup && roomId && (
+          <p className={`text-xs ${MUTED_TEXT_CLASS}`}>
+            Bạn không phải thành viên đang hoạt động của nhóm này.
+          </p>
+        )}
+      </div>
 
       {notice && (
         <div role="status" className="ulc-card flex items-center justify-between gap-3 border-emerald-500 px-4 py-3 text-sm dark:border-emerald-400">
@@ -546,13 +550,6 @@ export default function ContributionPage() {
           <Link to="/rooms" className="ulc-btn-primary">
             Khám phá phòng
           </Link>
-        </div>
-      )}
-      {groups.status === 'ready' && groupList.length > 0 && !selectedGroup && !isAdminOutsideGroup && (
-        <div className="ulc-card p-6">
-          <p className={`text-sm ${MUTED_TEXT_CLASS}`}>
-            {roomId ? 'Bạn không phải thành viên đang hoạt động của nhóm này.' : 'Chọn một nhóm để xem điểm đóng góp.'}
-          </p>
         </div>
       )}
 

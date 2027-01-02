@@ -495,12 +495,7 @@ export default function GroupSchedulePage() {
             />
           </div>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className={`text-xs ${MUTED_TEXT_CLASS}`}>
-            Ô viền vàng là giờ bạn rảnh. Màu càng đậm càng nhiều thành viên rảnh,
-            số trong ô là số người rảnh. Ô có dấu sao là khung giờ đông người
-            rảnh nhất.
-          </p>
+        <div className="flex flex-wrap items-center justify-end gap-3">
           <div className="flex gap-2">
             <button
               type="button"

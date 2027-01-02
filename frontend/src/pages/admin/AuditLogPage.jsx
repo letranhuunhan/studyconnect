@@ -8,7 +8,6 @@ import {
   Copy,
   Eye,
   Filter,
-  RefreshCw,
   RotateCcw,
   ScrollText,
   Search,
@@ -653,7 +652,7 @@ export default function AuditLogPage() {
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6">
       {/* Header trang AuditLog */}
-      <header className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
+      <header className="ulc-card flex flex-col justify-between gap-4 px-6 py-5 lg:flex-row lg:items-end">
         <div className="flex flex-col gap-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-ulc-primary dark:text-ulc-dark-accent">
@@ -674,19 +673,6 @@ export default function AuditLogPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={handleRefresh}
-            disabled={loadState === 'loading'}
-            className="ulc-btn-secondary px-3.5 py-2.5 text-xs"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${loadState === 'loading' ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
-            <span>Làm mới</span>
-          </button>
-
           <Link
             to={dashboardBackLink}
             className="ulc-btn-secondary px-3.5 py-2.5 text-xs"
