@@ -436,7 +436,7 @@ def list_join_requests(pool: ConnectionPool, actor_id: UUID, group_id: UUID) -> 
         _ensure_group_manager(connection, group_id, actor_id)
         rows = connection.execute(
             """
-            SELECT jr.request_id, jr.user_id, u.full_name, u.email, jr.status::text, jr.created_at
+            SELECT jr.request_id, jr.user_id, u.full_name, jr.status::text, jr.created_at
             FROM join_requests jr
             JOIN users u ON u.user_id = jr.user_id
             WHERE jr.group_id = %s AND jr.status = 'Pending'
@@ -449,9 +449,9 @@ def list_join_requests(pool: ConnectionPool, actor_id: UUID, group_id: UUID) -> 
             "requestId": str(r[0]),
             "userId": str(r[1]),
             "fullName": r[2],
-            "email": r[3],
-            "status": r[4],
-            "createdAt": r[5].isoformat(),
+            "email": None,
+            "status": r[3],
+            "createdAt": r[4].isoformat(),
         }
         for r in rows
     ]

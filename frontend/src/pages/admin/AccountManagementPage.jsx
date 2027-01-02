@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { buildLoginPath, getAuthSession } from '../../services/authApi'
+import useAuthSession from '../../hooks/useAuthSession'
+import { buildLoginPath } from '../../services/authApi'
 import {
   ACCOUNT_STATUS,
   ACCOUNT_STATUS_LABELS,
@@ -984,7 +985,7 @@ function ScopesTab({ departments, departmentsError, onRetryDepartments, reloadKe
 // ---------------------------------------------------------------------------
 
 export default function AccountManagementPage() {
-  const [session] = useState(getAuthSession)
+  const session = useAuthSession()
   const [activeTab, setActiveTab] = useState('accounts')
   const [departmentsRetry, setDepartmentsRetry] = useState(0)
   const [departmentsResponse, setDepartmentsResponse] = useState({ key: null, items: [], error: null })

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
-import { buildLoginPath, getAuthSession } from '../../services/authApi'
+import useAuthSession from '../../hooks/useAuthSession'
+import { buildLoginPath } from '../../services/authApi'
 import {
   PAGE_LIMIT,
   REPORT_STATUS,
@@ -53,7 +54,7 @@ function useDepartments(enabled) {
 
 export default function ModerationQueuePage() {
   const location = useLocation()
-  const [session] = useState(getAuthSession)
+  const session = useAuthSession()
   const systemRole = session?.user?.role
   const userId = session?.user?.id || session?.user?.userId
   const hasAccess = MODERATION_ROLES.includes(systemRole)

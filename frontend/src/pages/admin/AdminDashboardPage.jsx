@@ -21,6 +21,7 @@ import {
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { useTheme } from '../../context/ThemeContext'
+import useAuthSession from '../../hooks/useAuthSession'
 import {
   ANALYTICS_ROLES,
   GROUP_STATUS_META,
@@ -28,7 +29,7 @@ import {
   fetchAnalyticsDepartments,
   fetchDashboardSummary,
 } from '../../services/adminAnalyticsApi'
-import { buildLoginPath, getAuthSession } from '../../services/authApi'
+import { buildLoginPath } from '../../services/authApi'
 
 const MUTED_TEXT = 'text-ulc-secondary dark:text-ulc-dark-secondary'
 const STRONG_TEXT = 'text-ulc-text dark:text-ulc-dark-text'
@@ -1129,7 +1130,7 @@ export default function AdminDashboardPage() {
   const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
 
-  const session = getAuthSession()
+  const session = useAuthSession()
   const role = session?.user?.role || ''
   const isSchoolAdmin = role === 'SchoolAdmin'
   const hasRoleAccess = ANALYTICS_ROLES.includes(role)
@@ -1243,7 +1244,12 @@ export default function AdminDashboardPage() {
     )
   }
 
-  if (!hasRoleAccess) {
+  const isGlobalForbidden =
+    !hasRoleAccess ||
+    (loadError?.status === 403 &&
+      loadError?.errorCode !== 'DEPARTMENT_SCOPE_FORBIDDEN')
+
+  if (isGlobalForbidden) {
     return (
       <div
         role="alert"

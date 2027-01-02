@@ -158,9 +158,9 @@ def get_profile_by_id(
             "Không tìm thấy hồ sơ sinh viên.",
         )
 
+    # [NFR-SEC-04] Fail-closed: khi không truyền viewer_id thì mặc định coi là người xem bên ngoài
     is_owner_or_admin = (
-        viewer_id is None
-        or str(viewer_id) == str(student_id)
+        (viewer_id is not None and str(viewer_id) == str(student_id))
         or viewer_role == "SchoolAdmin"
     )
 

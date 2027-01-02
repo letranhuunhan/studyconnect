@@ -196,6 +196,74 @@ def _check_active_group_access(room_id: str, user_id: str) -> bool:
     return row is not None
 
 
+def _resolve_meeting_access(room_id: str, user_id: str) -> tuple[bool, bool, bool]:
+    """Xác minh tư cách thành viên Active và quyền Chủ phòng / Kết thúc cuộc họp từ DB (không tin payload client)."""
+    pool = _resolve_db_pool()
+    if pool is None:
+        return False, False, False
+    group_uuid = uuid.UUID(room_id)
+    user_uuid = uuid.UUID(user_id)
+    with pool.connection() as connection:
+        member_row = connection.execute(
+            """
+            SELECT gm.group_role::text
+            FROM group_memberships gm
+            JOIN users u ON u.user_id = gm.user_id
+            JOIN study_groups sg ON sg.group_id = gm.group_id
+            WHERE gm.group_id = %s
+              AND gm.user_id = %s
+              AND gm.is_active = TRUE
+              AND u.status = 'Active'::account_status
+              AND sg.status IN ('Active'::group_status, 'Full'::group_status)
+            """,
+            (group_uuid, user_uuid),
+        ).fetchone()
+        if member_row is None:
+            return False, False, False
+
+        group_role = str(member_row[0])
+        is_leader = group_role == "Leader"
+
+        latest_meeting = connection.execute(
+            """
+            SELECT created_by::text, status::text
+            FROM simulated_meetings
+            WHERE group_id = %s
+            ORDER BY started_at DESC, meeting_id DESC
+            LIMIT 1
+            """,
+            (group_uuid,),
+        ).fetchone()
+
+    if latest_meeting is None:
+        return True, is_leader, is_leader
+
+    meeting_creator = _normalize_uuid(latest_meeting[0])
+    meeting_status = str(latest_meeting[1])
+    is_creator = bool(meeting_creator) and meeting_creator == user_id
+    is_host = is_creator if meeting_status == "In Progress" else False
+    can_end = is_leader or is_creator
+    return True, is_host, can_end
+
+
+def _mark_active_meeting_ended_if_any(room_id: str) -> None:
+    """Đồng bộ trạng thái Ended trong DB nếu sự kiện meeting_end hợp lệ được gọi trực tiếp qua Socket.IO."""
+    pool = _resolve_db_pool()
+    if pool is None:
+        return
+    group_uuid = uuid.UUID(room_id)
+    with pool.connection() as connection:
+        with connection.transaction():
+            connection.execute(
+                """
+                UPDATE simulated_meetings
+                SET status = 'Ended'::meeting_status, ended_at = NOW()
+                WHERE group_id = %s AND status = 'In Progress'::meeting_status
+                """,
+                (group_uuid,),
+            )
+
+
 def _should_record_chat_signal(
     room_id: str,
     user_id: str,
@@ -483,39 +551,111 @@ async def broadcast_message_deleted(room_id: str, deleted_data: dict[str, Any]) 
         logger.exception("Không thể phát sự kiện xóa tin nhắn cho phòng %s", cleaned_room_id)
 
 
-async def evict_user_from_room(room_id: str, user_id: str) -> int:
-    """[OPEN-05] Ngắt các socket của người vừa rời nhóm khỏi phòng chat ngay lập tức."""
+async def evict_user_from_room(
+    room_id: str,
+    user_id: str,
+    reason: str = "LEFT_GROUP",
+) -> int:
+    """[OPEN-05] Ngắt ngay lập tức mọi socket chat & phòng họp của người vừa rời nhóm/bị trục xuất."""
     cleaned_room_id = _normalize_uuid(room_id)
     cleaned_user_id = _normalize_uuid(user_id)
     if not cleaned_room_id or not cleaned_user_id:
         return 0
 
     key = (cleaned_room_id, cleaned_user_id)
+    meeting_changed = False
     with _state_lock:
-        sids = list(_room_user_sids.pop(key, set()))
-        for sid in sids:
+        chat_sids = list(_room_user_sids.pop(key, set()))
+        for sid in chat_sids:
             keys = _sid_room_users.get(sid)
             if keys is not None:
                 keys.discard(key)
                 if not keys:
                     _sid_room_users.pop(sid, None)
-    if not sids:
+
+        meeting_sids: list[str] = []
+        room_map = _meeting_participants.get(cleaned_room_id)
+        if room_map and cleaned_user_id in room_map:
+            entry = room_map.pop(cleaned_user_id, None)
+            meeting_changed = True
+            raw_sids = entry.get("sids") if isinstance(entry, dict) else None
+            if isinstance(raw_sids, set):
+                meeting_sids = list(raw_sids)
+            for sid in meeting_sids:
+                sid_rooms = _meeting_sid_rooms.get(sid)
+                if sid_rooms is not None:
+                    sid_rooms.pop(cleaned_room_id, None)
+                    if not sid_rooms:
+                        _meeting_sid_rooms.pop(sid, None)
+            if not room_map:
+                _meeting_participants.pop(cleaned_room_id, None)
+
+    all_sids = list(dict.fromkeys([*chat_sids, *meeting_sids]))
+    if not all_sids and not meeting_changed:
         return 0
 
-    room_key = _room_key(cleaned_room_id)
+    chat_room = _room_key(cleaned_room_id)
+    meeting_room = _meeting_room_key(cleaned_room_id)
+    chat_sid_set = set(chat_sids)
+    meeting_sid_set = set(meeting_sids)
     evicted = 0
-    for sid in sids:
+    for sid in all_sids:
         try:
-            await sio.leave_room(sid, room_key)
+            if sid in chat_sid_set:
+                await sio.leave_room(sid, chat_room)
+            if sid in meeting_sid_set:
+                await sio.leave_room(sid, meeting_room)
             await sio.emit(
                 "room_access_revoked",
-                {"roomId": cleaned_room_id, "userId": cleaned_user_id, "reason": "LEFT_GROUP"},
+                {"roomId": cleaned_room_id, "userId": cleaned_user_id, "reason": reason},
                 to=sid,
             )
             evicted += 1
         except Exception:
             logger.exception("Không thể ngắt socket %s khỏi phòng %s", sid, cleaned_room_id)
+
+    if meeting_changed:
+        try:
+            await sio.emit(
+                "meeting_participants",
+                {
+                    "roomId": cleaned_room_id,
+                    "participants": _serialize_meeting_participants(cleaned_room_id),
+                },
+                room=meeting_room,
+            )
+        except Exception:
+            logger.exception("Không thể cập nhật người tham gia họp cho phòng %s", cleaned_room_id)
     return evicted
+
+
+async def evict_all_users_from_room(
+    room_id: str,
+    reason: str = "GROUP_NOT_ACCESSIBLE",
+) -> int:
+    """[AC-09, OPEN-05] Thu hồi toàn bộ kết nối chat & video call khi phòng bị Admin khóa hoặc lưu trữ."""
+    cleaned_room_id = _normalize_uuid(room_id)
+    if not cleaned_room_id:
+        return 0
+
+    with _state_lock:
+        chat_user_ids = [u_id for (r_id, u_id) in _room_user_sids.keys() if r_id == cleaned_room_id]
+        meeting_user_ids = list((_meeting_participants.get(cleaned_room_id) or {}).keys())
+
+    if meeting_user_ids:
+        try:
+            await sio.emit(
+                "meeting_ended",
+                {"roomId": cleaned_room_id, "reason": reason},
+                room=_meeting_room_key(cleaned_room_id),
+            )
+        except Exception:
+            logger.exception("Không thể phát meeting_ended khi đóng phòng %s", cleaned_room_id)
+
+    total_evicted = 0
+    for uid in dict.fromkeys([*chat_user_ids, *meeting_user_ids]):
+        total_evicted += await evict_user_from_room(cleaned_room_id, uid, reason=reason)
+    return total_evicted
 
 
 def _require_pool() -> ConnectionPool:
@@ -821,7 +961,9 @@ async def handle_meeting_join(sid: str, payload: object) -> None:
         return
 
     try:
-        has_access = await run_in_threadpool(_check_active_group_access, room_id, user_id)
+        has_access, verified_is_host, _ = await run_in_threadpool(
+            _resolve_meeting_access, room_id, user_id
+        )
     except Exception:
         logger.warning("[Socket.IO] Lỗi kiểm tra quyền meeting_join user=%s phòng %s", user_id, room_id)
         return
@@ -835,7 +977,7 @@ async def handle_meeting_join(sid: str, payload: object) -> None:
         if entry is None:
             entry = {
                 "fullName": full_name or "Thành viên",
-                "isHost": bool(data.get("isHost", False)),
+                "isHost": verified_is_host,
                 "isMicOn": bool(data.get("isMicOn", True)),
                 "isCameraOn": bool(data.get("isCameraOn", True)),
                 "isSharingScreen": bool(data.get("isSharingScreen", False)),
@@ -844,8 +986,7 @@ async def handle_meeting_join(sid: str, payload: object) -> None:
             }
             room_map[user_id] = entry
         else:
-            if data.get("isHost"):
-                entry["isHost"] = True
+            entry["isHost"] = verified_is_host
             for key in ("isMicOn", "isCameraOn", "isSharingScreen", "isHandRaised"):
                 if key in data and isinstance(data.get(key), bool):
                     entry[key] = data[key]
@@ -901,6 +1042,27 @@ async def handle_meeting_end(sid: str, payload: object) -> None:
     room_id = _extract_room_id(payload)
     if not user_id or not room_id:
         return
+
+    try:
+        has_access, _, can_end = await run_in_threadpool(
+            _resolve_meeting_access, room_id, user_id
+        )
+    except Exception:
+        logger.warning("[Socket.IO] Lỗi kiểm tra quyền meeting_end user=%s phòng %s", user_id, room_id)
+        return
+    if not has_access or not can_end:
+        logger.warning(
+            "[Socket.IO] Từ chối meeting_end trái phép từ user=%s trên phòng %s",
+            user_id,
+            room_id,
+        )
+        return
+
+    try:
+        await run_in_threadpool(_mark_active_meeting_ended_if_any, room_id)
+    except Exception:
+        logger.warning("[Socket.IO] Không thể đồng bộ trạng thái kết thúc họp DB phòng %s", room_id)
+
     with _state_lock:
         room_map = _meeting_participants.pop(room_id, {})
         for info in room_map.values():

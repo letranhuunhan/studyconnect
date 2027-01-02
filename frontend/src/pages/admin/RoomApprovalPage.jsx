@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
+import useAuthSession from '../../hooks/useAuthSession'
 import {
   approveAdminRoom,
   fetchAdminRooms,
   rejectAdminRoom,
 } from '../../services/adminRoomApi'
-import { getAuthSession } from '../../services/authApi'
+import { buildLoginPath } from '../../services/authApi'
 import {
   ROOM_PRIVACY,
   ROOM_STATUS,
@@ -218,8 +219,14 @@ function RoomListSkeleton() {
   )
 }
 
+const APPROVAL_ROLES = ['SchoolAdmin', 'DepartmentAdmin']
+
 export default function RoomApprovalPage() {
-  const [session] = useState(getAuthSession)
+  const location = useLocation()
+  const session = useAuthSession()
+  const role = session?.user?.role || ''
+  const hasRoleAccess = APPROVAL_ROLES.includes(role)
+  const loginPath = buildLoginPath(`${location.pathname}${location.search}`)
   const [statusFilter, setStatusFilter] = useState(ROOM_STATUS.PENDING_APPROVAL)
   const [rooms, setRooms] = useState([])
   const [loadState, setLoadState] = useState('loading')
@@ -237,13 +244,14 @@ export default function RoomApprovalPage() {
   const [notice, setNotice] = useState('')
 
   useEffect(() => {
-    if (!session) return undefined
+    if (!session || !hasRoleAccess) return undefined
     let isCancelled = false
 
     fetchAdminRooms({ status: statusFilter })
       .then((items) => {
         if (isCancelled) return
         setRooms(items)
+        setLoadError(null)
         setLoadState('ready')
       })
       .catch((error) => {
@@ -255,7 +263,7 @@ export default function RoomApprovalPage() {
     return () => {
       isCancelled = true
     }
-  }, [session, statusFilter, reloadKey])
+  }, [session, hasRoleAccess, statusFilter, reloadKey])
 
   const departmentOptions = useMemo(
     () => collectOptions(rooms, 'departmentId', 'departmentName'),
@@ -338,8 +346,33 @@ export default function RoomApprovalPage() {
         <p className={`text-sm ${MUTED_TEXT_CLASS}`}>
           Bạn cần đăng nhập bằng tài khoản quản trị để duyệt phòng.
         </p>
-        <Link to="/login" className="ulc-btn-primary">
+        <Link to={loginPath} className="ulc-btn-primary">
           Đăng nhập
+        </Link>
+      </div>
+    )
+  }
+
+  const isGlobalForbidden =
+    !hasRoleAccess ||
+    (loadError?.status === 403 &&
+      loadError?.errorCode !== 'DEPARTMENT_SCOPE_FORBIDDEN')
+
+  if (isGlobalForbidden) {
+    return (
+      <div
+        role="alert"
+        className="ulc-card mx-auto flex w-full max-w-xl flex-col items-start gap-3 p-6"
+      >
+        <h1 className={`text-xl font-bold ${STRONG_TEXT_CLASS}`}>
+          Không có quyền truy cập
+        </h1>
+        <p className={`text-sm ${MUTED_TEXT_CLASS}`}>
+          Trang Duyệt phòng học chỉ dành cho <strong>Admin trường</strong> và{' '}
+          <strong>Admin khoa</strong> (AC-10).
+        </p>
+        <Link to="/rooms" className="ulc-btn-secondary">
+          Về trang phòng học
         </Link>
       </div>
     )

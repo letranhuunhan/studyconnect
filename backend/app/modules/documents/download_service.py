@@ -99,7 +99,7 @@ def create_download_request(
                 "ownerId": file["ownerId"],
                 "requesterId": user_id,
                 "requesterName": requester["fullName"],
-                "requesterEmail": requester["email"],
+                "requesterEmail": None,
                 "decidedBy": None,
                 "decidedByName": None,
             }

@@ -24,8 +24,8 @@ import campusBg from '../assets/hcmus-campus.jpg'
 import hcmusLogo from '../assets/hcmus-logo-transparent.png'
 import hcmusLogoWhite from '../assets/hcmus-logo-white.png'
 import { useTheme } from '../context/ThemeContext'
+import useAuthSession from '../hooks/useAuthSession'
 import {
-  getAuthSession,
   logoutUser,
   syncAuthSessionFromServer,
 } from '../services/authApi'
@@ -124,21 +124,19 @@ export default function Layout() {
   const location = useLocation()
   const navigate = useNavigate()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
-  const [, setSessionTick] = useState(0)
 
-  const session = getAuthSession()
+  const session = useAuthSession()
   const hasToken = Boolean(session?.accessToken || session?.token)
+  const isStaffRoute =
+    location.pathname.startsWith('/admin') ||
+    location.pathname.startsWith('/moderation')
 
   useEffect(() => {
     if (!hasToken) return undefined
     const controller = new AbortController()
-    syncAuthSessionFromServer(controller.signal).then(() => {
-      if (!controller.signal.aborted) {
-        setSessionTick((tick) => tick + 1)
-      }
-    })
+    void syncAuthSessionFromServer(controller.signal)
     return () => controller.abort()
-  }, [hasToken])
+  }, [hasToken, isStaffRoute, location.pathname])
 
   async function handleLogout() {
     setMobileMenuOpen(false)

@@ -45,7 +45,7 @@ import {
   restoreAdminRoom,
   unlockAdminRoom,
 } from '../../services/adminRoomLifecycleApi'
-import { getAuthSession } from '../../services/authApi'
+import useAuthSession from '../../hooks/useAuthSession'
 
 const LIFECYCLE_ROUTE_PATH = '/admin/rooms/lifecycle'
 
@@ -187,7 +187,7 @@ export default function AdminRoomLifecyclePage() {
   const navigate = useNavigate()
   const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
-  const [session] = useState(getAuthSession)
+  const session = useAuthSession()
   const [mockRoleOverride, setMockRoleOverride] = useState('session')
   const [keyword, setKeyword] = useState('')
   const [statusFilter, setStatusFilter] = useState(ALL_VALUE)

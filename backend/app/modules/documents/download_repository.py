@@ -80,7 +80,7 @@ def _request_to_dict(row: Any) -> dict[str, Any]:
         "ownerId": str(row[4]),
         "requesterId": str(row[5]),
         "requesterName": str(row[6]),
-        "requesterEmail": str(row[7]),
+        "requesterEmail": None,
         "status": str(row[8]),
         "decidedBy": str(row[9]) if row[9] else None,
         "decidedByName": str(row[10]) if row[10] else None,

@@ -425,6 +425,14 @@ export default function VideoCallPage() {
       setStage(STAGE.LEFT)
     })
 
+    socket.on('room_access_revoked', (data) => {
+      if (!isThisRoom(data)) return
+      setRemoteParticipants([])
+      setMedia((current) => ({ ...current, ...RESET_ON_LEAVE }))
+      setLeftReason(LEFT_REASON.ENDED)
+      setStage(STAGE.LEFT)
+    })
+
     return () => {
       if (socket.connected) socket.emit('meeting_leave', { roomId })
       socket.removeAllListeners()

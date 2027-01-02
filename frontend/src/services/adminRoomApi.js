@@ -1,4 +1,4 @@
-import { API_BASE_URL, ApiError, getAuthSession } from './authApi'
+import { API_BASE_URL, ApiError, clearAuthSession, getAuthSession } from './authApi'
 import { ROOM_STATUS } from './roomApi'
 
 // Khớp router backend: backend/app/modules/admin_groups/controller.py
@@ -35,6 +35,7 @@ async function requestAdminApi(path, { method = 'GET', body } = {}) {
   }
 
   if (!response.ok || payload?.success === false) {
+    if (response.status === 401) clearAuthSession()
     const detail = typeof payload?.detail === 'string' ? payload.detail : ''
     throw new ApiError(
       payload?.message || detail || 'Yêu cầu thất bại. Vui lòng thử lại.',

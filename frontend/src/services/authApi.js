@@ -40,6 +40,34 @@ export const OTP_LOCKOUT_SECONDS = 5 * 60 // OTP_LOCKOUT_MINUTES=5
 const AUTH_TOKEN_KEY = 'studyconnect_access_token'
 const AUTH_USER_KEY = 'studyconnect_user'
 const PENDING_OTP_EMAIL_KEY = 'studyconnect_pending_otp_email'
+export const AUTH_SESSION_EVENT = 'studyconnect:auth-changed'
+
+const EPHEMERAL_STORAGE_PREFIXES = [
+  'studyconnect_pinned_msgs_',
+  'studyconnect_chat_seen_',
+]
+
+function notifyAuthSessionChanged() {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(new Event(AUTH_SESSION_EVENT))
+}
+
+export function subscribeAuthSession(listener) {
+  if (typeof window === 'undefined' || typeof listener !== 'function') {
+    return () => {}
+  }
+  const handleStorage = (event) => {
+    if (!event?.key || event.key === AUTH_TOKEN_KEY || event.key === AUTH_USER_KEY) {
+      listener()
+    }
+  }
+  window.addEventListener(AUTH_SESSION_EVENT, listener)
+  window.addEventListener('storage', handleStorage)
+  return () => {
+    window.removeEventListener(AUTH_SESSION_EVENT, listener)
+    window.removeEventListener('storage', handleStorage)
+  }
+}
 
 export class ApiError extends Error {
   constructor(message, { status = 0, errorCode = 'UNKNOWN_ERROR' } = {}) {
@@ -325,6 +353,7 @@ export function saveAuthSession({ accessToken, user }) {
   if (user) {
     window.localStorage.setItem(AUTH_USER_KEY, JSON.stringify(user))
   }
+  notifyAuthSessionChanged()
 }
 
 // [NFR-SEC-02] Các trang xác thực không bao giờ là đích quay lại sau khi đăng nhập
@@ -381,6 +410,23 @@ export function clearAuthSession() {
   if (typeof window === 'undefined') return
   window.localStorage.removeItem(AUTH_TOKEN_KEY)
   window.localStorage.removeItem(AUTH_USER_KEY)
+  try {
+    window.sessionStorage.removeItem(PENDING_OTP_EMAIL_KEY)
+    const keysToRemove = []
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i)
+      if (
+        key &&
+        EPHEMERAL_STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix))
+      ) {
+        keysToRemove.push(key)
+      }
+    }
+    keysToRemove.forEach((key) => window.localStorage.removeItem(key))
+  } catch {
+    // Bỏ qua nếu trình duyệt giới hạn quyền truy cập storage
+  }
+  notifyAuthSessionChanged()
 }
 
 /**
