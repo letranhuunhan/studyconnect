@@ -155,7 +155,7 @@ def _precheck_invite_code_outside_lock(
     if row[1] == "Private":
         ok = bool(invite_code and row[2] and bcrypt.checkpw(invite_code.encode("utf-8"), row[2].encode("utf-8")))
         if not ok:
-            raise AppError(403, "INVALID_INVITE_CODE", "Mã mời không đúng.")
+            raise AppError(403, "INVALID_INVITE_CODE", "Mật khẩu không đúng.")
     return row[2]
 
 
@@ -169,7 +169,7 @@ def _verify_invite_code_if_changed(
         return
     ok = bool(invite_code and current_hash and bcrypt.checkpw(invite_code.encode("utf-8"), current_hash.encode("utf-8")))
     if not ok:
-        raise AppError(403, "INVALID_INVITE_CODE", "Mã mời không đúng.")
+        raise AppError(403, "INVALID_INVITE_CODE", "Mật khẩu không đúng.")
 
 
 def _count_occupied_slots(connection: Any, group_id: UUID) -> tuple[int, int]:

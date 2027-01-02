@@ -1104,9 +1104,6 @@ export default function AccountManagementPage() {
             Quản trị / Tài khoản
           </p>
           <h1 className={`text-3xl font-bold leading-tight ${STRONG_TEXT_CLASS}`}>Quản lý tài khoản</h1>
-          <p className={`mt-1 text-sm ${MUTED_TEXT_CLASS}`}>
-            Khóa/mở khóa tài khoản vi phạm và phân công Admin khoa, Người kiểm duyệt.
-          </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" className="ulc-btn-primary text-xs" onClick={() => setShowCreateStaff(true)}>

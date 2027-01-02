@@ -77,7 +77,7 @@ export default function RoomHeaderCard({
           {isPrivate && room.hasJoinCode && (
             <span className="inline-flex items-center gap-1 rounded-ulc-badge bg-ulc-muted px-2.5 py-1 text-xs font-semibold leading-4 text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary">
               <KeyRound className="h-3 w-3 text-ulc-primary dark:text-ulc-dark-accent" />
-              <span>Yêu cầu mã mời</span>
+              <span>Yêu cầu mật khẩu</span>
             </span>
           )}
         </div>
@@ -96,7 +96,7 @@ export default function RoomHeaderCard({
 
         {/* Thông số phòng gọn gàng 4 cột trên desktop */}
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-ulc-sm border border-ulc-border/80 bg-ulc-surface px-3 py-2.5 dark:border-ulc-dark-border dark:bg-ulc-dark-bg/40">
+          <div className="rounded-ulc-sm bg-ulc-muted/70 px-3 py-2.5 dark:bg-ulc-dark-muted/70">
             <dt className="text-[11px] font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
               Môn học
             </dt>
@@ -105,7 +105,7 @@ export default function RoomHeaderCard({
             </dd>
           </div>
 
-          <div className="rounded-ulc-sm border border-ulc-border/80 bg-ulc-surface px-3 py-2.5 dark:border-ulc-dark-border dark:bg-ulc-dark-bg/40">
+          <div className="rounded-ulc-sm bg-ulc-muted/70 px-3 py-2.5 dark:bg-ulc-dark-muted/70">
             <dt className="text-[11px] font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
               Khoa / Ngành
             </dt>
@@ -114,7 +114,7 @@ export default function RoomHeaderCard({
             </dd>
           </div>
 
-          <div className="rounded-ulc-sm border border-ulc-border/80 bg-ulc-surface px-3 py-2.5 dark:border-ulc-dark-border dark:bg-ulc-dark-bg/40">
+          <div className="rounded-ulc-sm bg-ulc-muted/70 px-3 py-2.5 dark:bg-ulc-dark-muted/70">
             <dt className="text-[11px] font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
               {room.leaderName ? 'Trưởng nhóm' : 'Hình thức nhóm'}
             </dt>
@@ -123,7 +123,7 @@ export default function RoomHeaderCard({
             </dd>
           </div>
 
-          <div className="rounded-ulc-sm border border-ulc-border/80 bg-ulc-surface px-3 py-2.5 dark:border-ulc-dark-border dark:bg-ulc-dark-bg/40">
+          <div className="rounded-ulc-sm bg-ulc-muted/70 px-3 py-2.5 dark:bg-ulc-dark-muted/70">
             <dt className="text-[11px] font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
               Ngày thành lập
             </dt>

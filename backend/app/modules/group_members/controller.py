@@ -12,6 +12,7 @@ from app.modules.group_members import service
 from app.modules.group_members.schemas import (
     LeaveGroupInput,
     LeaveGroupRequest,
+    RemoveMemberInput,
     TransferLeadershipInput,
     TransferLeadershipRequest,
     UpdateMemberRoleInput,
@@ -105,5 +106,30 @@ async def leave_study_group(
     return {
         "success": True,
         "message": "Rời phòng học và thu hồi quyền truy cập thành công.",
+        "data": data,
+    }
+
+
+@router.delete("/{group_id}/members/{user_id}", status_code=status.HTTP_200_OK)
+async def remove_group_member(
+    group_id: UUID,
+    user_id: UUID,
+    current_user: dict[str, Any] = Depends(get_current_user),
+    pool: ConnectionPool = Depends(get_db_pool),
+) -> dict[str, object]:
+    actor_id = UUID(str(current_user["id"]))
+    data = await run_in_threadpool(
+        service.remove_member,
+        pool,
+        RemoveMemberInput(
+            group_id=group_id,
+            actor_id=actor_id,
+            target_user_id=user_id,
+        ),
+    )
+    await evict_user_from_room(str(group_id), str(user_id))
+    return {
+        "success": True,
+        "message": "Đã trục xuất thành viên khỏi phòng học.",
         "data": data,
     }

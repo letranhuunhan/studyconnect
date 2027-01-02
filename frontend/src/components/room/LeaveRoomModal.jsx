@@ -39,10 +39,10 @@ export default function LeaveRoomModal({
       'Bạn là thành viên cuối cùng của phòng. Khi rời đi, phòng sẽ tự động chuyển sang trạng thái Lưu trữ (Archived).'
   } else if (isLeader) {
     extraNotice =
-      'Bạn có thể chỉ định người kế nhiệm bên dưới, hoặc bỏ trống để hệ thống tự chuyển cho Phó nhóm / thành viên lâu năm nhất (BR-10).'
+      'Bạn có thể chỉ định người kế nhiệm bên dưới, hoặc bỏ trống để hệ thống tự chuyển cho Phó nhóm / thành viên lâu năm nhất.'
   } else if (waitlistCount > 0) {
     extraNotice =
-      'Suất trống sẽ được tự động giữ chỗ 24 giờ cho sinh viên vị trí #1 trong danh sách chờ (OPEN-02).'
+      'Suất trống sẽ được tự động giữ chỗ 24 giờ cho sinh viên vị trí #1 trong danh sách chờ.'
   }
 
   return (
@@ -56,7 +56,7 @@ export default function LeaveRoomModal({
       }}
     >
       <div
-        className="w-full max-w-[440px] rounded-ulc-md border border-ulc-border bg-ulc-surface p-6 shadow-2xl dark:border-ulc-dark-border dark:bg-ulc-dark-surface"
+        className="ulc-card w-full max-w-[440px] p-6 shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
@@ -101,9 +101,7 @@ export default function LeaveRoomModal({
               disabled={isLeaving}
               className="ulc-select py-2 text-xs"
             >
-              <option value="">
-                Tự động theo quy tắc BR-10 (Phó nhóm → lâu năm nhất)
-              </option>
+              <option value="">Tự động</option>
               {candidates.map((member) => (
                 <option key={member.id} value={member.id}>
                   {member.fullName} ({member.role})

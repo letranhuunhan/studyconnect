@@ -106,7 +106,7 @@ def _build_decision_notification(
         user_id=group["createdBy"],
         title=title,
         body=body,
-        link_url=f"/groups/{group['groupId']}",
+        link_url=f"/rooms/{group['groupId']}",
     )
 
 

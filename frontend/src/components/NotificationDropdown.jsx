@@ -1,7 +1,9 @@
-import { Bell, CheckCheck } from 'lucide-react'
+import { Bell, CheckCheck, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
+  deleteAllNotifications,
+  deleteNotification,
   fetchNotifications,
   fetchUnreadNotificationCount,
   markAllNotificationsAsRead,
@@ -18,6 +20,7 @@ export default function NotificationDropdown() {
   const [items, setItems] = useState([])
   const [errorMsg, setErrorMsg] = useState('')
   const [isMarkingAll, setIsMarkingAll] = useState(false)
+  const [isDeletingAll, setIsDeletingAll] = useState(false)
 
   const [unreadCount, setUnreadCount] = useState(0)
 
@@ -130,7 +133,8 @@ const loadNotifications = useCallback(() => {
 
     setIsOpen(false)
     if (item.linkUrl) {
-      navigate(item.linkUrl)
+      const targetUrl = String(item.linkUrl).replace(/^\/groups\//, '/rooms/')
+      navigate(targetUrl)
     }
   }
   const handleMarkAllRead = async () => {
@@ -150,6 +154,56 @@ const loadNotifications = useCallback(() => {
       setUnreadCount(previousUnread)
     } finally {
       setIsMarkingAll(false)
+    }
+  }
+
+  const handleDeleteItem = async (event, item) => {
+    event.stopPropagation()
+    const previousItems = items
+    const previousUnread = unreadCount
+    const previousStatus = status
+
+    const nextItems = items.filter((n) => n.id !== item.id)
+    setItems(nextItems)
+    if (!item.isRead) {
+      setUnreadCount((prev) => Math.max(0, prev - 1))
+    }
+    if (nextItems.length === 0) {
+      setStatus('empty')
+    }
+
+    try {
+      const res = await deleteNotification(item.id)
+      if (typeof res?.unreadCount === 'number') {
+        setUnreadCount(res.unreadCount)
+      }
+    } catch {
+      setItems(previousItems)
+      setUnreadCount(previousUnread)
+      setStatus(previousStatus)
+    }
+  }
+
+  const handleDeleteAll = async () => {
+    if (items.length === 0 || isDeletingAll) return
+    const previousItems = items
+    const previousUnread = unreadCount
+    const previousStatus = status
+
+    setIsDeletingAll(true)
+    setItems([])
+    setUnreadCount(0)
+    setStatus('empty')
+
+    try {
+      const res = await deleteAllNotifications()
+      setUnreadCount(res.unreadCount)
+    } catch {
+      setItems(previousItems)
+      setUnreadCount(previousUnread)
+      setStatus(previousStatus)
+    } finally {
+      setIsDeletingAll(false)
     }
   }
 
@@ -175,23 +229,36 @@ const loadNotifications = useCallback(() => {
         <div
           role="menu"
           aria-label="Danh sách thông báo"
-          className="absolute left-0 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-ulc-md border border-ulc-border bg-ulc-surface shadow-lg dark:border-ulc-dark-border dark:bg-ulc-dark-surface sm:w-96"
+          className="liquid-popover ulc-card absolute left-0 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden sm:w-96"
         >
-          <div className="flex items-center justify-between border-b border-ulc-border px-4 py-3 dark:border-ulc-dark-border">
+          <div className="flex items-center justify-between gap-2 border-b border-ulc-border px-4 py-3 dark:border-ulc-dark-border">
             <span className="text-sm font-semibold text-ulc-text dark:text-ulc-dark-text">
               Thông báo
             </span>
-            {unreadCount > 0 && (
-              <button
-                type="button"
-                onClick={handleMarkAllRead}
-                disabled={isMarkingAll}
-                className="inline-flex items-center gap-1 text-xs font-medium text-ulc-primary hover:underline disabled:opacity-50 dark:text-ulc-dark-accent"
-              >
-                <CheckCheck className="h-3.5 w-3.5" />
-                <span>Đánh dấu tất cả đã đọc</span>
-              </button>
-            )}
+            <div className="flex items-center gap-3">
+              {unreadCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleMarkAllRead}
+                  disabled={isMarkingAll}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-ulc-primary hover:underline disabled:opacity-50 dark:text-ulc-dark-accent"
+                >
+                  <CheckCheck className="h-3.5 w-3.5" />
+                  <span>Đọc hết</span>
+                </button>
+              )}
+              {items.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleDeleteAll}
+                  disabled={isDeletingAll}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-ulc-danger hover:underline disabled:opacity-50 dark:text-ulc-dark-danger"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Xóa tất cả</span>
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="max-h-80 overflow-y-auto divide-y divide-ulc-border dark:divide-ulc-dark-border">
@@ -225,32 +292,45 @@ const loadNotifications = useCallback(() => {
 
             {status === 'ready' &&
               items.map((item) => (
-                <button
+                <div
                   key={item.id}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => void handleItemClick(item)}
                   className={[
-                    'flex w-full flex-col items-start gap-1 px-4 py-3 text-left transition-colors',
+                    'group flex w-full items-start gap-2 px-4 py-3 transition-colors',
                     item.isRead
                       ? 'hover:bg-ulc-muted/60 dark:hover:bg-ulc-dark-muted/60'
                       : 'bg-ulc-accent-soft/50 hover:bg-ulc-accent-soft dark:bg-ulc-dark-accent-soft/40 dark:hover:bg-ulc-dark-accent-soft/70',
                   ].join(' ')}
                 >
-                  <div className="flex w-full items-start justify-between gap-2">
-                    <span className="text-xs font-semibold text-ulc-text dark:text-ulc-dark-text">
-                      {item.title}
-                    </span>
-                    {!item.isRead && (
-                      <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-ulc-primary dark:bg-ulc-dark-accent" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => void handleItemClick(item)}
+                    className="flex min-w-0 flex-1 flex-col items-start gap-1 text-left"
+                  >
+                    <div className="flex w-full items-center gap-2">
+                      <span className="truncate text-xs font-semibold text-ulc-text dark:text-ulc-dark-text">
+                        {item.title}
+                      </span>
+                      {!item.isRead && (
+                        <span className="h-2 w-2 shrink-0 rounded-full bg-ulc-primary dark:bg-ulc-dark-accent" />
+                      )}
+                    </div>
+                    {item.body && (
+                      <p className="line-clamp-2 text-xs text-ulc-secondary dark:text-ulc-dark-secondary">
+                        {item.body}
+                      </p>
                     )}
-                  </div>
-                  {item.body && (
-                    <p className="line-clamp-2 text-xs text-ulc-secondary dark:text-ulc-dark-secondary">
-                      {item.body}
-                    </p>
-                  )}
-                </button>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(event) => void handleDeleteItem(event, item)}
+                    title="Xóa thông báo"
+                    aria-label="Xóa thông báo"
+                    className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-ulc-sm text-ulc-secondary opacity-70 transition-colors hover:bg-ulc-danger-bg hover:text-ulc-danger hover:opacity-100 dark:text-ulc-dark-secondary dark:hover:bg-ulc-dark-danger-bg dark:hover:text-ulc-dark-danger"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
               ))}
           </div>
         </div>

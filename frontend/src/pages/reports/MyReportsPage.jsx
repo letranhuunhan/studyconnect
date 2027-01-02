@@ -66,7 +66,6 @@ export default function MyReportsPage() {
         <div className="min-w-0">
           <p className="text-xs font-bold uppercase tracking-wider text-ulc-primary dark:text-ulc-dark-accent">Tài khoản / Báo cáo</p>
           <h1 className={`text-3xl font-bold leading-tight ${STRONG_TEXT_CLASS}`}>Báo cáo của tôi</h1>
-          <p className={`mt-1 text-sm ${MUTED_TEXT_CLASS}`}>Theo dõi trạng thái các báo cáo vi phạm bạn đã gửi và kết luận của người kiểm duyệt.</p>
         </div>
         <select
           className="ulc-select sm:w-56"

@@ -1,3 +1,5 @@
+import { Eye, EyeOff } from 'lucide-react'
+import { useState } from 'react'
 import { useTheme } from '../context/ThemeContext'
 
 // [T-04] Thành phần dùng chung cho các màn Auth theo Figma (A01–A10)
@@ -16,7 +18,10 @@ export function AuthHeader({ eyebrow, title, description }) {
   )
 }
 
-export function AuthField({ id, label, required = false, error, helper, className = '', ...inputProps }) {
+export function AuthField({ id, label, required = false, error, helper, className = '', type = 'text', ...inputProps }) {
+  const [showPassword, setShowPassword] = useState(false)
+  const isPasswordField = type === 'password'
+  const effectiveType = isPasswordField && showPassword ? 'text' : type
   const describedBy = error ? `${id}-error` : helper ? `${id}-helper` : undefined
   return (
     <div className={`flex flex-col gap-2 ${className}`}>
@@ -24,17 +29,35 @@ export function AuthField({ id, label, required = false, error, helper, classNam
         {label}
         {required ? ' *' : ''}
       </label>
-      <input
-        id={id}
-        aria-invalid={Boolean(error)}
-        aria-describedby={describedBy}
-        className={`ulc-input ${
-          error
-            ? 'border-ulc-danger-solid bg-ulc-danger-bg text-ulc-danger focus:border-ulc-danger-solid focus:ring-ulc-danger-solid/20 dark:border-ulc-dark-danger dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger'
-            : ''
-        }`}
-        {...inputProps}
-      />
+      <div className="relative">
+        <input
+          id={id}
+          type={effectiveType}
+          aria-invalid={Boolean(error)}
+          aria-describedby={describedBy}
+          className={`ulc-input ${isPasswordField ? 'pr-11' : ''} ${
+            error
+              ? 'border-ulc-danger-solid bg-ulc-danger-bg text-ulc-danger focus:border-ulc-danger-solid focus:ring-ulc-danger-solid/20 dark:border-ulc-dark-danger dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger'
+              : ''
+          }`}
+          {...inputProps}
+        />
+        {isPasswordField && (
+          <button
+            type="button"
+            onClick={() => setShowPassword((prev) => !prev)}
+            aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+            aria-pressed={showPassword}
+            className="absolute right-2.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-ulc-sm text-ulc-secondary transition-colors hover:bg-ulc-muted hover:text-ulc-text focus:outline-none focus:ring-2 focus:ring-ulc-primary/30 dark:text-ulc-dark-secondary dark:hover:bg-ulc-dark-muted dark:hover:text-ulc-dark-text dark:focus:ring-ulc-dark-accent/30"
+          >
+            {showPassword ? (
+              <EyeOff className="h-[18px] w-[18px]" aria-hidden="true" />
+            ) : (
+              <Eye className="h-[18px] w-[18px]" aria-hidden="true" />
+            )}
+          </button>
+        )}
+      </div>
       {error ? (
         <p id={`${id}-error`} role="alert" className="text-[13px] leading-5 text-ulc-danger dark:text-ulc-dark-danger">
           {error}

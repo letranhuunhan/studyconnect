@@ -7,9 +7,22 @@ export const USE_MOCK_API =
   String(import.meta.env.VITE_USE_MOCK_API || '').toLowerCase() === 'true'
 export const MOCK_OTP_CODE = '123456'
 
-export const API_BASE_URL = (
+const _configuredApiBase = (
   import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE_URL
 ).replace(/\/+$/, '')
+
+// Khi truy cập qua domain tunnel/LAN (không phải localhost/127.0.0.1) mà cấu hình vẫn trỏ về localhost,
+// tự chuyển sang cùng origin để đi qua Vite proxy (/api & /socket.io) tới Backend.
+const _isLocalBrowser =
+  typeof window === 'undefined' ||
+  ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname)
+const _pointsToLocalBackend =
+  /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(_configuredApiBase)
+
+export const API_BASE_URL =
+  !_isLocalBrowser && _pointsToLocalBackend
+    ? window.location.origin
+    : _configuredApiBase
 
 export const ALLOWED_EMAIL_DOMAINS = (
   import.meta.env.VITE_ALLOWED_EMAIL_DOMAINS || DEFAULT_ALLOWED_DOMAINS.join(',')
@@ -210,6 +223,56 @@ export async function resendOtp({ email }) {
   })
 }
 
+/**
+ * POST /api/auth/forgot-password
+ * Yêu cầu gửi OTP khôi phục mật khẩu tới email đã kích hoạt.
+ */
+export async function forgotPassword({ email }) {
+  const normalizedEmail = email.trim().toLowerCase()
+  if (USE_MOCK_API) {
+    await mockDelay(300)
+    return {
+      success: true,
+      message: `Đã gửi mã OTP khôi phục (giả lập: ${MOCK_OTP_CODE}).`,
+      data: { email: normalizedEmail },
+    }
+  }
+  return requestJson('/api/auth/forgot-password', {
+    method: 'POST',
+    body: { email: normalizedEmail },
+  })
+}
+
+/**
+ * POST /api/auth/reset-password
+ * Xác thực OTP khôi phục và đặt lại mật khẩu mới.
+ */
+export async function resetPassword({ email, otp, newPassword }) {
+  const normalizedEmail = email.trim().toLowerCase()
+  if (USE_MOCK_API) {
+    await mockDelay()
+    if (otp.trim() !== MOCK_OTP_CODE) {
+      throw new ApiError(`Mã OTP không đúng (chế độ giả lập: ${MOCK_OTP_CODE}).`, {
+        status: 400,
+        errorCode: 'OTP_INVALID',
+      })
+    }
+    return {
+      success: true,
+      message: 'Đặt lại mật khẩu thành công (giả lập).',
+      data: { email: normalizedEmail },
+    }
+  }
+  return requestJson('/api/auth/reset-password', {
+    method: 'POST',
+    body: {
+      email: normalizedEmail,
+      otp: otp.trim(),
+      newPassword,
+    },
+  })
+}
+
 function normalizeLoginUser(user = {}) {
   const id = user.id || user.userId || null
   return {
@@ -265,7 +328,7 @@ export function saveAuthSession({ accessToken, user }) {
 }
 
 // [NFR-SEC-02] Các trang xác thực không bao giờ là đích quay lại sau khi đăng nhập
-export const AUTH_PAGE_PATHS = ['/login', '/register', '/verify-otp']
+export const AUTH_PAGE_PATHS = ['/login', '/register', '/verify-otp', '/forgot-password']
 
 // Đọc `exp` (giây) trong payload JWT; token không phải JWT (mock) thì coi như chưa hết hạn
 export function isAccessTokenExpired(accessToken, skewSeconds = 30) {
@@ -318,6 +381,47 @@ export function clearAuthSession() {
   if (typeof window === 'undefined') return
   window.localStorage.removeItem(AUTH_TOKEN_KEY)
   window.localStorage.removeItem(AUTH_USER_KEY)
+}
+
+/**
+ * POST /api/auth/change-password
+ * Đổi mật khẩu cho người dùng đang đăng nhập bằng mật khẩu hiện tại.
+ */
+export async function changePassword({ currentPassword, newPassword }) {
+  if (USE_MOCK_API) {
+    await mockDelay(300)
+    return {
+      success: true,
+      message: 'Đổi mật khẩu thành công (giả lập).',
+      data: null,
+    }
+  }
+  const session = getAuthSession()
+  const token = session?.accessToken || session?.token || ''
+  if (!token) {
+    throw new ApiError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', {
+      status: 401,
+      errorCode: 'UNAUTHORIZED',
+    })
+  }
+  const res = await fetch(`${API_BASE_URL}/api/auth/change-password`, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ currentPassword, newPassword }),
+  })
+  const payload = await res.json().catch(() => ({}))
+  if (!res.ok || payload?.success === false) {
+    if (res.status === 401) clearAuthSession()
+    throw new ApiError(payload?.message || 'Đổi mật khẩu thất bại.', {
+      status: res.status,
+      errorCode: payload?.errorCode || '',
+    })
+  }
+  return payload
 }
 
 /** [FR-AUTH-04] Đăng xuất: gọi POST /api/auth/logout đồng bộ và xóa token ở client. */

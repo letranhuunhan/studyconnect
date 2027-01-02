@@ -11,6 +11,7 @@ from app.modules.group_members.schemas import (
     LeaveGroupInput,
     LockedGroup,
     NotificationInput,
+    RemoveMemberInput,
     SuccessionContext,
     TransferLeadershipInput,
     UpdateMemberRoleInput,
@@ -22,8 +23,8 @@ _SYSTEM_ADMIN_ROLES = ("SchoolAdmin",)
 
 
 def _group_link_url(group_id: UUID) -> str:
-    """Đường dẫn thông báo thống nhất với admin_groups (T-09) và waitlist (T-19)."""
-    return f"/groups/{group_id}"
+    """Đường dẫn thông báo khớp route frontend /rooms/{group_id}."""
+    return f"/rooms/{group_id}"
 
 
 def _lock_accessible_group(connection: Any, group_id: UUID) -> LockedGroup:
@@ -635,3 +636,76 @@ def leave_group(pool: ConnectionPool, payload: LeaveGroupInput) -> dict[str, Any
     with pool.connection() as connection:
         with connection.transaction():
             return _execute_leave_transaction(connection, payload)
+
+
+def remove_member(pool: ConnectionPool, payload: RemoveMemberInput) -> dict[str, Any]:
+    """Trưởng nhóm trục xuất thành viên khỏi phòng học."""
+    if payload.target_user_id == payload.actor_id:
+        raise AppError(
+            400,
+            "CANNOT_REMOVE_SELF",
+            "Trưởng nhóm không thể tự trục xuất chính mình.",
+        )
+
+    with pool.connection() as connection:
+        with connection.transaction():
+            group = _lock_accessible_group(connection, payload.group_id)
+            _require_leader(connection, payload.group_id, payload.actor_id)
+            target = repository.lock_target_member_with_status(
+                connection,
+                payload.group_id,
+                payload.target_user_id,
+            )
+            if target is None:
+                raise AppError(
+                    404,
+                    "MEMBER_NOT_FOUND",
+                    "Không tìm thấy thành viên đang hoạt động trong nhóm.",
+                )
+            target_membership_id, previous_role, _ = target
+            if previous_role == "Leader":
+                raise AppError(
+                    400,
+                    "CANNOT_REMOVE_LEADER",
+                    "Không thể trục xuất Trưởng nhóm.",
+                )
+
+            repository.deactivate_membership(connection, target_membership_id)
+            repository.revoke_member_download_requests(
+                connection,
+                payload.group_id,
+                payload.target_user_id,
+            )
+            repository.insert_audit_log(
+                connection,
+                AuditLogInput(
+                    actor_id=payload.actor_id,
+                    action="MEMBER_REMOVED_BY_LEADER",
+                    entity_id=payload.group_id,
+                    metadata={
+                        "target_user_id": str(payload.target_user_id),
+                        "previous_role": previous_role,
+                    },
+                ),
+            )
+            repository.insert_notification(
+                connection,
+                NotificationInput(
+                    user_id=payload.target_user_id,
+                    title="Bạn đã bị xóa khỏi phòng học",
+                    body=f'Trưởng nhóm đã trục xuất bạn khỏi phòng học "{group.name}".',
+                    link_url="/rooms",
+                ),
+            )
+            new_group_status, waitlist_offered_user_id = _process_waitlist_on_leave(
+                connection,
+                group,
+            )
+
+    return {
+        "groupId": str(payload.group_id),
+        "removedUserId": str(payload.target_user_id),
+        "previousRole": previous_role,
+        "groupStatus": new_group_status,
+        "waitlistOfferedUserId": str(waitlist_offered_user_id) if waitlist_offered_user_id else None,
+    }

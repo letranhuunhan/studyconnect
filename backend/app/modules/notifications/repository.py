@@ -113,3 +113,29 @@ def mark_all_notifications_read(connection: Connection[Any], user_id: str) -> in
         (user_id,),
     )
     return int(cursor.rowcount or 0)
+
+
+def delete_notification(
+    connection: Connection[Any],
+    user_id: str,
+    notification_id: str,
+) -> bool:
+    cursor = connection.execute(
+        """
+        DELETE FROM notifications
+        WHERE notification_id = %s::uuid AND user_id = %s::uuid
+        """,
+        (notification_id, user_id),
+    )
+    return bool(cursor.rowcount and cursor.rowcount > 0)
+
+
+def delete_all_notifications(connection: Connection[Any], user_id: str) -> int:
+    cursor = connection.execute(
+        """
+        DELETE FROM notifications
+        WHERE user_id = %s::uuid
+        """,
+        (user_id,),
+    )
+    return int(cursor.rowcount or 0)

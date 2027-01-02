@@ -1287,10 +1287,6 @@ export default function AdminDashboardPage() {
           >
             Dashboard thống kê
           </h1>
-          <p className={`text-[15px] leading-[21px] ${MUTED_TEXT}`}>
-            Tổng hợp trực quan quy mô người dùng, trạng thái phòng học, báo cáo
-            kiểm duyệt và xu hướng tương tác học tập theo thời gian thực.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">

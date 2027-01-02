@@ -11,9 +11,12 @@ from app.modules.auth import service
 from app.modules.auth.dependencies import get_current_user
 from app.modules.auth.revocation import revoke_token
 from app.modules.auth.schemas import (
+    ChangePasswordRequest,
+    ForgotPasswordRequest,
     LoginRequest,
     RegisterRequest,
     ResendOtpRequest,
+    ResetPasswordRequest,
     VerifyEmailRequest,
 )
 
@@ -70,6 +73,49 @@ def login(
     return {
         "success": True,
         "message": "Đăng nhập thành công.",
+        "data": result,
+    }
+
+
+@router.post("/forgot-password", status_code=status.HTTP_200_OK)
+def forgot_password(
+    payload: ForgotPasswordRequest,
+    pool: ConnectionPool = Depends(get_db_pool),
+) -> dict[str, object]:
+    """Gửi mã OTP khôi phục mật khẩu tới email đã kích hoạt."""
+    result = service.request_password_reset(pool, str(payload.email))
+    return {
+        "success": True,
+        "message": "Nếu email tồn tại và đã kích hoạt, mã OTP khôi phục mật khẩu đã được gửi.",
+        "data": result,
+    }
+
+
+@router.post("/reset-password", status_code=status.HTTP_200_OK)
+def reset_password(
+    payload: ResetPasswordRequest,
+    pool: ConnectionPool = Depends(get_db_pool),
+) -> dict[str, object]:
+    """Xác thực mã OTP và đặt lại mật khẩu mới cho tài khoản."""
+    result = service.reset_password_with_otp(pool, payload)
+    return {
+        "success": True,
+        "message": "Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới.",
+        "data": result,
+    }
+
+
+@router.post("/change-password", status_code=status.HTTP_200_OK)
+def change_password(
+    payload: ChangePasswordRequest,
+    current_user: dict[str, Any] = Depends(get_current_user),
+    pool: ConnectionPool = Depends(get_db_pool),
+) -> dict[str, object]:
+    """Đổi mật khẩu cho tài khoản đang đăng nhập bằng mật khẩu cũ."""
+    result = service.change_password(pool, str(current_user["id"]), payload)
+    return {
+        "success": True,
+        "message": "Đổi mật khẩu thành công.",
         "data": result,
     }
 

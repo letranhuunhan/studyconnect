@@ -12,8 +12,18 @@ from psycopg_pool import ConnectionPool
 
 from app.config.env import settings
 from app.exceptions import AppError
-from app.modules.auth.email_service import EmailDeliveryError, send_verification_otp
-from app.modules.auth.schemas import LoginRequest, RegisterRequest, VerifyEmailRequest
+from app.modules.auth.email_service import (
+    EmailDeliveryError,
+    send_password_reset_otp,
+    send_verification_otp,
+)
+from app.modules.auth.schemas import (
+    ChangePasswordRequest,
+    LoginRequest,
+    RegisterRequest,
+    ResetPasswordRequest,
+    VerifyEmailRequest,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +153,7 @@ def _get_allowed_email_domains(connection: Connection) -> set[str]:
 
 
 def register_user(pool: ConnectionPool, payload: RegisterRequest) -> dict[str, Any]:
+    """Lưu tạm thông tin đăng ký chờ OTP; chỉ tạo users/student_profiles khi nhập đúng OTP."""
     email = str(payload.email)
     email_domain = email.rpartition("@")[2].lower()
 
@@ -158,15 +169,33 @@ def register_user(pool: ConnectionPool, payload: RegisterRequest) -> dict[str, A
             "SELECT status FROM users WHERE email = %s",
             (email,),
         ).fetchone()
-
         if existing_user is not None:
-            if existing_user[0] == "Pending Verification":
+            raise AppError(409, "EMAIL_ALREADY_REGISTERED", "Email này đã được đăng ký.")
+
+        # Chỉ kiểm tra trùng MSSV với tài khoản đã xác thực trong student_profiles
+        if payload.student_code is not None:
+            existing_code = connection.execute(
+                "SELECT 1 FROM student_profiles WHERE student_code = %s LIMIT 1",
+                (payload.student_code,),
+            ).fetchone()
+            if existing_code is not None:
                 raise AppError(
                     409,
-                    "EMAIL_VERIFICATION_PENDING",
-                    "Email đang chờ xác thực. Hãy yêu cầu gửi lại OTP.",
+                    "STUDENT_CODE_ALREADY_EXISTS",
+                    "Mã số sinh viên này đã được đăng ký.",
                 )
-            raise AppError(409, "EMAIL_ALREADY_REGISTERED", "Email này đã được đăng ký.")
+
+        if payload.department_id is not None:
+            dept_exists = connection.execute(
+                "SELECT 1 FROM departments WHERE department_id = %s LIMIT 1",
+                (payload.department_id,),
+            ).fetchone()
+            if dept_exists is None:
+                raise AppError(
+                    400,
+                    "INVALID_DEPARTMENT",
+                    "Khoa/Bộ môn (department_id) không tồn tại.",
+                )
 
         password_hash = _hash_secret(payload.password)
         otp_code = f"{secrets.randbelow(1_000_000):06d}"
@@ -174,62 +203,55 @@ def register_user(pool: ConnectionPool, payload: RegisterRequest) -> dict[str, A
 
         try:
             with connection.transaction():
-                user_row = connection.execute(
-                    """
-                    INSERT INTO users (email, password_hash, full_name)
-                    VALUES (%s, %s, %s)
-                    RETURNING user_id
-                    """,
-                    (email, password_hash, payload.full_name),
-                ).fetchone()
-                user_id = str(user_row[0])
-
-                # [FR-AUTH-01, OPEN-10, AC-01] Lưu MSSV & Khoa/Ngành tự khai báo khi đăng ký
-                if (
-                    payload.student_code is not None
-                    or payload.department_id is not None
-                    or payload.major is not None
-                ):
-                    connection.execute(
-                        """
-                        INSERT INTO student_profiles (
-                            user_id, student_code, department_id, major
-                        )
-                        VALUES (%s, %s, %s, %s)
-                        """,
-                        (
-                            user_row[0],
-                            payload.student_code,
-                            payload.department_id,
-                            payload.major,
-                        ),
-                    )
-
+                # Tự dọn các yêu cầu tạm đã hết hạn lâu
                 connection.execute(
                     """
-                    INSERT INTO email_otps (user_id, otp_code_hash, expires_at)
-                    VALUES (%s, %s, NOW() + (%s * INTERVAL '1 minute'))
+                    DELETE FROM pending_registrations
+                    WHERE expires_at < NOW() - INTERVAL '1 hour'
+                      AND (otp_locked_until IS NULL OR otp_locked_until < NOW())
+                    """
+                )
+                connection.execute(
+                    """
+                    INSERT INTO pending_registrations (
+                        email, full_name, password_hash, student_code,
+                        department_id, major, otp_code_hash, expires_at,
+                        attempt_count, resend_count, otp_locked_until, last_sent_at, created_at
+                    )
+                    VALUES (
+                        %s, %s, %s, %s,
+                        %s, %s, %s, NOW() + (%s * INTERVAL '1 minute'),
+                        0, 1, NULL, NOW(), NOW()
+                    )
+                    ON CONFLICT (email) DO UPDATE SET
+                        full_name = EXCLUDED.full_name,
+                        password_hash = EXCLUDED.password_hash,
+                        student_code = EXCLUDED.student_code,
+                        department_id = EXCLUDED.department_id,
+                        major = EXCLUDED.major,
+                        otp_code_hash = EXCLUDED.otp_code_hash,
+                        expires_at = EXCLUDED.expires_at,
+                        attempt_count = 0,
+                        resend_count = pending_registrations.resend_count + 1,
+                        otp_locked_until = NULL,
+                        last_sent_at = NOW()
                     """,
-                    (user_row[0], otp_code_hash, settings.otp_ttl_minutes),
+                    (
+                        email,
+                        payload.full_name,
+                        password_hash,
+                        payload.student_code,
+                        payload.department_id,
+                        payload.major,
+                        otp_code_hash,
+                        settings.otp_ttl_minutes,
+                    ),
                 )
         except ForeignKeyViolation as error:
             raise AppError(
                 400,
                 "INVALID_DEPARTMENT",
                 "Khoa/Bộ môn (department_id) không tồn tại.",
-            ) from error
-        except UniqueViolation as error:
-            constraint = getattr(getattr(error, "diag", None), "constraint_name", "") or ""
-            if "student_code" in constraint or "student_profiles" in constraint:
-                raise AppError(
-                    409,
-                    "STUDENT_CODE_ALREADY_EXISTS",
-                    "Mã số sinh viên này đã được đăng ký.",
-                ) from error
-            raise AppError(
-                409,
-                "EMAIL_ALREADY_REGISTERED",
-                "Email này đã được đăng ký.",
             ) from error
 
     try:
@@ -243,8 +265,8 @@ def register_user(pool: ConnectionPool, payload: RegisterRequest) -> dict[str, A
         logger.exception("Failed to deliver registration OTP")
         with pool.connection() as connection:
             connection.execute(
-                "DELETE FROM users WHERE user_id = %s AND status = 'Pending Verification'",
-                (user_row[0],),
+                "DELETE FROM pending_registrations WHERE email = %s",
+                (email,),
             )
         raise AppError(
             503,
@@ -252,165 +274,258 @@ def register_user(pool: ConnectionPool, payload: RegisterRequest) -> dict[str, A
             "Không thể gửi mã xác thực. Vui lòng thử lại sau.",
         ) from error
 
-    return {"userId": user_id, "email": email}
+    return {"userId": None, "email": email}
+
+
+def _verify_latest_otp_for_user(
+    connection: Connection,
+    user_id: Any,
+    otp_code: str,
+    purpose: str,
+) -> AppError | None:
+    """Kiểm tra OTP mới nhất theo purpose; tự ghi nhận attempt_count và khóa OTP nếu sai quá giới hạn."""
+    otp_row = connection.execute(
+        """
+        SELECT otp_id, otp_code_hash, attempt_count, expires_at > NOW()
+        FROM email_otps
+        WHERE user_id = %s
+          AND purpose = %s
+          AND is_used = FALSE
+        ORDER BY created_at DESC
+        LIMIT 1
+        FOR UPDATE
+        """,
+        (user_id, purpose),
+    ).fetchone()
+
+    if otp_row is None:
+        return AppError(
+            400,
+            "OTP_INVALID_OR_EXPIRED",
+            "Không tìm thấy OTP còn hiệu lực. Vui lòng yêu cầu gửi lại mã.",
+        )
+
+    if not otp_row[3]:
+        connection.execute(
+            "UPDATE email_otps SET is_used = TRUE WHERE otp_id = %s",
+            (otp_row[0],),
+        )
+        return AppError(
+            400,
+            "OTP_EXPIRED",
+            "Mã OTP đã hết hạn. Vui lòng yêu cầu gửi lại mã.",
+        )
+
+    if otp_row[2] >= settings.otp_max_attempts:
+        connection.execute(
+            "UPDATE email_otps SET is_used = TRUE WHERE otp_id = %s",
+            (otp_row[0],),
+        )
+        connection.execute(
+            """
+            UPDATE users
+            SET otp_locked_until = NOW() + (%s * INTERVAL '1 minute'), updated_at = NOW()
+            WHERE user_id = %s
+            """,
+            (settings.otp_lockout_minutes, user_id),
+        )
+        return AppError(
+            429,
+            "OTP_ATTEMPTS_EXCEEDED",
+            f"Bạn đã xác thực OTP thất bại quá số lần quy định. Chức năng xác thực bị khóa trong {settings.otp_lockout_minutes} phút.",
+        )
+
+    if not _verify_secret(otp_code, otp_row[1]):
+        next_attempt_count = otp_row[2] + 1
+        reached_limit = next_attempt_count >= settings.otp_max_attempts
+        connection.execute(
+            """
+            UPDATE email_otps
+            SET attempt_count = %s, is_used = %s
+            WHERE otp_id = %s
+            """,
+            (next_attempt_count, reached_limit, otp_row[0]),
+        )
+        if reached_limit:
+            connection.execute(
+                """
+                UPDATE users
+                SET otp_locked_until = NOW() + (%s * INTERVAL '1 minute'), updated_at = NOW()
+                WHERE user_id = %s
+                """,
+                (settings.otp_lockout_minutes, user_id),
+            )
+            return AppError(
+                429,
+                "OTP_ATTEMPTS_EXCEEDED",
+                f"Bạn đã xác thực OTP thất bại quá số lần quy định. Chức năng xác thực bị khóa trong {settings.otp_lockout_minutes} phút.",
+            )
+        return AppError(400, "OTP_INVALID", "Mã OTP không chính xác.")
+
+    connection.execute(
+        "UPDATE email_otps SET is_used = TRUE WHERE otp_id = %s",
+        (otp_row[0],),
+    )
+    return None
 
 
 def verify_email(pool: ConnectionPool, payload: VerifyEmailRequest) -> dict[str, str]:
+    """Xác thực OTP đăng ký; chỉ khi đúng OTP mới tạo tài khoản chính thức trong users/student_profiles."""
     email = str(payload.email)
     verification_error: AppError | None = None
     verified_user: dict[str, str] | None = None
 
     with pool.connection() as connection:
         with connection.transaction():
-            user_row = connection.execute(
+            pending_row = connection.execute(
                 """
                 SELECT
-                    user_id,
-                    status,
+                    email,
+                    full_name,
+                    password_hash,
+                    student_code,
+                    department_id,
+                    major,
+                    otp_code_hash,
+                    attempt_count,
+                    (expires_at > NOW()) AS is_not_expired,
                     (otp_locked_until IS NOT NULL AND otp_locked_until > NOW()) AS is_otp_locked
-                FROM users
+                FROM pending_registrations
                 WHERE email = %s
                 FOR UPDATE
                 """,
                 (email,),
             ).fetchone()
 
-            if user_row is None:
-                raise AppError(404, "USER_NOT_FOUND", "Không tìm thấy tài khoản.")
-            if user_row[1] != "Pending Verification":
-                raise AppError(
-                    409,
-                    "EMAIL_ALREADY_VERIFIED",
-                    "Email đã được xác thực hoặc tài khoản không thể kích hoạt.",
-                )
-            if user_row[2]:
+            if pending_row is None:
+                existing_user = connection.execute(
+                    "SELECT user_id FROM users WHERE email = %s",
+                    (email,),
+                ).fetchone()
+                if existing_user is not None:
+                    raise AppError(
+                        409,
+                        "EMAIL_ALREADY_VERIFIED",
+                        "Email đã được xác thực hoặc tài khoản không thể kích hoạt.",
+                    )
+                raise AppError(404, "USER_NOT_FOUND", "Không tìm thấy yêu cầu đăng ký cho email này.")
+
+            (
+                p_email,
+                p_full_name,
+                p_password_hash,
+                p_student_code,
+                p_department_id,
+                p_major,
+                p_otp_hash,
+                p_attempt_count,
+                is_not_expired,
+                is_otp_locked,
+            ) = pending_row
+
+            if is_otp_locked:
                 raise AppError(
                     429,
                     "OTP_LOCKED",
                     f"Chức năng xác thực OTP đang bị khóa trong {settings.otp_lockout_minutes} phút do nhập sai nhiều lần.",
                 )
 
-            otp_row = connection.execute(
-                """
-                SELECT otp_id, otp_code_hash, attempt_count, expires_at > NOW()
-                FROM email_otps
-                WHERE user_id = %s AND is_used = FALSE
-                ORDER BY created_at DESC
-                LIMIT 1
-                FOR UPDATE
-                """,
-                (user_row[0],),
-            ).fetchone()
-
-            if otp_row is None:
-                raise AppError(
-                    400,
-                    "OTP_INVALID_OR_EXPIRED",
-                    "Không tìm thấy OTP còn hiệu lực. Vui lòng yêu cầu gửi lại mã.",
-                )
-            if not otp_row[3]:
-                connection.execute(
-                    "UPDATE email_otps SET is_used = TRUE WHERE otp_id = %s",
-                    (otp_row[0],),
-                )
+            if not is_not_expired:
                 verification_error = AppError(
                     400,
                     "OTP_EXPIRED",
                     "Mã OTP đã hết hạn. Vui lòng yêu cầu gửi lại mã.",
                 )
-            elif otp_row[2] >= settings.otp_max_attempts:
-                connection.execute(
-                    "UPDATE email_otps SET is_used = TRUE WHERE otp_id = %s",
-                    (otp_row[0],),
-                )
+            elif p_attempt_count >= settings.otp_max_attempts:
                 connection.execute(
                     """
-                    UPDATE users
-                    SET otp_locked_until = NOW() + (%s * INTERVAL '1 minute'), updated_at = NOW()
-                    WHERE user_id = %s
+                    UPDATE pending_registrations
+                    SET otp_locked_until = NOW() + (%s * INTERVAL '1 minute')
+                    WHERE email = %s
                     """,
-                    (settings.otp_lockout_minutes, user_row[0]),
+                    (settings.otp_lockout_minutes, email),
                 )
                 verification_error = AppError(
                     429,
                     "OTP_ATTEMPTS_EXCEEDED",
                     f"Bạn đã xác thực OTP thất bại quá số lần quy định. Chức năng xác thực bị khóa trong {settings.otp_lockout_minutes} phút.",
                 )
-
-            if verification_error is None:
-                is_code_valid = _verify_secret(payload.otp, otp_row[1])
-            else:
-                is_code_valid = False
-
-            if verification_error is None and not is_code_valid:
-                next_attempt_count = otp_row[2] + 1
-                reached_limit = next_attempt_count >= settings.otp_max_attempts
-                connection.execute(
-                    """
-                    UPDATE email_otps
-                    SET attempt_count = %s, is_used = %s
-                    WHERE otp_id = %s
-                    """,
-                    (
-                        next_attempt_count,
-                        reached_limit,
-                        otp_row[0],
-                    ),
-                )
+            elif not _verify_secret(payload.otp, p_otp_hash):
+                next_attempt = p_attempt_count + 1
+                reached_limit = next_attempt >= settings.otp_max_attempts
                 if reached_limit:
                     connection.execute(
                         """
-                        UPDATE users
-                        SET otp_locked_until = NOW() + (%s * INTERVAL '1 minute'), updated_at = NOW()
-                        WHERE user_id = %s
+                        UPDATE pending_registrations
+                        SET attempt_count = %s,
+                            otp_locked_until = NOW() + (%s * INTERVAL '1 minute')
+                        WHERE email = %s
                         """,
-                        (settings.otp_lockout_minutes, user_row[0]),
+                        (next_attempt, settings.otp_lockout_minutes, email),
                     )
-                verification_error = (
-                    AppError(
+                    verification_error = AppError(
                         429,
                         "OTP_ATTEMPTS_EXCEEDED",
                         f"Bạn đã xác thực OTP thất bại quá số lần quy định. Chức năng xác thực bị khóa trong {settings.otp_lockout_minutes} phút.",
                     )
-                    if reached_limit
-                    else AppError(400, "OTP_INVALID", "Mã OTP không chính xác.")
-                )
-            elif verification_error is None:
-                connection.execute(
-                    "UPDATE email_otps SET is_used = TRUE WHERE otp_id = %s",
-                    (otp_row[0],),
-                )
-                connection.execute(
-                    """
-                    UPDATE users
-                    SET status = 'Active', otp_locked_until = NULL, updated_at = NOW()
-                    WHERE user_id = %s
-                    """,
-                    (user_row[0],),
-                )
-                connection.execute(
-                    """
-                    INSERT INTO student_profiles (user_id)
-                    VALUES (%s)
-                    ON CONFLICT (user_id) DO NOTHING
-                    """,
-                    (user_row[0],),
-                )
-                connection.execute(
-                    """
-                    INSERT INTO user_role_assignments (user_id, role)
-                    SELECT %s, 'Student'
-                    WHERE NOT EXISTS (
-                        SELECT 1
-                        FROM user_role_assignments
-                        WHERE user_id = %s
-                          AND role = 'Student'
-                          AND department_id IS NULL
+                else:
+                    connection.execute(
+                        "UPDATE pending_registrations SET attempt_count = %s WHERE email = %s",
+                        (next_attempt, email),
                     )
-                    """,
-                    (user_row[0], user_row[0]),
-                )
-                verified_user = {"userId": str(user_row[0]), "email": email}
+                    verification_error = AppError(400, "OTP_INVALID", "Mã OTP không chính xác.")
+            else:
+                # Đúng OTP -> Tạo tài khoản chính thức trong 1 transaction nguyên tử
+                try:
+                    user_row = connection.execute(
+                        """
+                        INSERT INTO users (email, password_hash, full_name, status, otp_locked_until)
+                        VALUES (%s, %s, %s, 'Active', NULL)
+                        RETURNING user_id
+                        """,
+                        (p_email, p_password_hash, p_full_name),
+                    ).fetchone()
+                    new_user_id = user_row[0]
+
+                    connection.execute(
+                        """
+                        INSERT INTO student_profiles (user_id, student_code, department_id, major)
+                        VALUES (%s, %s, %s, %s)
+                        """,
+                        (new_user_id, p_student_code, p_department_id, p_major),
+                    )
+                    connection.execute(
+                        """
+                        INSERT INTO user_role_assignments (user_id, role)
+                        SELECT %s, 'Student'
+                        WHERE NOT EXISTS (
+                            SELECT 1
+                            FROM user_role_assignments
+                            WHERE user_id = %s
+                              AND role = 'Student'
+                              AND department_id IS NULL
+                        )
+                        """,
+                        (new_user_id, new_user_id),
+                    )
+                    connection.execute(
+                        "DELETE FROM pending_registrations WHERE email = %s",
+                        (email,),
+                    )
+                    verified_user = {"userId": str(new_user_id), "email": email}
+                except UniqueViolation as error:
+                    constraint = getattr(getattr(error, "diag", None), "constraint_name", "") or ""
+                    if "student_code" in constraint or "student_profiles" in constraint:
+                        raise AppError(
+                            409,
+                            "STUDENT_CODE_ALREADY_EXISTS",
+                            "Mã số sinh viên này đã được đăng ký bởi tài khoản khác.",
+                        ) from error
+                    raise AppError(
+                        409,
+                        "EMAIL_ALREADY_REGISTERED",
+                        "Email này đã được đăng ký.",
+                    ) from error
 
     if verification_error is not None:
         raise verification_error
@@ -422,8 +537,101 @@ def verify_email(pool: ConnectionPool, payload: VerifyEmailRequest) -> dict[str,
 def resend_otp(pool: ConnectionPool, email: str) -> dict[str, str]:
     otp_code = f"{secrets.randbelow(1_000_000):06d}"
     otp_code_hash = _hash_secret(otp_code)
+    full_name = ""
+
+    with pool.connection() as connection:
+        with connection.transaction():
+            pending_row = connection.execute(
+                """
+                SELECT
+                    email,
+                    full_name,
+                    resend_count,
+                    last_sent_at,
+                    (otp_locked_until IS NOT NULL AND otp_locked_until > NOW()) AS is_otp_locked
+                FROM pending_registrations
+                WHERE email = %s
+                FOR UPDATE
+                """,
+                (email,),
+            ).fetchone()
+
+            if pending_row is None:
+                existing_user = connection.execute(
+                    "SELECT user_id FROM users WHERE email = %s",
+                    (email,),
+                ).fetchone()
+                if existing_user is not None:
+                    raise AppError(409, "EMAIL_ALREADY_VERIFIED", "Tài khoản đã được xác thực.")
+                raise AppError(404, "USER_NOT_FOUND", "Không tìm thấy tài khoản.")
+
+            _, full_name, resend_count, last_sent_at, is_otp_locked = pending_row
+            if is_otp_locked:
+                raise AppError(
+                    429,
+                    "OTP_LOCKED",
+                    f"Chức năng xác thực OTP đang bị khóa trong {settings.otp_lockout_minutes} phút do nhập sai nhiều lần.",
+                )
+
+            if resend_count >= settings.otp_resend_max_per_hour:
+                raise AppError(
+                    429,
+                    "OTP_RESEND_LIMIT_REACHED",
+                    "Bạn đã yêu cầu quá nhiều mã OTP trong một giờ. Vui lòng thử lại sau.",
+                )
+
+            if last_sent_at is not None:
+                cooldown = connection.execute(
+                    "SELECT NOW() - %s < (%s * INTERVAL '1 second')",
+                    (last_sent_at, settings.otp_resend_cooldown_seconds),
+                ).fetchone()[0]
+                if cooldown:
+                    raise AppError(
+                        429,
+                        "OTP_RESEND_COOLDOWN",
+                        "Vui lòng đợi trước khi yêu cầu gửi lại OTP.",
+                    )
+
+            connection.execute(
+                """
+                UPDATE pending_registrations
+                SET otp_code_hash = %s,
+                    expires_at = NOW() + (%s * INTERVAL '1 minute'),
+                    attempt_count = 0,
+                    resend_count = resend_count + 1,
+                    otp_locked_until = NULL,
+                    last_sent_at = NOW()
+                WHERE email = %s
+                """,
+                (otp_code_hash, settings.otp_ttl_minutes, email),
+            )
+
+    try:
+        send_verification_otp(
+            email,
+            full_name,
+            otp_code,
+            settings.otp_ttl_minutes,
+        )
+    except EmailDeliveryError as error:
+        logger.exception("Failed to deliver resent OTP")
+        raise AppError(
+            503,
+            "OTP_DELIVERY_FAILED",
+            "Không thể gửi mã xác thực. Vui lòng thử lại sau.",
+        ) from error
+
+    return {"email": email}
+
+
+def request_password_reset(pool: ConnectionPool, email: str) -> dict[str, str]:
+    """Tạo và gửi OTP khôi phục mật khẩu cho tài khoản Active; tôn trọng cooldown và lockout."""
+    otp_code = f"{secrets.randbelow(1_000_000):06d}"
+    otp_code_hash = _hash_secret(otp_code)
     otp_id: Any | None = None
     resend_count = 1
+    user_id_raw: Any | None = None
+    full_name = ""
 
     with pool.connection() as connection:
         with connection.transaction():
@@ -433,7 +641,7 @@ def resend_otp(pool: ConnectionPool, email: str) -> dict[str, str]:
                     user_id,
                     email,
                     full_name,
-                    status,
+                    status::text,
                     (otp_locked_until IS NOT NULL AND otp_locked_until > NOW()) AS is_otp_locked
                 FROM users
                 WHERE email = %s
@@ -443,10 +651,12 @@ def resend_otp(pool: ConnectionPool, email: str) -> dict[str, str]:
             ).fetchone()
 
             if user_row is None:
-                raise AppError(404, "USER_NOT_FOUND", "Không tìm thấy tài khoản.")
-            if user_row[3] != "Pending Verification":
-                raise AppError(409, "EMAIL_ALREADY_VERIFIED", "Tài khoản đã được xác thực.")
-            if user_row[4]:
+                return {"email": email}
+
+            user_id_raw, email, full_name, status, is_otp_locked = user_row
+            _ensure_user_is_active(status)
+
+            if is_otp_locked:
                 raise AppError(
                     429,
                     "OTP_LOCKED",
@@ -455,7 +665,7 @@ def resend_otp(pool: ConnectionPool, email: str) -> dict[str, str]:
 
             connection.execute(
                 "UPDATE users SET otp_locked_until = NULL WHERE user_id = %s AND otp_locked_until IS NOT NULL",
-                (user_row[0],),
+                (user_id_raw,),
             )
 
             latest_otp = connection.execute(
@@ -463,11 +673,12 @@ def resend_otp(pool: ConnectionPool, email: str) -> dict[str, str]:
                 SELECT otp_id, created_at, resend_count
                 FROM email_otps
                 WHERE user_id = %s
+                  AND purpose = 'password_reset'
                 ORDER BY created_at DESC
                 LIMIT 1
                 FOR UPDATE
                 """,
-                (user_row[0],),
+                (user_id_raw,),
             ).fetchone()
 
             recent_send_count = connection.execute(
@@ -475,9 +686,10 @@ def resend_otp(pool: ConnectionPool, email: str) -> dict[str, str]:
                 SELECT COUNT(*)
                 FROM email_otps
                 WHERE user_id = %s
+                  AND purpose = 'password_reset'
                   AND created_at >= NOW() - INTERVAL '1 hour'
                 """,
-                (user_row[0],),
+                (user_id_raw,),
             ).fetchone()[0]
             if recent_send_count >= settings.otp_resend_max_per_hour:
                 raise AppError(
@@ -488,9 +700,7 @@ def resend_otp(pool: ConnectionPool, email: str) -> dict[str, str]:
 
             if latest_otp is not None:
                 cooldown = connection.execute(
-                    """
-                    SELECT NOW() - %s < (%s * INTERVAL '1 second')
-                    """,
+                    "SELECT NOW() - %s < (%s * INTERVAL '1 second')",
                     (latest_otp[1], settings.otp_resend_cooldown_seconds),
                 ).fetchone()[0]
                 if cooldown:
@@ -507,18 +717,20 @@ def resend_otp(pool: ConnectionPool, email: str) -> dict[str, str]:
                     user_id,
                     otp_code_hash,
                     expires_at,
-                    resend_count
+                    resend_count,
+                    purpose
                 )
                 VALUES (
                     %s,
                     %s,
                     NOW() + (%s * INTERVAL '1 minute'),
-                    %s
+                    %s,
+                    'password_reset'
                 )
                 RETURNING otp_id
                 """,
                 (
-                    user_row[0],
+                    user_id_raw,
                     otp_code_hash,
                     settings.otp_ttl_minutes,
                     resend_count,
@@ -527,14 +739,14 @@ def resend_otp(pool: ConnectionPool, email: str) -> dict[str, str]:
             otp_id = otp_row[0]
 
     try:
-        send_verification_otp(
-            user_row[1],
-            user_row[2],
+        send_password_reset_otp(
+            email,
+            full_name,
             otp_code,
             settings.otp_ttl_minutes,
         )
     except EmailDeliveryError as error:
-        logger.exception("Failed to deliver resent OTP")
+        logger.exception("Failed to deliver password reset OTP")
         with pool.connection() as connection:
             connection.execute(
                 "DELETE FROM email_otps WHERE otp_id = %s AND is_used = FALSE",
@@ -543,7 +755,7 @@ def resend_otp(pool: ConnectionPool, email: str) -> dict[str, str]:
         raise AppError(
             503,
             "OTP_DELIVERY_FAILED",
-            "Không thể gửi mã xác thực. Vui lòng thử lại sau.",
+            "Không thể gửi mã OTP khôi phục mật khẩu. Vui lòng thử lại sau.",
         ) from error
 
     with pool.connection() as connection:
@@ -552,13 +764,82 @@ def resend_otp(pool: ConnectionPool, email: str) -> dict[str, str]:
             UPDATE email_otps
             SET is_used = TRUE
             WHERE user_id = %s
+              AND purpose = 'password_reset'
               AND otp_id <> %s
               AND is_used = FALSE
             """,
-            (user_row[0], otp_id),
+            (user_id_raw, otp_id),
         )
 
     return {"email": email}
+
+
+def reset_password_with_otp(
+    pool: ConnectionPool,
+    payload: ResetPasswordRequest,
+) -> dict[str, str]:
+    """Xác thực OTP khôi phục và cập nhật mật khẩu mới đã băm bcrypt."""
+    email = str(payload.email)
+    verification_error: AppError | None = None
+    updated_user: dict[str, str] | None = None
+    new_password_hash = _hash_secret(payload.new_password)
+
+    with pool.connection() as connection:
+        with connection.transaction():
+            user_row = connection.execute(
+                """
+                SELECT
+                    user_id,
+                    status::text,
+                    (otp_locked_until IS NOT NULL AND otp_locked_until > NOW()) AS is_otp_locked
+                FROM users
+                WHERE email = %s
+                FOR UPDATE
+                """,
+                (email,),
+            ).fetchone()
+
+            if user_row is None:
+                raise AppError(
+                    400,
+                    "OTP_INVALID_OR_EXPIRED",
+                    "Mã OTP không đúng hoặc đã hết hạn.",
+                )
+
+            user_id_raw, status, is_otp_locked = user_row
+            _ensure_user_is_active(status)
+
+            if is_otp_locked:
+                raise AppError(
+                    429,
+                    "OTP_LOCKED",
+                    f"Chức năng xác thực OTP đang bị khóa trong {settings.otp_lockout_minutes} phút do nhập sai nhiều lần.",
+                )
+
+            verification_error = _verify_latest_otp_for_user(
+                connection,
+                user_id_raw,
+                payload.otp,
+                purpose="password_reset",
+            )
+            if verification_error is None:
+                connection.execute(
+                    """
+                    UPDATE users
+                    SET password_hash = %s,
+                        otp_locked_until = NULL,
+                        updated_at = NOW()
+                    WHERE user_id = %s
+                    """,
+                    (new_password_hash, user_id_raw),
+                )
+                updated_user = {"userId": str(user_id_raw), "email": email}
+
+    if verification_error is not None:
+        raise verification_error
+    if updated_user is None:
+        raise AppError(500, "PASSWORD_RESET_FAILED", "Không thể đặt lại mật khẩu.")
+    return updated_user
 
 
 def login_user(pool: ConnectionPool, payload: LoginRequest) -> dict[str, Any]:
@@ -642,3 +923,60 @@ def get_active_user_by_id(pool: ConnectionPool, user_id: str) -> dict[str, Any]:
         "faculty_id": faculty_id,
         "status": status,
     }
+
+
+def change_password(
+    pool: ConnectionPool,
+    user_id: str,
+    payload: ChangePasswordRequest,
+) -> dict[str, str]:
+    """Đổi mật khẩu cho người dùng đã đăng nhập sau khi xác minh mật khẩu hiện tại."""
+    try:
+        parsed_user_id = uuid.UUID(user_id)
+    except ValueError as error:
+        raise AppError(401, "INVALID_TOKEN", "Token xác thực không hợp lệ.") from error
+
+    with pool.connection() as connection:
+        with connection.transaction():
+            user_row = connection.execute(
+                """
+                SELECT user_id, email, password_hash, status::text
+                FROM users
+                WHERE user_id = %s
+                FOR UPDATE
+                """,
+                (parsed_user_id,),
+            ).fetchone()
+
+            if user_row is None:
+                raise AppError(404, "USER_NOT_FOUND", "Không tìm thấy tài khoản.")
+
+            user_id_raw, email, current_hash, status = user_row
+            _ensure_user_is_active(status)
+
+            if not _verify_secret(payload.current_password, current_hash):
+                raise AppError(
+                    400,
+                    "INVALID_CURRENT_PASSWORD",
+                    "Mật khẩu hiện tại không chính xác.",
+                )
+
+            if payload.new_password == payload.current_password:
+                raise AppError(
+                    400,
+                    "PASSWORD_UNCHANGED",
+                    "Mật khẩu mới không được trùng với mật khẩu hiện tại.",
+                )
+
+            new_hash = _hash_secret(payload.new_password)
+            connection.execute(
+                """
+                UPDATE users
+                SET password_hash = %s,
+                    updated_at = NOW()
+                WHERE user_id = %s
+                """,
+                (new_hash, user_id_raw),
+            )
+
+    return {"userId": str(user_id_raw), "email": email}

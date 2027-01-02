@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  CheckCircle2,
   ChevronDown,
   Clock,
   Globe,
@@ -63,20 +64,32 @@ const COMMITMENT_RULES = [
   'Phòng mới tạo sẽ ở trạng thái Pending Approval và chỉ hoạt động công khai sau khi Admin phê duyệt.',
 ]
 
-const APPROVAL_STEPS = [
-  {
-    code: '01',
-    text: 'Yêu cầu được gửi đến quản trị viên có thẩm quyền.',
+const ROOM_STATUS_BADGE = {
+  'Pending Approval': {
+    label: 'Chờ phê duyệt',
+    cls: 'bg-ulc-warning-bg text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning',
   },
-  {
-    code: '02',
-    text: 'Phòng chỉ mở tham gia sau khi được nhà trường phê duyệt.',
+  Active: {
+    label: 'Đang hoạt động',
+    cls: 'bg-ulc-success-bg text-ulc-success dark:bg-ulc-dark-success-bg dark:text-ulc-dark-success',
   },
-  {
-    code: '03',
-    text: 'Khi phòng hoạt động, bạn sẽ là trưởng nhóm.',
+  Full: {
+    label: 'Đã đầy',
+    cls: 'bg-ulc-accent-soft text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent',
   },
-]
+  Locked: {
+    label: 'Đang khóa',
+    cls: 'bg-ulc-muted text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary',
+  },
+  Rejected: {
+    label: 'Từ chối',
+    cls: 'bg-ulc-danger-bg text-ulc-danger dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger',
+  },
+  Archived: {
+    label: 'Lưu trữ',
+    cls: 'bg-ulc-muted text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary',
+  },
+}
 
 function validateCreateRoomForm(values) {
   const errors = {}
@@ -133,10 +146,10 @@ function validateCreateRoomForm(values) {
     const trimmedCode = values.joinCode.trim()
     if (!trimmedCode) {
       errors.joinCode =
-        'Phòng riêng tư bắt buộc phải có mã mời (tối thiểu 4 ký tự).'
+        'Phòng riêng tư bắt buộc phải có mật khẩu (tối thiểu 4 ký tự).'
     } else if (!JOIN_CODE_REGEX.test(trimmedCode)) {
       errors.joinCode =
-        'Mã mời dài 4–50 ký tự, chỉ gồm chữ cái, chữ số, gạch ngang (-) hoặc gạch dưới (_).'
+        'Mật khẩu dài 4–50 ký tự, chỉ gồm chữ cái, chữ số, gạch ngang (-) hoặc gạch dưới (_).'
     }
   }
 
@@ -162,6 +175,8 @@ export default function CreateRoomPage() {
   const currentUser = getAuthenticatedUser()
   const currentUserId = currentUser?.id || ''
   const isGuestBlocked = !USE_MOCK_API && !currentUserId
+  const userRole = currentUser?.role || ''
+  const userFacultyId = currentUser?.facultyId || ''
 
   const [departments, setDepartments] = useState([])
   const [departmentsLoading, setDepartmentsLoading] = useState(!isGuestBlocked)
@@ -169,6 +184,8 @@ export default function CreateRoomPage() {
   const [deptReloadTick, setDeptReloadTick] = useState(0)
 
   const [groupLimitInfo, setGroupLimitInfo] = useState(null)
+  const [myRooms, setMyRooms] = useState([])
+  const [myRoomsLoading, setMyRoomsLoading] = useState(!isGuestBlocked && !USE_MOCK_API)
   const [formValues, setFormValues] = useState(INITIAL_FORM_VALUES)
   const [fieldErrors, setFieldErrors] = useState({})
   const [submitError, setSubmitError] = useState('')
@@ -249,6 +266,7 @@ export default function CreateRoomPage() {
     let isCancelled = false
 
     const checkGroupLimit = async () => {
+      setMyRoomsLoading(true)
       try {
         const myData = await getMyStudyGroups()
         if (isCancelled || !myData) return
@@ -259,10 +277,28 @@ export default function CreateRoomPage() {
           maxGroups,
           isAtLimit: activeCount >= maxGroups,
         })
+
+        const pendingList = Array.isArray(myData.pendingOrRejectedCreated)
+          ? myData.pendingOrRejectedCreated
+          : []
+        setMyRooms(
+          pendingList
+            .map((item) => ({
+              id: String(item?.groupId || item?.id || ''),
+              name: item?.name || 'Phòng học',
+              status: item?.status || 'Pending Approval',
+              rejectionReason: item?.rejectionReason || item?.rejection_reason || '',
+            }))
+            .filter((item) => item.id),
+        )
       } catch (error) {
         if (isCancelled) return
         if (error?.status === 401) {
           redirectToLogin({ expired: true })
+        }
+      } finally {
+        if (!isCancelled) {
+          setMyRoomsLoading(false)
         }
       }
     }
@@ -438,19 +474,21 @@ export default function CreateRoomPage() {
   /* Màn hình xác nhận sau khi gửi thành công (Figma C05) */
   if (createdRoom) {
     const isPrivate = createdRoom.privacy === ROOM_PRIVACY.PRIVATE
+    const isCreatedActive = createdRoom.status === 'Active'
 
     return (
       <div className="flex w-full flex-col gap-6">
         <section className="flex flex-col gap-2">
           <span className="text-xs font-bold uppercase leading-[17px] tracking-wide text-ulc-primary dark:text-ulc-dark-accent">
-            PHÒNG HỌC  /  XÁC NHẬN
+            {isCreatedActive ? 'PHÒNG HỌC  /  TẠO TRỰC TIẾP' : 'PHÒNG HỌC  /  XÁC NHẬN'}
           </span>
           <h1 className="text-3xl font-bold leading-tight tracking-tight text-ulc-text dark:text-ulc-dark-text sm:text-[38px] sm:leading-[52px]">
-            Đã gửi yêu cầu tạo phòng
+            {isCreatedActive ? 'Đã tạo phòng học thành công' : 'Đã gửi yêu cầu tạo phòng'}
           </h1>
           <p className="text-[15px] leading-[21px] text-ulc-secondary dark:text-ulc-dark-secondary">
-            Yêu cầu của bạn đã vào hàng đợi của nhà trường và đang ở trạng thái
-            Pending Approval.
+            {isCreatedActive
+              ? 'Phòng đã được kích hoạt ngay ở trạng thái Active và sẵn sàng đón thành viên.'
+              : 'Yêu cầu của bạn đã vào hàng đợi của nhà trường và đang ở trạng thái Pending Approval.'}
           </p>
         </section>
 
@@ -460,10 +498,17 @@ export default function CreateRoomPage() {
               <h2 className="text-2xl font-bold leading-[33px] text-ulc-text dark:text-ulc-dark-text">
                 {createdRoom.name}
               </h2>
-              <span className="inline-flex items-center gap-1.5 rounded-ulc-badge bg-ulc-warning-bg px-3 py-2 text-xs font-semibold leading-[17px] text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning">
-                <Clock className="h-3.5 w-3.5" />
-                <span>Pending Approval (Chờ phê duyệt)</span>
-              </span>
+              {isCreatedActive ? (
+                <span className="inline-flex items-center gap-1.5 rounded-ulc-badge bg-ulc-success-bg px-3 py-2 text-xs font-semibold leading-[17px] text-ulc-success dark:bg-ulc-dark-success-bg dark:text-ulc-dark-success">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>Active (Đang hoạt động)</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-ulc-badge bg-ulc-warning-bg px-3 py-2 text-xs font-semibold leading-[17px] text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning">
+                  <Clock className="h-3.5 w-3.5" />
+                  <span>Pending Approval (Chờ phê duyệt)</span>
+                </span>
+              )}
             </div>
 
             <div className="h-px w-full bg-ulc-border dark:bg-ulc-dark-border" />
@@ -543,7 +588,7 @@ export default function CreateRoomPage() {
                     {createdRoom.hasJoinCode && (
                       <span className="inline-flex items-center gap-1.5 rounded-ulc-badge bg-ulc-warning-bg px-3 py-1.5 text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning">
                         <KeyRound className="h-3.5 w-3.5" />
-                        <span>Đã thiết lập mã mời bảo mật</span>
+                        <span>Đã thiết lập mật khẩu bảo mật</span>
                       </span>
                     )}
                   </dd>
@@ -565,15 +610,23 @@ export default function CreateRoomPage() {
             <h2 className="text-xl font-bold leading-[28px] text-ulc-text dark:text-ulc-dark-text">
               Bước tiếp theo
             </h2>
-            <p className="text-sm leading-[19px] text-ulc-secondary dark:text-ulc-dark-secondary">
-              Phòng chưa xuất hiện trong kết quả tìm kiếm. Khi được duyệt, phòng
-              sẽ hoạt động và bạn trở thành trưởng nhóm.
-            </p>
-            <p className="text-[13px] leading-[18px] text-ulc-secondary dark:text-ulc-dark-secondary">
-              {USE_MOCK_API
-                ? 'Yêu cầu của bạn đã được lưu tạm ở chế độ Mock để theo dõi trạng thái Pending Approval ở đầu trang Khám phá phòng.'
-                : 'Yêu cầu của bạn đã được ghi nhận trên hệ thống ở trạng thái Pending Approval. Bạn có thể theo dõi trạng thái ở đầu trang Khám phá phòng.'}
-            </p>
+            {isCreatedActive ? (
+              <p className="text-sm leading-[19px] text-ulc-secondary dark:text-ulc-dark-secondary">
+                Phòng đã xuất hiện ngay trong danh sách Khám phá phòng và bạn là trưởng nhóm.
+              </p>
+            ) : (
+              <>
+                <p className="text-sm leading-[19px] text-ulc-secondary dark:text-ulc-dark-secondary">
+                  Phòng chưa xuất hiện trong kết quả tìm kiếm. Khi được duyệt, phòng
+                  sẽ hoạt động và bạn trở thành trưởng nhóm.
+                </p>
+                <p className="text-[13px] leading-[18px] text-ulc-secondary dark:text-ulc-dark-secondary">
+                  {USE_MOCK_API
+                    ? 'Yêu cầu của bạn đã được lưu tạm ở chế độ Mock để theo dõi trạng thái Pending Approval ở đầu trang Khám phá phòng.'
+                    : 'Yêu cầu của bạn đã được ghi nhận trên hệ thống ở trạng thái Pending Approval. Bạn có thể theo dõi trạng thái ở đầu trang Khám phá phòng.'}
+                </p>
+              </>
+            )}
 
             <div className="mt-2 flex flex-col gap-2.5">
               {createdRoom.id && (
@@ -581,7 +634,7 @@ export default function CreateRoomPage() {
                   to={`/rooms/${createdRoom.id}`}
                   className="ulc-btn-primary w-full"
                 >
-                  <span>Xem trạng thái phòng</span>
+                  <span>{isCreatedActive ? 'Vào phòng học ngay' : 'Xem trạng thái phòng'}</span>
                   <ArrowRight className="h-4 w-4" />
                 </Link>
               )}
@@ -605,26 +658,22 @@ export default function CreateRoomPage() {
   }
 
   const errorCount = Object.keys(fieldErrors).length
+  const isDirectActiveUser =
+    userRole === 'SchoolAdmin' ||
+    (userRole === 'DepartmentAdmin' &&
+      (!userFacultyId || !formValues.faculty || formValues.faculty === userFacultyId))
 
   return (
     <div className="flex w-full flex-col gap-6">
-      <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+      <section className="ulc-card flex flex-col justify-between gap-4 px-6 py-5 sm:flex-row sm:items-center">
         <div className="flex flex-col gap-2">
           <span className="text-xs font-bold uppercase leading-[17px] tracking-wide text-ulc-primary dark:text-ulc-dark-accent">
-            PHÒNG HỌC  /  YÊU CẦU MỚI
+            {isDirectActiveUser ? 'PHÒNG HỌC  /  QUẢN TRỊ VIÊN' : 'PHÒNG HỌC  /  YÊU CẦU MỚI'}
           </span>
           <h1 className="text-3xl font-bold leading-tight tracking-tight text-ulc-text dark:text-ulc-dark-text sm:text-[38px] sm:leading-[52px]">
             Tạo phòng học
           </h1>
-          <p className="text-[15px] leading-[21px] text-ulc-secondary dark:text-ulc-dark-secondary">
-            Điền thông tin để gửi yêu cầu phê duyệt đến nhà trường.
-          </p>
         </div>
-
-        <Link to="/rooms" className="ulc-btn-secondary shrink-0">
-          <ArrowLeft className="h-4 w-4" />
-          <span>Quay lại tìm phòng</span>
-        </Link>
       </section>
 
       {/* Thông báo yêu cầu đăng nhập (chỉ hiện ở chế độ Mock vì chế độ thật đã điều hướng thẳng sang /login) */}
@@ -687,8 +736,7 @@ export default function CreateRoomPage() {
             >
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <span>
-                {submitError ||
-                  `Chưa thể gửi yêu cầu: vui lòng kiểm tra và hoàn thiện ${errorCount} mục đang báo lỗi bên dưới.`}
+                {submitError || 'Vui lòng điền đầy đủ thông tin'}
               </span>
             </div>
           )}
@@ -1012,7 +1060,7 @@ export default function CreateRoomPage() {
                       Riêng tư (Private)
                     </div>
                     <p className="mt-0.5 text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                      Yêu cầu mã mời (Invite Code) và tùy chọn duyệt thành viên.
+                      Yêu cầu mật khẩu và tùy chọn duyệt thành viên.
                     </p>
                   </div>
                 </button>
@@ -1030,7 +1078,7 @@ export default function CreateRoomPage() {
                       htmlFor="room-join-code"
                       className="text-xs font-semibold leading-[17px] text-ulc-text dark:text-ulc-dark-text"
                     >
-                      Mã mời phòng riêng tư (Invite Code){' '}
+                      Mật khẩu phòng riêng tư{' '}
                       <span className="text-ulc-danger dark:text-ulc-dark-danger">
                         *
                       </span>
@@ -1055,7 +1103,7 @@ export default function CreateRoomPage() {
                       </p>
                     ) : (
                       <p className="text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                        Thành viên cần nhập mã mời này để tham gia hoặc đăng ký
+                        Thành viên cần nhập mật khẩu này để tham gia hoặc đăng ký
                         Danh sách chờ của phòng riêng tư.
                       </p>
                     )}
@@ -1076,7 +1124,7 @@ export default function CreateRoomPage() {
                       </strong>
                       <span className="mt-0.5 block text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
                         Trưởng nhóm hoặc Phó nhóm phải chấp thuận yêu cầu sau khi
-                        sinh viên nhập đúng mã mời.
+                        sinh viên nhập đúng mật khẩu.
                       </span>
                     </span>
                   </label>
@@ -1172,16 +1220,21 @@ export default function CreateRoomPage() {
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || !formValues.purposeCommitted}
+                title={
+                  !formValues.purposeCommitted
+                    ? 'Vui lòng tick xác nhận cam kết để mở nút tạo phòng'
+                    : undefined
+                }
                 className="ulc-btn-primary"
               >
                 {isSubmitting ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Đang gửi yêu cầu...</span>
+                    <span>{isDirectActiveUser ? 'Đang tạo phòng...' : 'Đang gửi yêu cầu...'}</span>
                   </>
                 ) : (
-                  <span>Gửi yêu cầu phê duyệt</span>
+                  <span>{isDirectActiveUser ? 'Tạo phòng ngay' : 'Gửi yêu cầu phê duyệt'}</span>
                 )}
               </button>
 
@@ -1202,28 +1255,67 @@ export default function CreateRoomPage() {
           </form>
         </section>
 
-        <aside className="ulc-card flex w-full shrink-0 flex-col gap-[15px] p-6 lg:w-[310px]">
-          <h2 className="text-xl font-bold leading-[28px] text-ulc-text dark:text-ulc-dark-text">
-            Sau khi gửi
-          </h2>
+        <aside className="ulc-card flex w-full shrink-0 flex-col gap-4 p-6 lg:w-[340px]">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-lg font-bold leading-[25px] text-ulc-text dark:text-ulc-dark-text">
+              Trạng thái duyệt phòng
+            </h2>
+            {myRooms.length > 0 && (
+              <span className="rounded-ulc-badge bg-ulc-accent-soft px-2.5 py-0.5 text-xs font-semibold text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent">
+                {myRooms.length}
+              </span>
+            )}
+          </div>
 
-          <span className="inline-flex w-fit items-center gap-1.5 rounded-ulc-badge bg-ulc-warning-bg px-3 py-2 text-xs font-semibold leading-[17px] text-ulc-warning dark:bg-ulc-dark-warning-bg dark:text-ulc-dark-warning">
-            <Clock className="h-3.5 w-3.5" />
-            <span>Chờ phê duyệt</span>
-          </span>
+          {myRoomsLoading ? (
+            <div className="space-y-2.5">
+              <div className="h-14 animate-pulse rounded-ulc-md bg-ulc-muted dark:bg-ulc-dark-muted" />
+              <div className="h-14 animate-pulse rounded-ulc-md bg-ulc-muted dark:bg-ulc-dark-muted" />
+            </div>
+          ) : myRooms.length === 0 ? (
+            <p className="text-sm text-ulc-secondary dark:text-ulc-dark-secondary">
+              Bạn chưa có yêu cầu duyệt phòng nào.
+            </p>
+          ) : (
+            <ul className="flex max-h-[420px] flex-col gap-2.5 overflow-y-auto pr-0.5">
+              {myRooms.map((room) => {
+                const meta = ROOM_STATUS_BADGE[room.status] || {
+                  label: room.status,
+                  cls: 'bg-ulc-muted text-ulc-secondary dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary',
+                }
+                return (
+                  <li
+                    key={room.id}
+                    className="rounded-ulc-md border border-ulc-border p-3 transition-colors hover:bg-ulc-muted/60 dark:border-ulc-dark-border dark:hover:bg-ulc-dark-muted/60"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <Link
+                        to={`/rooms/${encodeURIComponent(room.id)}`}
+                        className="line-clamp-2 text-sm font-semibold text-ulc-text hover:text-ulc-primary hover:underline dark:text-ulc-dark-text dark:hover:text-ulc-dark-accent"
+                      >
+                        {room.name}
+                      </Link>
+                      <span
+                        className={`shrink-0 rounded-ulc-badge px-2 py-0.5 text-[11px] font-semibold ${meta.cls}`}
+                      >
+                        {meta.label}
+                      </span>
+                    </div>
+                    {room.status === 'Rejected' && room.rejectionReason && (
+                      <p className="mt-1.5 text-xs text-ulc-danger dark:text-ulc-dark-danger">
+                        Lý do: {room.rejectionReason}
+                      </p>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
 
-          <ol className="flex flex-col gap-3.5">
-            {APPROVAL_STEPS.map((step) => (
-              <li key={step.code} className="flex items-start gap-2.5">
-                <span className="flex shrink-0 items-center justify-center rounded-ulc-sm bg-ulc-accent-soft px-[9px] py-[7px] text-xs font-bold leading-[17px] text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent">
-                  {step.code}
-                </span>
-                <p className="text-[13px] leading-[18px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                  {step.text}
-                </p>
-              </li>
-            ))}
-          </ol>
+          <Link to="/rooms" className="ulc-btn-secondary w-full py-2.5 text-xs">
+            <span>Xem tất cả phòng</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
         </aside>
       </div>
     </div>

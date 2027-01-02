@@ -957,7 +957,7 @@ export async function mockJoinRoom(roomId, options = {}, currentUser) {
           success: false,
           status: 403,
           code: 'INVALID_INVITE_CODE',
-          message: 'Vui lòng nhập mã mời (Invite Code) của phòng riêng tư.',
+          message: 'Vui lòng nhập mật khẩu của phòng riêng tư.',
         }
       }
       if (providedInviteCode.toUpperCase() !== expectedCode) {
@@ -966,7 +966,7 @@ export async function mockJoinRoom(roomId, options = {}, currentUser) {
           status: 403,
           code: 'INVALID_INVITE_CODE',
           message:
-            'Mã mời phòng riêng tư không chính xác. Vui lòng kiểm tra lại với Trưởng nhóm.',
+            'Mật khẩu phòng riêng tư không chính xác. Vui lòng kiểm tra lại với Trưởng nhóm.',
         }
       }
     }
@@ -1169,7 +1169,7 @@ export async function mockJoinWaitlist(roomId, options = {}, currentUser) {
         status: 403,
         code: 'INVALID_INVITE_CODE',
         message:
-          'Mã mời phòng riêng tư không chính xác. Vui lòng kiểm tra lại với Trưởng nhóm.',
+          'Mật khẩu phòng riêng tư không chính xác. Vui lòng kiểm tra lại với Trưởng nhóm.',
       }
     }
   }

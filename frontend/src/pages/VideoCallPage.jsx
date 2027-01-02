@@ -10,11 +10,12 @@ import {
   Video,
   VideoOff,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
-import { getAuthSession } from '../services/authApi'
+import { io } from 'socket.io-client'
+import { API_BASE_URL, getAuthSession } from '../services/authApi'
+import { getAccessToken } from '../services/groupChatApi'
 import {
-  applyMeetingScript,
   endSimulatedMeeting,
   fetchSimulatedMeeting,
   startSimulatedMeeting,
@@ -72,7 +73,7 @@ function formatClock(isoString) {
 }
 
 function getInitials(fullName) {
-  const parts = fullName.trim().split(/\s+/).filter(Boolean)
+  const parts = String(fullName ?? '').trim().split(/\s+/).filter(Boolean)
   if (parts.length === 0) return '?'
   if (parts.length === 1) return parts[0][0].toUpperCase()
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
@@ -107,16 +108,22 @@ function ControlButton({
   )
 }
 
-function ParticipantTile({ participant }) {
+function ParticipantTile({ participant, isSolo = false }) {
   const cameraClass = participant.isCameraOn
     ? 'bg-gradient-to-br from-ulc-primary/30 to-ulc-accent-soft dark:from-ulc-dark-accent/30 dark:to-ulc-dark-accent-soft'
     : 'bg-ulc-muted dark:bg-ulc-dark-muted'
 
   return (
     <div
-      className={`relative flex aspect-video items-center justify-center overflow-hidden rounded-ulc-card border border-ulc-border dark:border-ulc-dark-border ${cameraClass}`}
+      className={`relative flex items-center justify-center overflow-hidden rounded-ulc-card border border-ulc-border dark:border-ulc-dark-border ${
+        isSolo ? 'aspect-video min-h-[320px] sm:min-h-[420px] w-full' : 'aspect-video'
+      } ${cameraClass}`}
     >
-      <span className="flex h-14 w-14 items-center justify-center rounded-full bg-ulc-surface text-lg font-bold text-ulc-primary dark:bg-ulc-dark-surface dark:text-ulc-dark-accent">
+      <span
+        className={`flex items-center justify-center rounded-full bg-ulc-surface font-bold text-ulc-primary dark:bg-ulc-dark-surface dark:text-ulc-dark-accent ${
+          isSolo ? 'h-24 w-24 text-3xl' : 'h-14 w-14 text-lg'
+        }`}
+      >
         {getInitials(participant.fullName)}
       </span>
 
@@ -336,6 +343,16 @@ export default function VideoCallPage() {
   const [isBusy, setIsBusy] = useState(false)
   const [showEndDialog, setShowEndDialog] = useState(false)
   const [actionError, setActionError] = useState(null)
+  const [remoteParticipants, setRemoteParticipants] = useState([])
+  const socketRef = useRef(null)
+  const mediaRef = useRef(DEFAULT_MEDIA)
+  const currentUserId = String(
+    authSession?.user?.userId ?? authSession?.user?.id ?? '',
+  )
+
+  useEffect(() => {
+    mediaRef.current = media
+  }, [media])
 
   useEffect(() => {
     if (!authSession) return undefined
@@ -368,26 +385,65 @@ export default function VideoCallPage() {
     return () => clearInterval(timerId)
   }, [stage])
 
+  // Đồng bộ danh sách người THỰC SỰ tham gia phòng họp qua Socket.IO
+  useEffect(() => {
+    if (stage !== STAGE.IN_CALL || !roomId || !authSession) return undefined
+
+    const url = new URL(API_BASE_URL || '/', window.location.origin).origin
+    const socket = io(url, {
+      auth: (cb) => cb({ token: getAccessToken() }),
+    })
+    socketRef.current = socket
+
+    const isThisRoom = (data) =>
+      !data?.roomId || String(data.roomId) === String(roomId)
+
+    socket.on('connect', () => {
+      socket.emit('meeting_join', {
+        roomId,
+        isHost: Boolean(activeMeeting?.isOwner),
+        isMicOn: mediaRef.current.isMicOn,
+        isCameraOn: mediaRef.current.isCameraOn,
+        isSharingScreen: mediaRef.current.isSharingScreen,
+        isHandRaised: mediaRef.current.isHandRaised,
+      })
+    })
+
+    socket.on('meeting_participants', (data) => {
+      if (!isThisRoom(data)) return
+      const list = Array.isArray(data?.participants) ? data.participants : []
+      setRemoteParticipants(
+        list.filter((item) => String(item.userId) !== currentUserId),
+      )
+    })
+
+    socket.on('meeting_ended', (data) => {
+      if (!isThisRoom(data)) return
+      setRemoteParticipants([])
+      setMedia((current) => ({ ...current, ...RESET_ON_LEAVE }))
+      setLeftReason(LEFT_REASON.ENDED)
+      setStage(STAGE.LEFT)
+    })
+
+    return () => {
+      if (socket.connected) socket.emit('meeting_leave', { roomId })
+      socket.removeAllListeners()
+      socket.disconnect()
+      socketRef.current = null
+      setRemoteParticipants([])
+    }
+  }, [stage, roomId, authSession, activeMeeting?.isOwner, currentUserId])
+
   const allParticipants = useMemo(() => {
     const self = {
-      userId: 'self',
+      userId: currentUserId || 'self',
       fullName: authSession?.user?.fullName || 'Bạn',
       isHost: Boolean(activeMeeting?.isOwner),
       isSelf: true,
       ...media,
     }
-    const scripted = meeting
-      ? applyMeetingScript(meeting.participants, elapsedSeconds)
-      : []
-    // Chỉ 1 người trình chiếu: khi bạn đang chia sẻ thì bỏ trạng thái chia sẻ theo kịch bản của người khác
-    const others = media.isSharingScreen
-      ? scripted.map((participant) => ({
-          ...participant,
-          isSharingScreen: false,
-        }))
-      : scripted
-    return [self, ...others]
-  }, [authSession, activeMeeting, media, meeting, elapsedSeconds])
+    return [self, ...remoteParticipants]
+  }, [authSession, activeMeeting, media, remoteParticipants, currentUserId])
 
   // Người đang chia sẻ màn hình (ưu tiên bản thân vì nằm đầu danh sách)
   const presenter = allParticipants.find(
@@ -407,7 +463,16 @@ export default function VideoCallPage() {
   }
 
   function toggleMedia(key) {
-    setMedia((current) => ({ ...current, [key]: !current[key] }))
+    setMedia((current) => {
+      const next = { ...current, [key]: !current[key] }
+      if (stage === STAGE.IN_CALL && socketRef.current?.connected) {
+        socketRef.current.emit('meeting_update_media', {
+          roomId,
+          [key]: next[key],
+        })
+      }
+      return next
+    })
   }
 
   function handleToggleShare() {
@@ -439,6 +504,10 @@ export default function VideoCallPage() {
   // Chỉ rời giao diện: cuộc họp vẫn tiếp tục với các thành viên khác
   function handleLeave() {
     setActionError(null)
+    if (socketRef.current?.connected) {
+      socketRef.current.emit('meeting_leave', { roomId })
+    }
+    setRemoteParticipants([])
     setMedia((current) => ({ ...current, ...RESET_ON_LEAVE }))
     setLeftReason(LEFT_REASON.LEFT)
     setStage(STAGE.LEFT)
@@ -450,6 +519,10 @@ export default function VideoCallPage() {
     setActionError(null)
     try {
       await endSimulatedMeeting({ meeting: activeMeeting })
+      if (socketRef.current?.connected) {
+        socketRef.current.emit('meeting_end', { roomId })
+      }
+      setRemoteParticipants([])
       setMedia((current) => ({ ...current, ...RESET_ON_LEAVE }))
       setLeftReason(LEFT_REASON.ENDED)
       setStage(STAGE.LEFT)
@@ -495,12 +568,17 @@ export default function VideoCallPage() {
           {meeting.title}
         </h2>
         <p className={`text-sm ${MUTED_TEXT_CLASS}`}>
-          Nhóm có {meeting.memberCount} thành viên.
+          Phòng học có {meeting.memberCount} thành viên.
         </p>
-        {meeting.activeMeeting && (
+        {meeting.activeMeeting ? (
           <p className={`text-sm font-medium ${STRONG_TEXT_CLASS}`}>
-            Phòng đang có cuộc họp do {meeting.activeMeeting.createdByName} tạo.
-            Bạn sẽ tham gia cuộc họp này.
+            Phòng đang có cuộc họp do {meeting.activeMeeting.createdByName} mở.
+            Bấm tham gia để vào cùng.
+          </p>
+        ) : (
+          <p className={`text-sm ${MUTED_TEXT_CLASS}`}>
+            Chưa có cuộc họp nào đang mở. Bạn có thể mở phòng họp trước để các
+            thành viên khác tự vào sau.
           </p>
         )}
         <div className="mx-auto w-full max-w-sm">
@@ -528,7 +606,11 @@ export default function VideoCallPage() {
           onClick={handleJoin}
           disabled={isBusy}
         >
-          {isBusy ? 'Đang vào phòng họp...' : 'Tham gia cuộc họp'}
+          {isBusy
+            ? 'Đang vào phòng họp...'
+            : meeting.activeMeeting
+              ? 'Tham gia cuộc họp'
+              : 'Mở phòng họp'}
         </button>
         <SimulatedNotice />
       </div>
@@ -536,9 +618,25 @@ export default function VideoCallPage() {
   }
 
   function renderInCall() {
-    const tileGridClass = presenter
-      ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'
-      : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+    const count = allParticipants.length
+    let tileGridClass
+    if (presenter) {
+      tileGridClass = 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'
+    } else if (count === 1) {
+      tileGridClass = 'grid-cols-1'
+    } else if (count === 2) {
+      tileGridClass = 'grid-cols-1 sm:grid-cols-2'
+    } else if (count === 3) {
+      tileGridClass = 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+    } else if (count === 4) {
+      tileGridClass = 'grid-cols-1 sm:grid-cols-2'
+    } else if (count <= 6) {
+      tileGridClass = 'grid-cols-2 sm:grid-cols-3'
+    } else {
+      tileGridClass = 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4'
+    }
+
+    const isSoloTile = !presenter && count === 1
 
     let shareLabel = 'Chia sẻ màn hình'
     if (media.isSharingScreen) shareLabel = 'Dừng chia sẻ'
@@ -568,6 +666,7 @@ export default function VideoCallPage() {
                 <ParticipantTile
                   key={participant.userId}
                   participant={participant}
+                  isSolo={isSoloTile}
                 />
               ))}
             </div>

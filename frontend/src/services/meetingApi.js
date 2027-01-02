@@ -98,9 +98,8 @@ async function fetchMockMeeting(roomId) {
     activeMeeting: null,
     isLeader: false,
     memberCount: MOCK_PARTICIPANTS.length + 1,
-    participants: MOCK_PARTICIPANTS.map((participant, index) =>
-      index === 0 ? { ...participant, fullName: room.leaderName } : participant,
-    ),
+    // Chỉ những thành viên tự bấm vào phòng họp mới xuất hiện trong cuộc họp
+    participants: [],
   }
 }
 
@@ -151,20 +150,9 @@ async function fetchRealMeeting(roomId) {
   const roomName = detail?.data?.name || 'Phòng học'
   const currentUserId = getCurrentUserId()
   const self = members.find((item) => String(item.userId) === currentUserId)
-  // Chủ phiên chỉ xác định khi đã có phiên đang diễn ra; chưa có thì người bấm "Tham gia" sẽ là chủ phiên
-  const hostUserId = activeMeeting ? String(activeMeeting.createdBy) : ''
 
-  // Loại chính mình khỏi danh sách "người khác" để không hiện 2 lần
-  const participants = members
-    .filter((item) => String(item.userId) !== currentUserId)
-    .map((item) =>
-      createParticipant({
-        userId: String(item.userId),
-        fullName: item.fullName || 'Thành viên',
-        isHost: String(item.userId) === hostUserId,
-      }),
-    )
-
+  // Không tự động kéo toàn bộ thành viên phòng học vào cuộc họp;
+  // chỉ hiển thị những ai thực sự tham gia phòng họp (đồng bộ qua Socket.IO).
   return {
     roomId,
     roomName,
@@ -172,7 +160,7 @@ async function fetchRealMeeting(roomId) {
     activeMeeting,
     isLeader: self?.groupRole === GROUP_ROLE_LEADER,
     memberCount: members.length,
-    participants,
+    participants: [],
   }
 }
 

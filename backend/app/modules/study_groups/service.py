@@ -1,3 +1,4 @@
+import re
 from typing import Any
 from uuid import UUID
 
@@ -132,19 +133,27 @@ def create_study_group(
             )
             waitlist_limit = payload.waitlist_limit or default_waitlist
 
-            # [FR-GROUP-05, BR-05] SchoolAdmin tạo phòng trực tiếp ở trạng thái Active (không cần chờ duyệt)
-            is_school_admin = (
+            # [FR-GROUP-05, BR-05] SchoolAdmin (toàn trường) hoặc DepartmentAdmin (đúng khoa phụ trách)
+            # tạo phòng trực tiếp ở trạng thái Active, không cần qua hàng đợi duyệt.
+            is_direct_admin = (
                 connection.execute(
                     """
                     SELECT 1 FROM user_role_assignments
-                    WHERE user_id = %s AND role = 'SchoolAdmin'
+                    WHERE user_id = %s
+                      AND (
+                        role = 'SchoolAdmin'
+                        OR (
+                          role = 'DepartmentAdmin'
+                          AND (department_id IS NULL OR department_id = %s)
+                        )
+                      )
                     LIMIT 1
                     """,
-                    (user_id,),
+                    (user_id, payload.department_id),
                 ).fetchone()
                 is not None
             )
-            initial_status = "Active" if is_school_admin else "Pending Approval"
+            initial_status = "Active" if is_direct_admin else "Pending Approval"
 
             group_row = connection.execute(
                 """
@@ -183,7 +192,7 @@ def create_study_group(
             ).fetchone()
             group_id = group_row[0]
 
-            if is_school_admin:
+            if is_direct_admin:
                 connection.execute(
                     """
                     INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, metadata)
@@ -218,17 +227,38 @@ def create_study_group(
     }
 
 
+_ROOM_CODE_QUERY_RE = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{0,12}){0,4}$")
+
+
 def search_study_groups(
     pool: ConnectionPool,
     filters: StudyGroupSearchParams,
+    viewer_id: UUID | None = None,
 ) -> dict[str, Any]:
     conditions = ["sg.status = 'Active'"]
     params: list[Any] = []
 
+    is_room_code_search = bool(
+        filters.q and _ROOM_CODE_QUERY_RE.fullmatch(filters.q.strip())
+    )
+    if viewer_id is not None and not is_room_code_search:
+        conditions.append(
+            """NOT EXISTS (
+                SELECT 1
+                FROM group_memberships my_gm
+                WHERE my_gm.group_id = sg.group_id
+                  AND my_gm.user_id = %s
+                  AND my_gm.is_active = TRUE
+            )"""
+        )
+        params.append(viewer_id)
+
     if filters.q:
         keyword = f"%{_escape_like(filters.q)}%"
-        conditions.append("(sg.name ILIKE %s OR sg.subject_name ILIKE %s OR COALESCE(sg.description, '') ILIKE %s)")
-        params.extend([keyword, keyword, keyword])
+        conditions.append(
+            "(sg.group_id::text ILIKE %s OR sg.name ILIKE %s OR sg.subject_name ILIKE %s OR COALESCE(sg.description, '') ILIKE %s)"
+        )
+        params.extend([keyword, keyword, keyword, keyword])
     if filters.subject_name:
         conditions.append("sg.subject_name ILIKE %s")
         params.append(f"%{_escape_like(filters.subject_name)}%")
@@ -460,7 +490,7 @@ def update_study_group_settings(
             if role_row is None or not role_row[1] or role_row[0] != "Leader":
                 raise AppError(403, "GROUP_ROLE_FORBIDDEN", "Chỉ Trưởng nhóm mới có quyền cấu hình phòng học.")
             if "invite_code" in fields_set and payload.invite_code is not None and group_row[1] != "Private":
-                raise AppError(400, "PUBLIC_GROUP_NO_INVITE_CODE", "Phòng Công khai không sử dụng mã mời.")
+                raise AppError(400, "PUBLIC_GROUP_NO_INVITE_CODE", "Phòng Công khai không sử dụng mật khẩu.")
 
             updates, params = ["updated_at = NOW()"], []
             if "description" in fields_set:

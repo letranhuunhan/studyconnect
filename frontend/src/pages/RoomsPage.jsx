@@ -1,14 +1,11 @@
 import {
   AlertCircle,
   ArrowRight,
-  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
-  ExternalLink,
   Globe,
-  Link2,
   Loader2,
   Lock,
   Plus,
@@ -21,7 +18,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   DEFAULT_ROOMS_PAGE_SIZE,
-  FULL_DEMO_ROOM_ID,
   GROUP_TYPE_OPTIONS,
   ROOM_PRIVACY,
   ROOM_STATUS,
@@ -137,7 +133,6 @@ export default function RoomsPage() {
 
   const [rooms, setRooms] = useState([])
   const [discoveredSubjects, setDiscoveredSubjects] = useState([])
-  const [unfilteredActiveTotal, setUnfilteredActiveTotal] = useState(null)
   const [pagination, setPagination] = useState({
     page: 1,
     limit: DEFAULT_ROOMS_PAGE_SIZE,
@@ -155,8 +150,6 @@ export default function RoomsPage() {
   const [pendingCreatedRooms, setPendingCreatedRooms] = useState(() =>
     USE_MOCK_API ? getPendingCreatedRooms() : [],
   )
-  const [copiedRoomId, setCopiedRoomId] = useState('')
-  const copyTimerRef = useRef(null)
   const listTopRef = useRef(null)
 
   useEffect(() => {
@@ -363,13 +356,6 @@ export default function RoomsPage() {
               return changed ? Array.from(merged) : prev
             })
           }
-
-          // Chỉ cập nhật tổng số phòng đang hoạt động khi chưa áp dụng bộ lọc
-          if (!hasAppliedFilters) {
-            setUnfilteredActiveTotal(
-              response.data.totalActiveAvailable ?? response.data.total,
-            )
-          }
         } else {
           setRooms([])
           setLoadError(
@@ -404,44 +390,6 @@ export default function RoomsPage() {
     page,
     reloadTick,
   ])
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current) {
-        window.clearTimeout(copyTimerRef.current)
-      }
-    }
-  }, [])
-
-  const handleCopyRoomLink = async (event, roomId) => {
-    event.stopPropagation()
-    event.preventDefault()
-    const directUrl = `${window.location.origin}/rooms/${roomId}`
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(directUrl)
-      } else {
-        const textarea = document.createElement('textarea')
-        textarea.value = directUrl
-        textarea.setAttribute('readonly', '')
-        textarea.style.position = 'fixed'
-        textarea.style.opacity = '0'
-        document.body.appendChild(textarea)
-        textarea.select()
-        document.execCommand('copy')
-        document.body.removeChild(textarea)
-      }
-      setCopiedRoomId(roomId)
-      if (copyTimerRef.current) {
-        window.clearTimeout(copyTimerRef.current)
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        setCopiedRoomId('')
-      }, 2000)
-    } catch {
-      // Bỏ qua nếu trình duyệt chặn quyền clipboard
-    }
-  }
 
   const handleFilterChange = (event) => {
     const { name, value } = event.target
@@ -495,8 +443,8 @@ export default function RoomsPage() {
 
   return (
     <div className="flex w-full flex-col gap-6">
-      {/* Tiêu đề trang (Figma C01) */}
-      <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+      {/* Tiêu đề trang Liquid Glass */}
+      <section className="ulc-card flex flex-col justify-between gap-4 px-6 py-5 sm:flex-row sm:items-center">
         <div className="flex flex-col gap-2">
           <span className="text-xs font-bold uppercase leading-[17px] tracking-wide text-ulc-primary dark:text-ulc-dark-accent">
             PHÒNG HỌC  /  KHÁM PHÁ
@@ -504,9 +452,6 @@ export default function RoomsPage() {
           <h1 className="text-3xl font-bold leading-tight tracking-tight text-ulc-text dark:text-ulc-dark-text sm:text-[38px] sm:leading-[52px]">
             Khám phá phòng học
           </h1>
-          <p className="text-[15px] leading-[21px] text-ulc-secondary dark:text-ulc-dark-secondary">
-            Tìm nhóm cùng môn hoặc ngành và xem thông tin trước khi tham gia.
-          </p>
         </div>
 
         <Link to="/rooms/create" className="ulc-btn-primary shrink-0">
@@ -515,48 +460,11 @@ export default function RoomsPage() {
         </Link>
       </section>
 
-      {/* Banner tổng quan màu xanh HCMUS (Figma C01) */}
-      <section
-        aria-label="Tổng quan phòng học đang hoạt động"
-        className="flex flex-col gap-2 rounded-ulc-card bg-ulc-primary p-[22px] text-white dark:bg-ulc-primary-dark"
-      >
-        <span className="text-[11px] font-bold uppercase leading-[15px] tracking-wider text-ulc-on-primary-soft dark:text-ulc-dark-on-primary-soft">
-          TỔNG QUAN PHÒNG HỌC
-        </span>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-col gap-1">
-            <p className="text-xl font-bold leading-[28px] text-white sm:text-2xl sm:leading-[33px]">
-              {unfilteredActiveTotal !== null
-                ? `${unfilteredActiveTotal} phòng đang hoạt động & còn chỗ`
-                : `${meta.total} phòng phù hợp`}
-            </p>
-            <p className="text-sm font-medium leading-[19px] text-ulc-on-primary-soft dark:text-ulc-dark-on-primary-soft">
-              {hasAppliedFilters
-                ? `Đang hiển thị ${meta.total} phòng phù hợp với bộ lọc hiện tại`
-                : meta.hiddenFullCount > 0
-                  ? `Đã tự động ẩn ${meta.hiddenFullCount} phòng đã đủ sĩ số (Full) khỏi danh sách tìm kiếm`
-                  : 'Chỉ hiển thị phòng đang hoạt động và còn chỗ'}
-            </p>
-          </div>
-
-          {/* Nút demo phòng Full hardcode: CHỈ hiển thị khi bật VITE_USE_MOCK_API === 'true' */}
-          {USE_MOCK_API && (
-            <Link
-              to={`/rooms/${FULL_DEMO_ROOM_ID}`}
-              className="inline-flex items-center gap-1.5 rounded-ulc-control border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-white/20"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              <span>Mở thử link trực tiếp phòng đã đầy (Demo Waitlist)</span>
-            </Link>
-          )}
-        </div>
-      </section>
-
       {/* Khu vực phòng người dùng vừa tạo (Pending Approval / Rejected) */}
       {pendingCreatedRooms.length > 0 && (
         <section
           aria-label="Phòng học bạn đã gửi yêu cầu tạo"
-          className="rounded-ulc-card border border-ulc-border bg-ulc-muted p-5 dark:border-ulc-dark-border dark:bg-ulc-dark-muted"
+          className="ulc-card p-5"
         >
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-col gap-1">
@@ -692,7 +600,7 @@ export default function RoomsPage() {
               type="text"
               value={filters.keyword}
               onChange={handleFilterChange}
-              placeholder="Tìm theo tên phòng, môn học hoặc mô tả…"
+              placeholder="Tìm theo tên phòng, mã phòng, môn học hoặc mô tả…"
               className="ulc-input pl-10 pr-9"
             />
             {filters.keyword && (
@@ -1016,27 +924,6 @@ export default function RoomsPage() {
                     </span>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={(event) => handleCopyRoomLink(event, room.id)}
-                        title="Sao chép link trực tiếp phòng học"
-                        className="inline-flex items-center gap-1 rounded-ulc-sm border border-ulc-border bg-ulc-muted px-2 py-1 text-xs font-semibold text-ulc-secondary transition-colors hover:border-ulc-primary hover:text-ulc-primary dark:border-ulc-dark-border dark:bg-ulc-dark-muted dark:text-ulc-dark-secondary dark:hover:border-ulc-dark-accent dark:hover:text-ulc-dark-accent"
-                      >
-                        {copiedRoomId === room.id ? (
-                          <>
-                            <Check className="h-3.5 w-3.5 text-ulc-success dark:text-ulc-dark-success" />
-                            <span className="text-ulc-success dark:text-ulc-dark-success">
-                              Đã chép
-                            </span>
-                          </>
-                        ) : (
-                          <>
-                            <Link2 className="h-3.5 w-3.5" />
-                            <span>Copy link</span>
-                          </>
-                        )}
-                      </button>
-
                       <Link
                         to={`/rooms/${room.id}`}
                         onClick={(event) => event.stopPropagation()}

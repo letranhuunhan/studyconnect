@@ -15,11 +15,14 @@ import {
   User,
   UserCog,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import hcmusLogo from '../assets/hcmus-logo.png'
+import campusBg from '../assets/hcmus-campus.jpg'
+import hcmusLogo from '../assets/hcmus-logo-transparent.png'
+import hcmusLogoWhite from '../assets/hcmus-logo-white.png'
 import { useTheme } from '../context/ThemeContext'
 import {
   getAuthSession,
@@ -30,6 +33,7 @@ import NotificationDropdown from './NotificationDropdown'
 
 const workspaceNavItems = [
   { to: '/rooms', label: 'Khám phá phòng', icon: Search, end: true },
+  { to: '/rooms/joined', label: 'Phòng đã tham gia', icon: Users, end: true },
   { to: '/rooms/create', label: 'Tạo phòng', icon: Plus, end: false },
   { to: '/contributions', label: 'Đánh giá đóng góp', icon: HeartHandshake, end: false },
   { to: '/reports/me', label: 'Báo cáo của tôi', icon: FileWarning, end: true },
@@ -83,6 +87,7 @@ const adminNavItems = [
 
 const ROUTE_BREADCRUMBS = {
   '/rooms': 'Cộng đồng  /  Phòng học',
+  '/rooms/joined': 'Cộng đồng  /  Phòng đã tham gia',
   '/rooms/create': 'Cộng đồng  /  Phòng học',
   '/contributions': 'Nhóm học  /  Đánh giá đóng góp',
   '/login': 'Tài khoản  /  Đăng nhập',
@@ -153,39 +158,47 @@ export default function Layout() {
 
   const getSidebarLinkClass = ({ isActive }) =>
     [
-      'flex w-full items-center gap-2.5 rounded-ulc-sm px-2.5 py-2.5 text-sm leading-[19px] transition-colors',
+      'flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm leading-[19px] transition-all',
       isActive
-        ? 'bg-ulc-accent-soft font-semibold text-ulc-primary dark:bg-ulc-dark-accent-soft dark:text-ulc-dark-accent'
-        : 'font-medium text-ulc-text hover:bg-ulc-border/45 dark:text-ulc-dark-text dark:hover:bg-ulc-dark-border/45',
+        ? 'border border-white/80 bg-white/65 font-semibold text-ulc-primary shadow-[0_4px_14px_rgba(17,53,154,0.10),inset_0_1px_1px_rgba(255,255,255,0.9)] dark:border-white/20 dark:bg-white/15 dark:text-ulc-dark-accent dark:shadow-[0_4px_14px_rgba(0,0,0,0.25)]'
+        : 'font-medium text-ulc-text hover:bg-white/40 dark:text-ulc-dark-text dark:hover:bg-white/10',
     ].join(' ')
 
   const sidebarContent = (
-    <div className="flex h-full flex-col gap-6 p-5">
-      {/* Nhận diện thương hiệu (theo Figma ULC · studyconnect) */}
-      <Link
-        to="/rooms"
-        onClick={() => setMobileMenuOpen(false)}
-        className="flex items-center gap-2.5"
-      >
-        <img
-          src={hcmusLogo}
-          alt="Logo Trường ĐH Khoa học Tự nhiên"
-          className="h-9 w-10 shrink-0 rounded-ulc-logo object-contain"
-        />
-        <div className="min-w-0">
-          <div className="truncate text-[15px] font-bold leading-[21px] text-ulc-text dark:text-ulc-dark-text">
-            studyconnect
+    <div className="flex h-full flex-col overflow-hidden">
+      {/* Nhận diện thương hiệu cố định ở đỉnh sidebar */}
+      <div className="shrink-0 px-5 pb-4 pt-5">
+        <Link
+          to="/rooms"
+          onClick={() => setMobileMenuOpen(false)}
+          className="flex items-center gap-2.5"
+        >
+          <img
+            src={hcmusLogo}
+            alt="Logo Trường ĐH Khoa học Tự nhiên"
+            className="h-10 w-11 shrink-0 object-contain drop-shadow-[0_0_8px_rgba(255,255,255,0.85)] dark:hidden"
+          />
+          <img
+            src={hcmusLogoWhite}
+            alt="Logo Trường ĐH Khoa học Tự nhiên"
+            className="hidden h-10 w-11 shrink-0 object-contain drop-shadow-[0_2px_8px_rgba(0,0,0,0.45)] dark:block"
+          />
+          <div className="min-w-0">
+            <div className="truncate text-[15px] font-bold leading-[21px] text-ulc-text dark:text-ulc-dark-text">
+              studyconnect
+            </div>
+            <div className="truncate text-xs font-medium leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
+              Cộng đồng học tập
+            </div>
           </div>
-          <div className="truncate text-xs font-medium leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
-            Cộng đồng học tập
-          </div>
-        </div>
-      </Link>
+        </Link>
+        <div className="mt-5 h-px w-full bg-ulc-border dark:bg-ulc-dark-border" />
+      </div>
 
-      <div className="h-px w-full bg-ulc-border dark:bg-ulc-dark-border" />
-
-      {/* Không gian học tập */}
-      <nav aria-label="Điều hướng chính" className="flex flex-col gap-5">
+      {/* Chỉ cuộn từ Không gian học tập trở xuống */}
+      <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-5 pb-5 pt-1">
+        {/* Không gian học tập */}
+        <nav aria-label="Điều hướng chính" className="flex flex-col gap-5">
         <div className="flex flex-col gap-1.5">
           <span className="px-1 text-[11px] font-bold uppercase leading-[15px] tracking-wider text-ulc-secondary dark:text-ulc-dark-secondary">
             Không gian học tập
@@ -276,22 +289,34 @@ export default function Layout() {
 
       <div className="h-px w-full bg-ulc-border dark:bg-ulc-dark-border" />
 
-      {/* Tài khoản hiện tại */}
-      <div className="flex flex-col gap-0.5">
-        <div className="truncate text-sm font-semibold leading-[19px] text-ulc-text dark:text-ulc-dark-text">
-          {displayName}
-        </div>
-        <div className="truncate text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
-          {session?.user?.email || 'Tài khoản sinh viên'}
+        {/* Tài khoản hiện tại */}
+        <div className="flex flex-col gap-0.5">
+          <div className="truncate text-sm font-semibold leading-[19px] text-ulc-text dark:text-ulc-dark-text">
+            {displayName}
+          </div>
+          <div className="truncate text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
+            {session?.user?.email || 'Tài khoản sinh viên'}
+          </div>
         </div>
       </div>
     </div>
   )
 
   return (
-    <div className="flex min-h-screen w-full bg-ulc-bg text-ulc-text transition-colors duration-200 dark:bg-ulc-dark-bg dark:text-ulc-dark-text">
-      {/* Sidebar Desktop (238px theo Figma ULC) */}
-      <aside className="hidden w-[238px] shrink-0 border-r border-ulc-border bg-ulc-muted dark:border-ulc-dark-border dark:bg-ulc-dark-muted lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col">
+    <div className="relative flex min-h-screen w-full text-ulc-text transition-colors duration-200 dark:text-ulc-dark-text">
+      {/* Nền khuôn viên HCMUS sắc nét phía sau + lớp phủ không làm đục ảnh để kính khúc xạ rõ */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 bg-cover bg-center bg-no-repeat"
+        style={{ backgroundImage: `url(${campusBg})` }}
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 bg-gradient-to-b from-white/25 via-sky-50/32 to-slate-100/40 transition-colors duration-200 dark:from-[#060b16]/52 dark:via-[#081020]/60 dark:to-[#050914]/70"
+      />
+
+      {/* Sidebar Desktop (238px Liquid Glass) */}
+      <aside className="liquid-sidebar relative z-10 hidden w-[238px] shrink-0 overflow-hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col">
         {sidebarContent}
       </aside>
 
@@ -304,15 +329,15 @@ export default function Layout() {
           aria-label="Menu điều hướng"
         >
           <div
-            className="fixed inset-0 bg-[rgba(5,9,18,0.48)] dark:bg-[rgba(5,9,18,0.72)]"
+            className="fixed inset-0 bg-[rgba(5,9,18,0.45)] backdrop-blur-[3px] dark:bg-[rgba(5,9,18,0.70)]"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative z-10 flex h-full w-[260px] flex-col border-r border-ulc-border bg-ulc-muted dark:border-ulc-dark-border dark:bg-ulc-dark-muted">
+          <aside className="liquid-sidebar relative z-10 flex h-full w-[260px] flex-col overflow-hidden !bg-white/75 dark:!bg-[#0d1424]/80">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(false)}
               aria-label="Đóng menu"
-              className="absolute right-3 top-4 rounded-ulc-sm p-1.5 text-ulc-secondary hover:bg-ulc-border/50 hover:text-ulc-text dark:text-ulc-dark-secondary dark:hover:bg-ulc-dark-border/50 dark:hover:text-ulc-dark-text"
+              className="absolute right-3 top-4 rounded-ulc-sm p-1.5 text-ulc-secondary hover:bg-white/50 hover:text-ulc-text dark:text-ulc-dark-secondary dark:hover:bg-white/10 dark:hover:text-ulc-dark-text"
             >
               <X className="h-5 w-5" />
             </button>
@@ -322,9 +347,9 @@ export default function Layout() {
       )}
 
       {/* Khu vực nội dung bên phải */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* Thanh tiêu đề (Header 72px theo Figma ULC) */}
-        <header className="sticky top-0 z-20 flex h-[72px] shrink-0 items-center justify-between gap-3 border-b border-ulc-border bg-ulc-surface px-4 dark:border-ulc-dark-border dark:bg-ulc-dark-surface sm:px-6 lg:px-10">
+      <div className="relative z-10 flex min-w-0 flex-1 flex-col">
+        {/* Thanh tiêu đề (Header 72px Liquid Glass) */}
+        <header className="liquid-header sticky top-0 z-20 flex h-[72px] shrink-0 items-center justify-between gap-3 px-4 sm:px-6 lg:px-10">
           <div className="flex min-w-0 items-center gap-3">
              {hasToken && <NotificationDropdown />}
             <button

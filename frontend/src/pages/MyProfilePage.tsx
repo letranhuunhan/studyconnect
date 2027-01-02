@@ -1,4 +1,4 @@
-import { CheckCircle2, Eye, EyeOff, Lock, Pencil, ShieldCheck } from "lucide-react";
+import { Eye, EyeOff, KeyRound, Pencil, ShieldCheck } from "lucide-react";
 import {
   ChangeEvent,
   FormEvent,
@@ -7,11 +7,11 @@ import {
   useRef,
   useState,
 } from "react";
+import { changePassword } from "../services/authApi";
 import {
   ApiError,
   DepartmentOption,
   fetchMyProfile,
-  getAllowedEmailDomains,
   MyProfileData,
   PrivacySettings,
   updateMyPrivacy,
@@ -83,13 +83,6 @@ function getSafeErrorMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
-function formatMaskedStudentCode(code: string): string {
-  const clean = code.trim();
-  if (!clean) return "Chưa cập nhật";
-  if (clean.length <= 4) return "•".repeat(clean.length);
-  return `${"•".repeat(clean.length - 4)}${clean.slice(-4)}`;
-}
-
 export default function MyProfilePage() {
   // FR-PROFILE-01: Quản lý đủ 4 trạng thái hiển thị: loading | ready | empty | error.
   const [status, setStatus] = useState<ProfileViewStatus>("loading");
@@ -112,7 +105,17 @@ export default function MyProfilePage() {
   const [privacy, setPrivacy] = useState<PrivacySettings>(DEFAULT_PRIVACY);
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
 
-  const allowedEmailDomains = getAllowedEmailDomains();
+  // Đổi mật khẩu bằng mật khẩu hiện tại
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [showPwdFields, setShowPwdFields] = useState({
+    current: false,
+    next: false,
+    confirm: false,
+  });
+  const [isChangingPassword, setIsChangingPassword] = useState(false);
+  const [passwordFeedback, setPasswordFeedback] = useState<FeedbackBanner | null>(null);
 
   const loadControllerRef = useRef<AbortController | null>(null);
   const actionControllerRef = useRef<AbortController | null>(null);
@@ -292,10 +295,6 @@ export default function MyProfilePage() {
         show_student_code: Boolean(confirmed.show_student_code),
         show_bio: Boolean(confirmed.show_bio),
       });
-      setFeedback({
-        type: "success",
-        message: "Đã cập nhật cài đặt quyền riêng tư.",
-      });
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
         return;
@@ -312,6 +311,66 @@ export default function MyProfilePage() {
       if (!controller.signal.aborted) {
         setIsSavingPrivacy(false);
       }
+    }
+  };
+
+  const handleChangePassword = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setPasswordFeedback(null);
+
+    if (!currentPassword) {
+      setPasswordFeedback({
+        type: "error",
+        message: "Vui lòng nhập mật khẩu hiện tại.",
+      });
+      return;
+    }
+    if (newPassword.length < 8) {
+      setPasswordFeedback({
+        type: "error",
+        message: "Mật khẩu mới cần ít nhất 8 ký tự.",
+      });
+      return;
+    }
+    if (new TextEncoder().encode(newPassword).length > 72) {
+      setPasswordFeedback({
+        type: "error",
+        message: "Mật khẩu mới không được vượt quá 72 byte.",
+      });
+      return;
+    }
+    if (newPassword === currentPassword) {
+      setPasswordFeedback({
+        type: "error",
+        message: "Mật khẩu mới không được trùng với mật khẩu hiện tại.",
+      });
+      return;
+    }
+    if (confirmNewPassword !== newPassword) {
+      setPasswordFeedback({
+        type: "error",
+        message: "Xác nhận mật khẩu mới không khớp.",
+      });
+      return;
+    }
+
+    setIsChangingPassword(true);
+    try {
+      const res = await changePassword({ currentPassword, newPassword });
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmNewPassword("");
+      setPasswordFeedback({
+        type: "success",
+        message: res?.message || "Đổi mật khẩu thành công.",
+      });
+    } catch (err) {
+      setPasswordFeedback({
+        type: "error",
+        message: getSafeErrorMessage(err, "Đổi mật khẩu thất bại."),
+      });
+    } finally {
+      setIsChangingPassword(false);
     }
   };
 
@@ -388,16 +447,11 @@ export default function MyProfilePage() {
     departmentName ||
     departments.find((d) => d.department_id === form.department_id)?.name ||
     "Chưa cập nhật khoa";
-  const heroSubtitleParts = [
-    displayDepartment,
-    form.major.trim() ? `Ngành ${form.major.trim()}` : null,
-    form.cohort_year.trim() ? `Khóa ${form.cohort_year.trim()}` : null,
-  ].filter(Boolean);
 
   return (
     <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-6">
-      {/* Header theo Figma B01 · Hồ sơ của tôi */}
-      <header className="flex flex-wrap items-end justify-between gap-4">
+      {/* Header theo Figma B01 · Hồ sơ của tôi (Liquid Glass) */}
+      <header className="ulc-card flex flex-wrap items-end justify-between gap-4 px-6 py-5">
         <div className="flex flex-col gap-1.5">
           <span className="text-xs font-bold uppercase tracking-wider text-ulc-primary dark:text-ulc-dark-accent">
             Tài khoản sinh viên
@@ -405,9 +459,6 @@ export default function MyProfilePage() {
           <h1 className="text-3xl font-bold tracking-tight text-ulc-text dark:text-ulc-dark-text sm:text-[38px] sm:leading-[52px]">
             Hồ sơ của tôi
           </h1>
-          <p className="text-[15px] leading-[21px] text-ulc-secondary dark:text-ulc-dark-secondary">
-            Xem thông tin tài khoản, dữ liệu học tập và quản lý quyền riêng tư của bạn.
-          </p>
         </div>
 
         {!isEditing ? (
@@ -481,9 +532,6 @@ export default function MyProfilePage() {
             <h2 className="mt-2 text-2xl font-bold leading-tight text-ulc-text dark:text-ulc-dark-text sm:text-[32px] sm:leading-[44px]">
               {form.full_name || "Sinh viên HCMUS"}
             </h2>
-            <p className="mt-1.5 text-sm leading-[20px] text-ulc-secondary dark:text-ulc-dark-secondary">
-              {heroSubtitleParts.join(" · ")}
-            </p>
           </div>
 
           {!isEditing ? (
@@ -722,60 +770,16 @@ export default function MyProfilePage() {
           )}
         </section>
 
-        {/* Cột phải: Dữ liệu tài khoản & Quyền riêng tư theo Figma B01 */}
-        <aside className="ulc-card flex flex-col gap-5 p-6">
-          <div className="flex flex-col gap-3">
+        {/* Cột phải: Quyền riêng tư */}
+        <aside className="ulc-card flex flex-col gap-3.5 p-6">
+          <div>
             <h2 className="text-xl font-bold text-ulc-text dark:text-ulc-dark-text">
-              Dữ liệu tài khoản
+              Quyền riêng tư
             </h2>
-
-            <span className="inline-flex w-fit items-center gap-1.5 rounded-ulc-badge bg-ulc-success-bg px-3 py-1.5 text-xs font-semibold text-ulc-success dark:bg-ulc-dark-success-bg dark:text-ulc-dark-success">
-              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Email đã xác thực</span>
-            </span>
-
-            <div className="rounded-ulc-md border border-ulc-border bg-ulc-muted px-3.5 py-3 dark:border-ulc-dark-border dark:bg-ulc-dark-muted">
-              <div className="text-xs font-medium text-ulc-secondary dark:text-ulc-dark-secondary">
-                Email trường
-                {allowedEmailDomains.length > 0
-                  ? ` (${allowedEmailDomains.join(", ")})`
-                  : ""}
-              </div>
-              <div className="mt-0.5 break-all text-sm font-semibold text-ulc-text dark:text-ulc-dark-text">
-                {form.email || "—"}
-              </div>
-              <p className="mt-1.5 text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                Email trường không xuất hiện trong phần hồ sơ chia sẻ với thành viên khác.
-              </p>
-            </div>
-
-            {form.student_code.trim() && (
-              <div className="flex items-center gap-2 rounded-ulc-md border border-ulc-border px-3.5 py-2.5 text-xs text-ulc-secondary dark:border-ulc-dark-border dark:text-ulc-dark-secondary">
-                <Lock className="h-3.5 w-3.5 shrink-0 text-ulc-primary dark:text-ulc-dark-accent" aria-hidden="true" />
-                <span>
-                  MSSV:{" "}
-                  <strong className="font-semibold text-ulc-text dark:text-ulc-dark-text">
-                    {privacy.show_student_code
-                      ? form.student_code
-                      : formatMaskedStudentCode(form.student_code)}
-                  </strong>{" "}
-                  · {privacy.show_student_code ? "Đang hiện" : "Chỉ bạn thấy"}
-                </span>
-              </div>
-            )}
+            <p className="mt-1 text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
+              Chọn thông tin được phép hiển thị khi thành viên khác xem hồ sơ của bạn.
+            </p>
           </div>
-
-          <div className="h-px w-full bg-ulc-border dark:bg-ulc-dark-border" />
-
-          <div className="flex flex-col gap-3.5">
-            <div>
-              <h3 className="text-base font-bold text-ulc-text dark:text-ulc-dark-text">
-                Quyền riêng tư
-              </h3>
-              <p className="mt-0.5 text-xs leading-[17px] text-ulc-secondary dark:text-ulc-dark-secondary">
-                Chọn thông tin được phép hiển thị khi thành viên khác xem hồ sơ của bạn.
-              </p>
-            </div>
 
             <label className="flex cursor-pointer items-center justify-between gap-3 rounded-ulc-md border border-ulc-border p-3 transition-colors hover:bg-ulc-muted/60 dark:border-ulc-dark-border dark:hover:bg-ulc-dark-muted/60">
               <div className="min-w-0">
@@ -816,11 +820,121 @@ export default function MyProfilePage() {
                   onChange={() => void handleTogglePrivacy("show_bio")}
                   className="peer sr-only"
                 />
-                <span className="h-6 w-11 rounded-full bg-ulc-border transition-colors peer-checked:bg-ulc-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ulc-primary/40 peer-disabled:opacity-60 dark:bg-ulc-dark-border dark:peer-checked:bg-ulc-dark-accent" />
-                <span className="pointer-events-none absolute left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform peer-checked:translate-x-5 dark:bg-ulc-dark-bg" />
-              </span>
-            </label>
-          </div>
+              <span className="h-6 w-11 rounded-full bg-ulc-border transition-colors peer-checked:bg-ulc-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ulc-primary/40 peer-disabled:opacity-60 dark:bg-ulc-dark-border dark:peer-checked:bg-ulc-dark-accent" />
+              <span className="pointer-events-none absolute left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform peer-checked:translate-x-5 dark:bg-ulc-dark-bg" />
+            </span>
+          </label>
+
+          <div className="my-1 h-px w-full bg-ulc-border dark:bg-ulc-dark-border" />
+
+          {/* Đổi mật khẩu bằng mật khẩu cũ */}
+          <form onSubmit={handleChangePassword} className="flex flex-col gap-3">
+            <div className="flex items-center gap-2">
+              <KeyRound className="h-4 w-4 text-ulc-primary dark:text-ulc-dark-accent" aria-hidden="true" />
+              <h2 className="text-lg font-bold text-ulc-text dark:text-ulc-dark-text">
+                Đổi mật khẩu
+              </h2>
+            </div>
+
+            {passwordFeedback && (
+              <div
+                role="alert"
+                className={`rounded-ulc-md border px-3 py-2 text-xs font-medium ${
+                  passwordFeedback.type === "error"
+                    ? "border-ulc-danger/30 bg-ulc-danger-bg text-ulc-danger dark:border-ulc-dark-danger/35 dark:bg-ulc-dark-danger-bg dark:text-ulc-dark-danger"
+                    : "border-ulc-success/30 bg-ulc-success-bg text-ulc-success dark:border-ulc-dark-success/35 dark:bg-ulc-dark-success-bg dark:text-ulc-dark-success"
+                }`}
+              >
+                {passwordFeedback.message}
+              </div>
+            )}
+
+            <div className="flex flex-col gap-1">
+              <label htmlFor="pwd-current" className="text-xs font-semibold text-ulc-text dark:text-ulc-dark-text">
+                Mật khẩu hiện tại
+              </label>
+              <div className="relative">
+                <input
+                  id="pwd-current"
+                  type={showPwdFields.current ? "text" : "password"}
+                  autoComplete="current-password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  disabled={isChangingPassword}
+                  placeholder="Nhập mật khẩu cũ"
+                  className="ulc-input py-2.5 pr-10 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPwdFields((p) => ({ ...p, current: !p.current }))}
+                  aria-label={showPwdFields.current ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-ulc-sm p-1 text-ulc-secondary hover:text-ulc-text dark:text-ulc-dark-secondary dark:hover:text-ulc-dark-text"
+                >
+                  {showPwdFields.current ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label htmlFor="pwd-new" className="text-xs font-semibold text-ulc-text dark:text-ulc-dark-text">
+                Mật khẩu mới
+              </label>
+              <div className="relative">
+                <input
+                  id="pwd-new"
+                  type={showPwdFields.next ? "text" : "password"}
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  disabled={isChangingPassword}
+                  placeholder="Tối thiểu 8 ký tự"
+                  className="ulc-input py-2.5 pr-10 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPwdFields((p) => ({ ...p, next: !p.next }))}
+                  aria-label={showPwdFields.next ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-ulc-sm p-1 text-ulc-secondary hover:text-ulc-text dark:text-ulc-dark-secondary dark:hover:text-ulc-dark-text"
+                >
+                  {showPwdFields.next ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label htmlFor="pwd-confirm" className="text-xs font-semibold text-ulc-text dark:text-ulc-dark-text">
+                Xác nhận mật khẩu mới
+              </label>
+              <div className="relative">
+                <input
+                  id="pwd-confirm"
+                  type={showPwdFields.confirm ? "text" : "password"}
+                  autoComplete="new-password"
+                  value={confirmNewPassword}
+                  onChange={(e) => setConfirmNewPassword(e.target.value)}
+                  disabled={isChangingPassword}
+                  placeholder="Nhập lại mật khẩu mới"
+                  className="ulc-input py-2.5 pr-10 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPwdFields((p) => ({ ...p, confirm: !p.confirm }))}
+                  aria-label={showPwdFields.confirm ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-ulc-sm p-1 text-ulc-secondary hover:text-ulc-text dark:text-ulc-dark-secondary dark:hover:text-ulc-dark-text"
+                >
+                  {showPwdFields.confirm ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isChangingPassword}
+              className="ulc-btn-primary mt-1 w-full py-2.5 text-xs"
+            >
+              {isChangingPassword ? "Đang đổi mật khẩu..." : "Cập nhật mật khẩu"}
+            </button>
+          </form>
         </aside>
       </div>
     </div>

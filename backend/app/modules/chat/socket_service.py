@@ -48,10 +48,22 @@ _sid_room_users: dict[str, set[tuple[str, str]]] = {}
 _last_chat_signal_state: OrderedDict[tuple[str, str], tuple[float, str]] = OrderedDict()
 
 _cors_origins = settings.get_cors_origins()
+
+
+def _resolve_socket_cors() -> str | list[str]:
+    if "*" in _cors_origins:
+        return "*"
+    # Cho phép mọi origin trycloudflare.com ở môi trường dev/demo (vẫn kiểm tra JWT ở connect)
+    if settings.app_env.lower() == "development":
+        return "*"
+    return _cors_origins
+
+
+_resolved_socket_cors = _resolve_socket_cors()
 sio = socketio.AsyncServer(
     async_mode="asgi",
-    cors_allowed_origins="*" if "*" in _cors_origins else _cors_origins,
-    cors_credentials=("*" not in _cors_origins),
+    cors_allowed_origins=_resolved_socket_cors,
+    cors_credentials=(_resolved_socket_cors != "*"),
 )
 
 
@@ -578,6 +590,7 @@ async def connect(
 @sio.event
 async def disconnect(sid: str) -> None:
     _untrack_sid_all(sid)
+    await _remove_sid_from_all_meetings(sid)
     logger.info("[Socket.IO] Thiết bị ngắt kết nối: %s", sid)
 
 
@@ -734,3 +747,169 @@ async def handle_leave_room(sid: str, payload: object) -> None:
     if room_id:
         _untrack_sid_from_room(sid, room_id)
         await sio.leave_room(sid, _room_key(room_id))
+
+
+# =====================================================================
+# PHÒNG HỌP MỞ (chỉ ai bấm vào phòng họp mới xuất hiện trong cuộc họp)
+# =====================================================================
+_meeting_participants: dict[str, dict[str, dict[str, object]]] = {}
+_meeting_sid_rooms: dict[str, dict[str, str]] = {}  # sid -> { room_id: user_id }
+
+
+def _meeting_room_key(room_id: str) -> str:
+    return f"meeting:{room_id}"
+
+
+def _serialize_meeting_participants(room_id: str) -> list[dict[str, object]]:
+    with _state_lock:
+        room_map = _meeting_participants.get(room_id, {})
+        return [
+            {
+                "userId": uid,
+                "fullName": info.get("fullName") or "Thành viên",
+                "isHost": bool(info.get("isHost")),
+                "isMicOn": bool(info.get("isMicOn", True)),
+                "isCameraOn": bool(info.get("isCameraOn", True)),
+                "isSharingScreen": bool(info.get("isSharingScreen", False)),
+                "isHandRaised": bool(info.get("isHandRaised", False)),
+            }
+            for uid, info in room_map.items()
+        ]
+
+
+async def _remove_sid_from_meeting(sid: str, room_id: str) -> None:
+    changed = False
+    with _state_lock:
+        sid_rooms = _meeting_sid_rooms.get(sid)
+        user_id = sid_rooms.pop(room_id, None) if sid_rooms else None
+        if sid_rooms is not None and not sid_rooms:
+            _meeting_sid_rooms.pop(sid, None)
+        if user_id:
+            room_map = _meeting_participants.get(room_id)
+            if room_map and user_id in room_map:
+                sids = room_map[user_id].get("sids")
+                if isinstance(sids, set):
+                    sids.discard(sid)
+                    if not sids:
+                        room_map.pop(user_id, None)
+                        changed = True
+                if not room_map:
+                    _meeting_participants.pop(room_id, None)
+    await sio.leave_room(sid, _meeting_room_key(room_id))
+    if changed:
+        await sio.emit(
+            "meeting_participants",
+            {"roomId": room_id, "participants": _serialize_meeting_participants(room_id)},
+            room=_meeting_room_key(room_id),
+        )
+
+
+async def _remove_sid_from_all_meetings(sid: str) -> None:
+    with _state_lock:
+        room_ids = list((_meeting_sid_rooms.get(sid) or {}).keys())
+    for room_id in room_ids:
+        await _remove_sid_from_meeting(sid, room_id)
+
+
+@sio.on("meeting_join")
+async def handle_meeting_join(sid: str, payload: object) -> None:
+    user_id, full_name = await _get_session_identity(sid)
+    if not user_id:
+        return
+    room_id = _extract_room_id(payload)
+    if not room_id:
+        return
+
+    try:
+        has_access = await run_in_threadpool(_check_active_group_access, room_id, user_id)
+    except Exception:
+        logger.warning("[Socket.IO] Lỗi kiểm tra quyền meeting_join user=%s phòng %s", user_id, room_id)
+        return
+    if not has_access:
+        return
+
+    data = payload if isinstance(payload, dict) else {}
+    with _state_lock:
+        room_map = _meeting_participants.setdefault(room_id, {})
+        entry = room_map.get(user_id)
+        if entry is None:
+            entry = {
+                "fullName": full_name or "Thành viên",
+                "isHost": bool(data.get("isHost", False)),
+                "isMicOn": bool(data.get("isMicOn", True)),
+                "isCameraOn": bool(data.get("isCameraOn", True)),
+                "isSharingScreen": bool(data.get("isSharingScreen", False)),
+                "isHandRaised": bool(data.get("isHandRaised", False)),
+                "sids": set(),
+            }
+            room_map[user_id] = entry
+        else:
+            if data.get("isHost"):
+                entry["isHost"] = True
+            for key in ("isMicOn", "isCameraOn", "isSharingScreen", "isHandRaised"):
+                if key in data and isinstance(data.get(key), bool):
+                    entry[key] = data[key]
+        sids = entry["sids"]
+        if isinstance(sids, set):
+            sids.add(sid)
+        _meeting_sid_rooms.setdefault(sid, {})[room_id] = user_id
+
+    await sio.enter_room(sid, _meeting_room_key(room_id))
+    await sio.emit(
+        "meeting_participants",
+        {"roomId": room_id, "participants": _serialize_meeting_participants(room_id)},
+        room=_meeting_room_key(room_id),
+    )
+
+
+@sio.on("meeting_update_media")
+async def handle_meeting_update_media(sid: str, payload: object) -> None:
+    if not isinstance(payload, dict):
+        return
+    user_id, _ = await _get_session_identity(sid)
+    room_id = _extract_room_id(payload)
+    if not user_id or not room_id:
+        return
+
+    changed = False
+    with _state_lock:
+        entry = _meeting_participants.get(room_id, {}).get(user_id)
+        if entry is not None:
+            for key in ("isMicOn", "isCameraOn", "isSharingScreen", "isHandRaised"):
+                if key in payload and isinstance(payload.get(key), bool):
+                    if entry.get(key) != payload[key]:
+                        entry[key] = payload[key]
+                        changed = True
+    if changed:
+        await sio.emit(
+            "meeting_participants",
+            {"roomId": room_id, "participants": _serialize_meeting_participants(room_id)},
+            room=_meeting_room_key(room_id),
+        )
+
+
+@sio.on("meeting_leave")
+async def handle_meeting_leave(sid: str, payload: object) -> None:
+    room_id = _extract_room_id(payload)
+    if room_id:
+        await _remove_sid_from_meeting(sid, room_id)
+
+
+@sio.on("meeting_end")
+async def handle_meeting_end(sid: str, payload: object) -> None:
+    user_id, _ = await _get_session_identity(sid)
+    room_id = _extract_room_id(payload)
+    if not user_id or not room_id:
+        return
+    with _state_lock:
+        room_map = _meeting_participants.pop(room_id, {})
+        for info in room_map.values():
+            sids = info.get("sids")
+            if isinstance(sids, set):
+                for member_sid in sids:
+                    sid_rooms = _meeting_sid_rooms.get(member_sid)
+                    if sid_rooms:
+                        sid_rooms.pop(room_id, None)
+                        if not sid_rooms:
+                            _meeting_sid_rooms.pop(member_sid, None)
+    await sio.emit("meeting_ended", {"roomId": room_id}, room=_meeting_room_key(room_id))
